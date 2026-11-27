@@ -68,10 +68,20 @@ class PipelineDefinitionTests(unittest.TestCase):
             self.assertNotIn("paths:", body)
         ci = workflows[0].read_text()
         for required in ("pull_request:", "merge_group:", "schedule:", "name: CI required",
-                         "needs: [quick, full, security]", "make ci-quick ci-workflows", "make ci-security",
+                         "needs: [quick, full, security, min_go]", "make ci-quick ci-workflows", "make ci-security",
                          "FULL_REQUIRED: ${{ github.event_name != 'pull_request' }}",
-                         "if: github.event_name != 'pull_request'", "python3 scripts/ci-status.py"):
+                         "if: github.event_name != 'pull_request'", "python3 scripts/ci-status.py",
+                         "go-version-file: go.mod", "MINGO_RESULT: ${{ needs.min_go.result }}"):
             self.assertIn(required, ci)
+        # The shared toolchain must not fall below the version go.mod declares.
+        declared = re.search(r"^go ([0-9.]+)", (ROOT / "go.mod").read_text(), re.M)
+        toolchain_version = re.search(r"go-version: '([0-9.]+)'", files[2].read_text(), re.M)
+        if declared is None or toolchain_version is None:
+            self.fail("the go.mod minimum and the CI toolchain version must both be readable")
+        def key(value):
+            return tuple(int(part) for part in value.split("."))
+        self.assertGreaterEqual(key(toolchain_version.group(1)), key(declared.group(1)),
+                                "the CI toolchain must be at least the go.mod minimum")
         release = workflows[1].read_text()
         for required in ("python3 scripts/ci-release-ref.py", "make ci-clean-archive", "make verify-release-real",
                          "make release", 'REVISION="$REQUESTED_SHA"', "sha256sum -c SHA256SUMS"):

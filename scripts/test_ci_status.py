@@ -16,15 +16,15 @@ class RequiredStatusTests(unittest.TestCase):
         # Only a deliberately optional Full job may be skipped on pull requests.
         outcomes = ("success", "failure", "cancelled", "skipped", "", "unknown")
         for required in ("true", "false", "invalid"):
-            for quick, security, full in itertools.product(outcomes, repeat=3):
+            for quick, security, full, min_go in itertools.product(outcomes, repeat=4):
                 env = dict(os.environ, QUICK_RESULT=quick, SECURITY_RESULT=security,
-                           FULL_RESULT=full, FULL_REQUIRED=required)
+                           FULL_RESULT=full, MINGO_RESULT=min_go, FULL_REQUIRED=required)
                 result = subprocess.run([sys.executable, str(ROOT / "scripts/ci-status.py")],
                                         env=env, capture_output=True, text=True)
-                expected = (required in ("true", "false") and quick == security == "success"
+                expected = (required in ("true", "false") and quick == security == min_go == "success"
                             and (full == "success" or (required == "false" and full == "skipped")))
                 self.assertEqual(result.returncode == 0, expected,
-                                 (required, quick, security, full, result.stdout, result.stderr))
+                                 (required, quick, security, full, min_go, result.stdout, result.stderr))
                 if expected:
                     self.assertTrue(json.loads(result.stdout)["passed"])
 

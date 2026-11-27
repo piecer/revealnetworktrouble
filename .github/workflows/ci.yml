@@ -87,16 +87,47 @@ jobs:
           path: ${{ env.CI_EVIDENCE_DIR }}
           if-no-files-found: error
           retention-days: 14
+  min_go:
+    name: Minimum Go declared by go.mod
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the toolchain from go.mod instead of a duplicated literal
+        run: |
+          echo "CI_EVIDENCE_DIR=$RUNNER_TEMP/checknetwork-$GITHUB_JOB" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/checknetwork-$GITHUB_JOB"
+          awk '/^go[[:space:]]/{print "declared minimum: " $2; exit}' go.mod | tee "$RUNNER_TEMP/checknetwork-$GITHUB_JOB/min-go.log"
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and vet on the declared minimum
+        run: |
+          go version | tee "$CI_EVIDENCE_DIR/min-go.log"
+          go build ./... 2>&1 | tee -a "$CI_EVIDENCE_DIR/min-go.log"
+          go vet ./... 2>&1 | tee -a "$CI_EVIDENCE_DIR/min-go.log"
+      - name: Preserve minimum-version evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: min-go-${{ github.sha }}
+          path: ${{ env.CI_EVIDENCE_DIR }}
+          if-no-files-found: error
+          retention-days: 14
   required:
     name: CI required
     if: always()
-    needs: [quick, full, security]
+    needs: [quick, full, security, min_go]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       QUICK_RESULT: ${{ needs.quick.result }}
       SECURITY_RESULT: ${{ needs.security.result }}
       FULL_RESULT: ${{ needs.full.result }}
+      MINGO_RESULT: ${{ needs.min_go.result }}
       FULL_REQUIRED: ${{ github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
