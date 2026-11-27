@@ -2,7 +2,7 @@
 
 ## 구현 진행 — 2026-11-15
 
-원본 `PLAN.md`를 이 파일로 통합했다(원문 분석 기록은 [보관](docs/archive/PLAN-ANALYSIS-2026-11-21.md)). 아래 분석 본문은 작성 당시의 기준과 한계를 보존하며 원격 PR·CI 상태를 현재 시점에 다시 확인했다는 뜻은 아니다.
+원본 `PLAN.md`를 이 파일로 통합했다(원문 분석 기록은 [보관](docs/archive/PLAN-ANALYSIS-2026-11-21.md)). 아래 분석 본문은 작성 당시의 기준과 한계를 보존하며 원격 PR·CI 상태를 현재 시점에 다시 확인했다는 뜻은 아니다. 실행 계획 v3(코드 대조 반영)은 같은 규칙에 따라 [보관 기록](docs/archive/PLAN-EXECUTION-2026-11-27.md)에 둔다.
 
 - 로컬 구현·검증: M-1, DOC-1 + M-2 일부, Android versionName 단일 출처화. 반영된 의존성 갱신의 CI/DOM/이미지 pin 불일치도 보완했다.
 - 별도 후보에서 Docker 없는 `make test`, Compose Go/Web 통합 검사, race, syntax/vet/build와 독립 리뷰 통과. 후보에서만 기본 Compose 설정을 사용했으며 사용자 로컬 설정은 보존했다.

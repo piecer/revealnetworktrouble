@@ -5,6 +5,7 @@
 현재 사용법은 [README](../../README.md), 동작 계약은 [API](../API.md)와 [아키텍처](../ARCHITECTURE.md), 남은 작업은 [ROADMAP](../../ROADMAP.md)을 참고하세요.
 
 - [정적 분석 기반 개선 계획 — 2026-11-21](PLAN-ANALYSIS-2026-11-21.md): 문서 기반 분석, 루트 PLAN.md 상한(6개) 준수를 보관 기록으로 이동
+- [실행 계획 v3 — 2026-11-27 작성·2026-11-28 코드 확인 반영](PLAN-EXECUTION-2026-11-27.md): v2(루트 PLAN.md)를 코드와 대조해 정정하고 잔여 작업만 남겼다
 - [Phase 1 선택적 내장 UI·보안 헤더 — 2026-11-17](PHASE1-EMBEDDED-UI-2026-11-17.md)
 - [Phase 0 Go/Web·승인 설정 후속 — 2026-11-15](PHASE0-GO-WEB-FOLLOWUP-2026-11-15.md)
 - [Phase 0 커밋·후속 확인 — 2026-11-15](PHASE0-FOLLOWUP-2026-11-15.md)
