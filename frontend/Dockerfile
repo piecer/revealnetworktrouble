@@ -1,5 +1,5 @@
 # Keep the image aligned with the independently verified archive/base contract.
-FROM nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+FROM nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3
 ARG VERSION
 ARG REVISION
 ARG SOURCE_DATE_EPOCH
