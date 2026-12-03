@@ -60,4 +60,36 @@
     <string name="report_heading">Report</string>
     <string name="kind_dns">DNS lookup</string><string name="kind_tcp">TCP connection</string><string name="kind_http">HTTP request</string><string name="kind_https">HTTPS request</string><string name="kind_ssh">SSH service</string><string name="kind_smtp">SMTP service</string><string name="kind_submission">Mail submission</string><string name="kind_smtps">Secure SMTP</string><string name="kind_imap">IMAP service</string><string name="kind_imaps">Secure IMAP</string><string name="kind_pop3">POP3 service</string><string name="kind_pop3s">Secure POP3</string><string name="kind_traceroute">Traceroute path</string>
     <string name="hint_dns">Hostname, for example example.com</string><string name="hint_tcp">Host:port, for example 1.1.1.1:443</string><string name="hint_http">http:// URL</string><string name="hint_https">https:// URL</string><string name="hint_service">Host or host:port</string><string name="hint_trace">Hostname or IP address</string>
+    <string name="use_remote">Use remote API</string>
+    <string name="local_mode_explanation">This device: probes run on this Android device, without an API. HTTP measures status and headers only, not response bodies. Route tracing uses bounded UDP probes where supported; missing replies are not proof of network failure. No automatic analysis, Geo or IP-context enrichment. Raw JSON identifies android_device.</string>
+    <string name="remote_mode_explanation">Remote API: probes run on the configured API server, not this device.</string>
+    <string name="error_local_network">On-device diagnostics could not start or complete. Another local probe may still be finishing; retry shortly.</string>
+    <string name="error_local_report">On-device diagnostics could not produce a valid report.</string>
+    <string name="topology_heading">Route topology · 2D</string>
+    <string name="topology_routes">Target and attempt</string>
+    <string name="topology_all">All completed attempts</string>
+    <string name="topology_route">%1$d · %2$s · attempt %3$d</string>
+    <string name="topology_partial">Incomplete observed prefix</string>
+    <string name="topology_partial_explanation">Execution interrupted; only observed hops are drawn. Not a completed or reached route. Missing coverage is not network failure.</string>
+    <string name="topology_no_observations">No route observations available. This does not establish network failure. Select an attempt to inspect execution details.</string>
+    <string name="topology_completed">Completed measurement; destination reached: %1$s</string>
+    <string name="topology_yes">yes</string>
+    <string name="topology_no">no</string>
+    <string name="topology_diagnostic">Execution: %1$s\n%2$s</string>
+    <string name="topology_hide_unknown">Hide unresponsive hops (retain inferred gaps)</string>
+    <string name="topology_legend">Ring/link color identifies the attempt. Fill = RTT: teal ≤20 ms, amber ≤100 ms, coral &gt;100 ms; gray = unavailable. Dashed curves bridge unresponsive hops, not direct adjacency. Compact RTT/TTL ranges are aggregates, not exact per-attempt measurements.</string>
+    <string name="topology_help">Tap a node for details; drag a node or empty space to move. Use +/− to zoom, Reset to fit. Keyboard: left/right select nodes, up/down pan, +/− zoom. Node selector provides the same details without gestures.</string>
+    <string name="topology_zoom_in">Zoom in</string>
+    <string name="topology_zoom_out">Zoom out</string>
+    <string name="topology_reset">Reset</string>
+    <string name="topology_nodes">Observed node details</string>
+    <string name="topology_unknown">Unresponsive hops ×%1$d</string>
+    <string name="topology_rtt_missing">RTT unavailable</string>
+    <string name="topology_rtt">RTT %1$s ms</string>
+    <string name="topology_rtt_mean">Mean RTT %1$s ms (aggregate)</string>
+    <string name="topology_node_details">%1$s\nTTL %2$s · position %3$d\nIP/address: %4$s\n%5$s</string>
+    <string name="topology_coverage">Showing %1$d/%2$d nodes and %3$d/%4$d links. Limit: 500 nodes / 1000 links. Select one attempt for more detail.</string>
+    <string name="topology_limited">Incomplete coverage: source or display prefix is limited. No missing hops have been invented.</string>
+    <string name="topology_canvas">Directed 2D route graph. Use the node selector for accessible details.</string>
+    <string name="topology_result_diagnostic">Result-level execution detail (not attempt-specific): %1$s\n%2$s</string>
 </resources>

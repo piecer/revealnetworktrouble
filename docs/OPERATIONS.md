@@ -14,6 +14,7 @@
 - `CHECKNETWORK_RATE_LIMIT_PER_MINUTE`: `public` 모드에서 필수인 source IP별 분당 요청 상한. 활성 client window는 프로세스당 최대 4096개로 제한된다.
 - `CHECKNETWORK_ALLOWED_ORIGINS`: 쉼표로 구분한 웹 origin, 기본값은 로컬 3000 포트
 - `CHECKNETWORK_GEOIP_URL`: traceroute 공인 IP의 위치/ASN 조회 API base URL, 기본값 `https://ipwho.is/`
+- `CHECKNETWORK_DNS_REFERENCE`: 선택적 DNS A 레코드 비교용 기준 해석기의 IP literal과 포트. 미설정·빈 값이면 추가 비교 조회를 하지 않는다. 명시한 값은 `IP:port` 또는 `[IPv6]:port` 형식이어야 하며 hostname·zone·비정규 포트·값 주변 공백은 시작 단계에서 거부한다. `public` 모드는 기준 IP에도 기존 공인 주소 정책을 적용한다.
 
 
 `trusted-local`은 사설망 진단을 허용하므로 loopback에만 bind하는 것이 기본이다. `public`은 API key와 rate limit 없이는 시작하지 않으며 DNS, TCP, HTTP(S) redirect, 서비스, traceroute의 모든 실제 dial 주소를 재검사해 사설·loopback·link-local·metadata·특수 목적 대역을 차단한다. CORS 허용은 인증이 아니다. reverse proxy 뒤에서는 현재 직접 연결 source IP가 rate-limit key이므로 프록시 자체의 인증/rate limit도 함께 사용한다. `trusted-local`을 loopback 밖으로 bind해야 하는 환경(예: 공유 LAN)에서는 `CHECKNETWORK_EXPOSE_TRUSTED_LOCAL=yes`로 명시 승인하고 시작 WARN 로그를 확인해야 하며, 가능한 한 `public` mode(API key + rate limit + SSRF policy)를 우선한다.
@@ -29,6 +30,18 @@ traceroute의 공인 IP는 서버에서 GeoIP 제공자에 전달된다. 사내 
 Geo 상세정보는 같은 공급자 응답의 추가 필드를 보존한다. 이를 위해 IP별 별도 조회나 새 공급자를 추가하지 않는다. `geo_details=1`은 report 응답 확장에 대한 선택이며 GeoIP 외부 조회를 끄는 설정이 아니다. Web/Android가 이 쿼리를 보내도 구서버의 기본 응답을 재시도 없이 사용할 수 있어 서버와 클라이언트를 순차 갱신할 수 있다. 기존 클라이언트의 쿼리 없는 응답 형식은 유지된다. 별도 DB·유료 플랜·새 환경변수는 필요 없다.
 
 화면의 공급자·`upstream`/`cache`·조회/만료 시각은 추가 텍스트 묶음의 출처다. 기존 좌표·ASN이 같은 조회에서 얻어졌다는 보증이나 공급자 DB 갱신 시각으로 해석하지 않는다. 좌표 없는 텍스트 정보는 지점을 만들지 않으며, Anycast/VPN/실제 장비 소재지·패킷 통과 위치를 판정하지 않는다. 기본 사람용 export의 기존 privacy 경계와 원본 JSON 경고를 유지한다. 세부 계약과 한도는 [GEO-DETAILS.md](GEO-DETAILS.md)를 참조한다. 오프라인 지도는 브라우저의 외부 tile 요청을 없애지만 서버의 GeoIP 조회와는 별개다.
+
+## 선택적 DNS 비교
+
+운영자가 `CHECKNETWORK_DNS_REFERENCE`에 승인된 해석기 endpoint를 설정하면, 정상 완료된 DNS 검사 중 IP literal이 아닌 이름에 대해 시스템 설정을 사용하는 별도 strict Go 해석기와 기준 해석기의 A 레코드를 비교한다. 예를 들어 신뢰된 로컬 환경의 DNS 서비스는 `127.0.0.1:5353`처럼 지정할 수 있다. 이 설정은 요청 JSON의 필드가 아니며 기본값은 비활성이다. Compose 환경에 사용하려면 운영자 소유 override의 API service 환경에 명시해야 한다.
+
+설정하면 비교가 가능한 진단 대상 이름이 해당 기준 해석기로 전달된다. 기준 측은 hosts 파일이나 검색 접미사를 사용하지 않고 입력 이름 자체를 A/IN DNS 질문으로 보낸다. 시스템 측 hosts 결과는 유지하지만 검색 접미사가 붙은 다른 이름은 같은 대상의 비교 근거로 취급하지 않고 system gap으로 남긴다. 원래 DNS 검사에 더해 비교용 조회를 수행하며, 이는 브라우저/휴대전화가 실제 사용하는 해석 경로나 OS별 이름 해석 동작과 동일하다는 보장이 아니다. split DNS, 캐시, 지역별 응답 등으로도 답변이 다를 수 있으므로 불일치만으로 장애 원인을 확정하지 않는다.
+
+비교의 양쪽 조회는 하나의 child deadline을 공유하며 최대 500 ms 및 남은 검사 시간의 절반 이하로 제한한다. 각 측 원시 A 응답은 중복 제거 전 상한을 적용하고, 빈 값·형식 오류·상한 초과·조회 실패는 해당 측의 coverage gap으로 기록한다. 잘린 집합을 완전한 비교로 취급하지 않는다. 정상 기본 조회의 상태와 `latency_ms`는 유지하므로 이 값은 추가 비교 시간을 뜻하지 않는다. 요청 전체 기간에는 비교가 포함되고 부모 취소/제한시간 우선순위도 유지된다.
+
+기본 DNS 조회 실패나 정책 차단 후에는 기준 조회를 하지 않는다. 이 단계는 A 레코드 집합 비교만 지원하며, 시스템만 실패한 경우의 교차 진단·다른 레코드 타입 선택·정확한 NXDOMAIN/SERVFAIL 분류는 지원하지 않는다. [API 비교 블록](API.md#선택적-dns-a-레코드-비교)을 참조한다.
+
+비교 DNS 응답은 일부 A 주소만 읽고 성공으로 처리하지 않는다. 질문·응답 식별, 전체 section/RDATA 구조와 압축 이름, 답변 소유자를 검증한다. 상한은 메시지 4096 bytes, 원시 answer 64개, 전체 RR 128개, 같은 응답에 완결된 CNAME chain 8단계다. 기준 조회는 UDP-only이며 TC 응답에 TCP fallback이나 별도 alias 조회를 하지 않는다. 미지원 RDATA/DNSSEC, 손상·불완전 응답, 시스템 native UDP 버퍼보다 큰 응답도 해당 측 gap으로 처리한다. 시스템 비교의 native TCP framing 검증은 기준 TCP 지원과 다르다. 사용자가 주입하는 Dial callback은 context를 준수해야 하며 무기한 반환하지 않는 callback의 격리까지 보장하지 않는다.
 
 ## 배포 모드와 인증 경계
 
@@ -203,6 +216,8 @@ Historical route-visual slice and merged Geo/shared-prefix source inventories ar
 
 Stage 8 candidate의 required parent는 `36dc1dca9838337a5b5d1cf6ebc76bb35f5a4243`이다. 최종 documentation edit와 fresh `make ci`, generated-artifact cleanup 뒤 **어떤 temporary commit보다 먼저** `${TMPDIR}/stage8-manifest.jsonl`을 repository 밖에 생성한다. canonical UTF-8 JSONL header는 exact parent를 포함하고 add/modify/delete records는 raw path bytes의 unpadded base64 순, operation rank, normalized `0644|0755`, byte size/SHA-256로 닫힌다. saved manifest bytes의 SHA-256과 candidate exact path/content/mode set을 확인한 다음에만 isolated clone에서 base의 direct-child temporary commit을 materialize한다. temporary tree fingerprint/parent, supplied canonical archive release, independent reviews가 모두 같은 manifest를 가리켜야 한다. 이 순서 전에는 Stage 8 final commit 또는 SHA를 주장하지 않는다.
 
-Android build에는 system JDK 17, platform 35와 build-tools 35.0.0이 필요하다. `JAVA_HOME`이 undefined이면 canonical `make`가 `PATH`의 executable `javac`에서 portable JAVA_HOME을 자동 유도한다. Plain `readlink`로 absolute/relative symlink chain과 공백·shell metacharacter path를 lexical하게 최대 40 hops까지 해석하고 `readlink -f`/`realpath`에는 의존하지 않는다. Cycle, cap 초과, dangling/non-executable terminal은 빈 derived value로 닫혀 JDK 검사에서 실패한다. Caller가 명시한 빈 값/잘못된 값을 포함한 `JAVA_HOME`은 자동 fallback 없이 그대로 보존하고 fail closed한다. SDK precedence는 명시 `ANDROID_HOME` > 명시 `ANDROID_SDK_ROOT` > valid `~/Android/Sdk` > valid project-managed `~/.local/share/checknetwork-android/sdk`다. 첫 explicit override가 빈 값/잘못된 값이어도 다음 후보로 fallback하지 않고 두 SDK 변수를 그 exact 값으로 export한 뒤 strict platform/build-tools 검사에서 실패한다. `make android-check`가 wrapper checksum, debug/release JVM tests, lint와 assemble을 실행한다. Emulator/physical device, TalkBack·Switch Access와 OEM share-sheet 동작은 이 gate에 포함되지 않는다.
+Android build에는 system JDK 17, platform 37.0와 build-tools 36.0.0이 필요하다. `JAVA_HOME`이 undefined이면 canonical `make`가 `PATH`의 executable `javac`에서 portable JAVA_HOME을 자동 유도한다. Plain `readlink`로 absolute/relative symlink chain과 공백·shell metacharacter path를 lexical하게 최대 40 hops까지 해석하고 `readlink -f`/`realpath`에는 의존하지 않는다. Cycle, cap 초과, dangling/non-executable terminal은 빈 derived value로 닫혀 JDK 검사에서 실패한다. Caller가 명시한 빈 값/잘못된 값을 포함한 `JAVA_HOME`은 자동 fallback 없이 그대로 보존하고 fail closed한다. SDK precedence는 명시 `ANDROID_HOME` > 명시 `ANDROID_SDK_ROOT` > valid `~/Android/Sdk` > valid project-managed `~/.local/share/checknetwork-android/sdk`다. 첫 explicit override가 빈 값/잘못된 값이어도 다음 후보로 fallback하지 않고 두 SDK 변수를 그 exact 값으로 export한 뒤 strict platform/build-tools 검사에서 실패한다. `make android-check`가 wrapper checksum, debug/release JVM tests, lint와 assemble을 실행한다. Emulator/physical device, TalkBack·Switch Access와 OEM share-sheet 동작은 이 gate에 포함되지 않는다.
+
+Android native 빌드에는 NDK 27.2.12479018과 CMake 3.22.1도 필요하며, host JNI/CTest에는 Linux C11 컴파일러·링커/개발 헤더와 Python 3가 필요하다. NDK는 호스트 개발 도구를 대신하지 않는다. 전체 필수 환경은 [Android 안내](../android/README.md)에 있다.
 
 Web 자동 tests/jsdom도 실제 Chrome/Firefox/Safari, 320/375/400 px 물리 viewport, screen reader, HTTP/2 reverse-proxy 동작을 검증하지 않는다. 실제 Android 기기/브라우저 acceptance는 release 전 별도 수동 gate이며 현재 자동화 완료로 간주하지 않는다.

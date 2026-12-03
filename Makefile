@@ -42,7 +42,7 @@ _android_sdk := $(ANDROID_HOME)
 else ifneq ($(_android_sdk_root_origin),undefined)
 _android_sdk := $(ANDROID_SDK_ROOT)
 else
-_android_sdk := $(shell for sdk in "$(_android_standard_sdk)" "$(_android_managed_sdk)"; do if [ -f "$$sdk/platforms/android-35/android.jar" ] && [ -x "$$sdk/build-tools/35.0.0/aapt2" ]; then printf '%s\n' "$$sdk"; break; fi; done)
+_android_sdk := $(shell for sdk in "$(_android_standard_sdk)" "$(_android_managed_sdk)"; do if [ -f "$$sdk/platforms/android-37.0/android.jar" ] && [ -x "$$sdk/build-tools/36.0.0/aapt2" ]; then printf '%s\n' "$$sdk"; break; fi; done)
 endif
 override ANDROID_HOME := $(_android_sdk)
 override ANDROID_SDK_ROOT := $(_android_sdk)
@@ -131,20 +131,22 @@ android-env-bootstrap-test:
 android-env:
 	./scripts/verify-android-env.sh
 
+# Set GRADLE_FLAGS=--offline when using an already populated Gradle cache.
+GRADLE_FLAGS ?=
+.PHONY: android-native-test
+android-native-test: android-wrapper-verify android-env
+	python3 scripts/run-android-gradle.py $(GRADLE_FLAGS) :app:hostNativeTest
+
 android-test: android-wrapper-verify android-env
-	rm -rf android/app/build/test-results/testDebugUnitTest android/app/build/test-results/testReleaseUnitTest
-	cd android && ./gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:testReleaseUnitTest
-	./scripts/assert-android-test-results.sh \
-		android/app/build/test-results/testDebugUnitTest \
-		android/app/build/test-results/testReleaseUnitTest
+	python3 scripts/run-android-gradle.py --test-gate $(GRADLE_FLAGS) :app:testDebugUnitTest :app:testReleaseUnitTest
 
 android-lint: android-wrapper-verify android-env
-	cd android && ./gradlew --no-daemon --console=plain :app:lintDebug :app:lintRelease
+	python3 scripts/run-android-gradle.py $(GRADLE_FLAGS) :app:lintDebug :app:lintRelease
 
 android-assemble: android-wrapper-verify android-env
-	cd android && ./gradlew --no-daemon --console=plain :app:assembleDebug :app:assembleRelease
+	python3 scripts/run-android-gradle.py $(GRADLE_FLAGS) :app:assembleDebug :app:assembleRelease
 
-android-check: android-test android-lint android-assemble
+android-check: android-native-test android-test android-lint android-assemble
 
 ci-inner: frontend-deps ci-policy
 	./scripts/ci-inner.sh

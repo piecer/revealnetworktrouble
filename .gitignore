@@ -19,6 +19,8 @@ coverage.out
 /android/captures/
 /android/.externalNativeBuild/
 /android/.cxx/
+/android/**/.externalNativeBuild/
+/android/**/.cxx/
 *.apk
 *.aab
 *.jks

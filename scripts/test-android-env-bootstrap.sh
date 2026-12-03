@@ -11,13 +11,18 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
+# Recipes run only in an owned checkout: never consume user local.properties.
+mkdir -p "$tmp_dir/checkout/scripts" "$tmp_dir/checkout/android"
+cp "$repo_dir/scripts/verify-android-env.sh" "$repo_dir/scripts/android-native-tools.py" "$tmp_dir/checkout/scripts/"
+cd "$tmp_dir/checkout"
+
 fake_home=$tmp_dir/home
 fake_jdk=$tmp_dir/fake-jdk
 fake_path=$tmp_dir/path
 standard_sdk=$fake_home/Android/Sdk
 managed_sdk=$fake_home/.local/share/checknetwork-android/sdk
-mkdir -p "$fake_jdk/bin" "$fake_path" "$standard_sdk/platforms/android-35" "$standard_sdk/build-tools/35.0.0"
-: >"$standard_sdk/platforms/android-35/android.jar"
+mkdir -p "$fake_jdk/bin" "$fake_path" "$standard_sdk/platforms/android-37.0" "$standard_sdk/build-tools/36.0.0"
+: >"$standard_sdk/platforms/android-37.0/android.jar"
 
 cat >"$fake_jdk/bin/javac" <<'EOF'
 #!/bin/sh
@@ -27,11 +32,11 @@ cat >"$fake_jdk/bin/java" <<'EOF'
 #!/bin/sh
 printf '%s\n' 'openjdk version "17.0.99"' >&2
 EOF
-cat >"$standard_sdk/build-tools/35.0.0/aapt2" <<'EOF'
+cat >"$standard_sdk/build-tools/36.0.0/aapt2" <<'EOF'
 #!/bin/sh
 exit 0
 EOF
-chmod +x "$fake_jdk/bin/javac" "$fake_jdk/bin/java" "$standard_sdk/build-tools/35.0.0/aapt2"
+chmod +x "$fake_jdk/bin/javac" "$fake_jdk/bin/java" "$standard_sdk/build-tools/36.0.0/aapt2"
 ln -s "$fake_jdk/bin/javac" "$fake_path/javac"
 
 probe_makefile=$tmp_dir/probe.mk
@@ -44,7 +49,7 @@ EOF
 
 probe() {
     (
-        unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT
+        unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_CMAKE_HOME
         HOME=$fake_home PATH="$fake_path:$base_path" \
             "$make_bin" --no-print-directory -s -f "$repo_dir/Makefile" -f "$probe_makefile" \
             android-env-bootstrap-probe "$@"
@@ -66,13 +71,13 @@ recipe JAVA_HOME=<$fake_jdk> ANDROID_HOME=<$standard_sdk> ANDROID_SDK_ROOT=<$sta
 assert_output "$standard_expected"
 
 rm -rf -- "$standard_sdk"
-mkdir -p "$standard_sdk" "$managed_sdk/platforms/android-35" "$managed_sdk/build-tools/35.0.0"
-: >"$managed_sdk/platforms/android-35/android.jar"
-cat >"$managed_sdk/build-tools/35.0.0/aapt2" <<'EOF'
+mkdir -p "$standard_sdk" "$managed_sdk/platforms/android-37.0" "$managed_sdk/build-tools/36.0.0"
+: >"$managed_sdk/platforms/android-37.0/android.jar"
+cat >"$managed_sdk/build-tools/36.0.0/aapt2" <<'EOF'
 #!/bin/sh
 exit 0
 EOF
-chmod +x "$managed_sdk/build-tools/35.0.0/aapt2"
+chmod +x "$managed_sdk/build-tools/36.0.0/aapt2"
 managed_expected="make JAVA_HOME=<$fake_jdk> ANDROID_HOME=<$managed_sdk> ANDROID_SDK_ROOT=<$managed_sdk>
 recipe JAVA_HOME=<$fake_jdk> ANDROID_HOME=<$managed_sdk> ANDROID_SDK_ROOT=<$managed_sdk>"
 assert_output "$managed_expected"
@@ -119,7 +124,7 @@ ln -s /usr/bin/printf "$bsd_tools/printf"
 portable_probe() {
     javac_dir=$1
     (
-        unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT
+        unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_CMAKE_HOME
         HOME=$fake_home PATH="$javac_dir:$bsd_tools" \
             SYSTEM_READLINK=$system_readlink READLINK_CALL_LOG=$tmp_dir/readlink-calls.log \
             "$make_bin" --no-print-directory -s -f "$repo_dir/Makefile" -f "$probe_makefile" \
@@ -213,7 +218,7 @@ expect_android_env_failure() {
     shift
     log=$tmp_dir/failure.log
     if (
-        unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT
+        unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_CMAKE_HOME
         HOME=$fake_home PATH="$fake_path:$base_path" \
             "$make_bin" --no-print-directory -s -f "$repo_dir/Makefile" android-env "$@"
     ) >"$log" 2>&1; then
@@ -227,7 +232,12 @@ expect_android_env_failure() {
     }
 }
 expect_android_env_failure "JAVA_HOME has no executable bin/java: $explicit_java" JAVA_HOME="$explicit_java"
-expect_android_env_failure "missing Android SDK platform: $invalid_home/platforms/android-35/android.jar" ANDROID_HOME="$invalid_home"
-expect_android_env_failure "missing Android SDK platform: $invalid_root/platforms/android-35/android.jar" ANDROID_SDK_ROOT="$invalid_root"
+expect_android_env_failure "missing Android SDK platform: $invalid_home/platforms/android-37.0/android.jar" ANDROID_HOME="$invalid_home"
+expect_android_env_failure "missing Android SDK platform: $invalid_root/platforms/android-37.0/android.jar" ANDROID_SDK_ROOT="$invalid_root"
 
+# Explicit native overrides must not fall back to a different installed SDK.
+expect_android_env_failure "invalid ANDROID_NDK_HOME" ANDROID_NDK_HOME="$tmp_dir/missing-ndk"
+
+PYTHONDONTWRITEBYTECODE=1 python3 "$repo_dir/scripts/test_android_native_tools.py" -v
+PYTHONDONTWRITEBYTECODE=1 python3 "$repo_dir/scripts/test_android_gradle_launcher.py" -v
 printf 'Android Make environment bootstrap tests passed\n'

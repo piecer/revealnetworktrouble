@@ -262,7 +262,7 @@ public final class ReportParser {
             if(status!=Report.Status.UNREACHABLE||!hasErrorCode)throw error(path+".status","contradicts terminal error");
             if(kind==CheckKind.TRACEROUTE&&hasDetails&&(errorCode.equals("cancelled")||errorCode.equals("timeout"))){
                 validateTraceResultShape(path,status,errorCode,details,!errorCode.equals("cancelled"));
-            }else if(hasDetails&&!nonBlockKeys(details).isEmpty()
+            }else if(hasDetails&&(details.length()==0||!nonBlockKeys(details).isEmpty())
                     &&!((kind==CheckKind.DNS||kind==CheckKind.TCP)&&!"cancelled".equals(errorCode)))
                 throw error(path+".details","must be absent");
             return;
@@ -459,9 +459,10 @@ public final class ReportParser {
         if(actual!=expected)throw error(path+".status","contradicts error code");
         if(!kinds.contains(kind))throw error(path+".kind","contradicts error code");
         if(detailKeys.isEmpty()){
-            // A closed shape may still carry an in-scope aggregate block on its own; only a
-            // non-block detail key would contradict "details must be absent".
-            if(result.has("details")&&!nonBlockKeys(details).isEmpty())throw error(path+".details","must be absent");
+            // Terminal details need an actual in-scope observation, not an empty object.
+            // Degraded unverified greetings retain their legacy empty-object policy.
+            if(result.has("details")&&((actual==Report.Status.UNREACHABLE&&details.length()==0)
+                    ||!nonBlockKeys(details).isEmpty()))throw error(path+".details","must be absent");
         }else{
             if(details==null)throw error(path+".details","required");
             exactDetailFields(details,detailKeys,path+".details");
@@ -562,11 +563,15 @@ public final class ReportParser {
         // aggregate computed for them.
         if(UNOBSERVED_OUTCOME_CODES.contains(errorCode))return keys;
         if(kind!=CheckKind.TRACEROUTE)keys.add("sample_stats");
-        // A comparison or timing block only exists when the lookup or the response
-        // actually completed, so a failed outcome cannot carry one.
-        if(status==Report.Status.HEALTHY&&errorCode.isEmpty()){
-            if(kind==CheckKind.DNS)keys.add("resolver_comparison");
-            if(kind==CheckKind.HTTP||kind==CheckKind.HTTPS)keys.add("stage_timing");
+        // Lookup comparisons require success. HTTP timing also survives a completed
+        // response whose status differs from expectation; transport failures do not.
+        if(kind==CheckKind.DNS&&status==Report.Status.HEALTHY&&errorCode.isEmpty()){
+            keys.add("resolver_comparison");
+        }
+        if((kind==CheckKind.HTTP||kind==CheckKind.HTTPS)&&
+                ((status==Report.Status.HEALTHY&&errorCode.isEmpty())||
+                 (status==Report.Status.UNREACHABLE&&errorCode.equals("unexpected_status")))){
+            keys.add("stage_timing");
         }
         return keys;
     }

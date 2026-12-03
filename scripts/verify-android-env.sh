@@ -13,14 +13,17 @@ java_major=$("$java_home/bin/java" -version 2>&1 | awk -F'[".]' '/version/ { pri
     exit 1
 }
 
-[ -n "$sdk_root" ] || { printf 'ANDROID_HOME or ANDROID_SDK_ROOT must point to Android SDK 35\n' >&2; exit 1; }
-[ -f "$sdk_root/platforms/android-35/android.jar" ] || {
-    printf 'missing Android SDK platform: %s/platforms/android-35/android.jar\n' "$sdk_root" >&2
+[ -n "$sdk_root" ] || { printf 'ANDROID_HOME or ANDROID_SDK_ROOT must point to Android SDK 37.0\n' >&2; exit 1; }
+[ -f "$sdk_root/platforms/android-37.0/android.jar" ] || {
+    printf 'missing Android SDK platform: %s/platforms/android-37.0/android.jar\n' "$sdk_root" >&2
     exit 1
 }
-[ -x "$sdk_root/build-tools/35.0.0/aapt2" ] || {
-    printf 'missing Android SDK Build-Tools 35.0.0: %s/build-tools/35.0.0/aapt2\n' "$sdk_root" >&2
+[ -x "$sdk_root/build-tools/36.0.0/aapt2" ] || {
+    printf 'missing Android SDK Build-Tools 36.0.0: %s/build-tools/36.0.0/aapt2\n' "$sdk_root" >&2
     exit 1
 }
 
-printf 'Android environment verified: JDK 17, platform 35, build-tools 35.0.0\n'
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+(cd "$repo_dir/android" && python3 "$repo_dir/scripts/android-native-tools.py" --sdk "$sdk_root" \
+    --local-properties "$repo_dir/android/local.properties")
+printf 'Android environment verified: JDK 17, platform 37.0, build-tools 36.0.0, NDK 27.2.12479018, CMake 3.22.1 + Ninja\n'

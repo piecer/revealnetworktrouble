@@ -44,6 +44,7 @@ type runtimeConfig struct {
 	exposedTrustedLocal bool
 	geoIPURL            string
 	geoIPDisabled       bool
+	dnsReference        diagnostic.RecordResolver
 	webUI               bool
 	server              api.ServerConfig
 	maxConcurrentChecks int
@@ -72,7 +73,7 @@ func runMain() int {
 	}
 	geoIP := diagnostic.NewIPWhoIsLookupWithPolicy(nil, config.geoIPURL, policy)
 	applyGeoIPConfig(geoIP, config.geoIPDisabled)
-	checkers := buildCheckers(config.server.Mode, policy, geoIP, tracerouteCapability)
+	checkers := config.buildCheckers(policy, geoIP, tracerouteCapability)
 	supervisor, err := diagnostic.NewCheckerSupervisor(config.maxConcurrentChecks)
 	if err != nil {
 		logger.Error("invalid checker supervisor configuration", "error", err)
@@ -221,6 +222,10 @@ func loadRuntimeConfig(lookup func(string) string) (runtimeConfig, error) {
 	if mode != api.ModeTrustedLocal && mode != api.ModePublic {
 		return runtimeConfig{}, fmt.Errorf("CHECKNETWORK_MODE must be trusted-local or public")
 	}
+	dnsReference, err := diagnostic.NewDNSReference(lookup("CHECKNETWORK_DNS_REFERENCE"), mode == api.ModePublic)
+	if err != nil {
+		return runtimeConfig{}, fmt.Errorf("CHECKNETWORK_DNS_REFERENCE: %w", err)
+	}
 	maxConcurrent, err := optionalPositiveInt(lookup("CHECKNETWORK_MAX_CONCURRENT_REPORTS"), "CHECKNETWORK_MAX_CONCURRENT_REPORTS")
 	if err != nil {
 		return runtimeConfig{}, err
@@ -275,6 +280,7 @@ func loadRuntimeConfig(lookup func(string) string) (runtimeConfig, error) {
 		addr:                envFrom(lookup, "CHECKNETWORK_ADDR", "127.0.0.1:8080"),
 		geoIPURL:            envFrom(lookup, "CHECKNETWORK_GEOIP_URL", "https://ipwho.is/"),
 		geoIPDisabled:       geoIPDisabled,
+		dnsReference:        dnsReference,
 		webUI:               webUI == "on",
 		maxConcurrentChecks: maxConcurrentChecks,
 		maxConnections:      maxConnections,
@@ -333,6 +339,18 @@ func applyGeoIPConfig(lookup diagnostic.GeoIPLookup, disabled bool) {
 	if switcher, ok := lookup.(interface{ SetDisabled(bool) }); ok {
 		switcher.SetDisabled(disabled)
 	}
+}
+
+// buildCheckers binds validated opt-in configuration to the production checker.
+func (config runtimeConfig) buildCheckers(policy *diagnostic.NetworkPolicy, geoIP diagnostic.GeoIPLookup, capability *diagnostic.TracerouteCapability) []diagnostic.Checker {
+	checkers := buildCheckers(config.server.Mode, policy, geoIP, capability)
+	for i, checker := range checkers {
+		if dns, ok := checker.(diagnostic.DNSChecker); ok {
+			dns.Reference = config.dnsReference
+			checkers[i] = dns
+		}
+	}
+	return checkers
 }
 
 func buildCheckers(mode api.DeploymentMode, policy *diagnostic.NetworkPolicy, geoIP diagnostic.GeoIPLookup, tracerouteCapability *diagnostic.TracerouteCapability) []diagnostic.Checker {

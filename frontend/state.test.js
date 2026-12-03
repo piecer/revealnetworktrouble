@@ -78,6 +78,68 @@ const emptyCompactTopology = result_stats => compactTopology({
   geo: { eligible: 0, available: 0, included: 0, omitted: 0, unavailable: 0 }
 });
 
+test('HTTP unexpected_status retains measured timing without inventing absent phases', () => {
+  for (const kind of ['http', 'https']) {
+    for (const stageTiming of [{ ttfb_ms: 0 }, { connect_ms: 12, ttfb_ms: 1500 }]) {
+      const source = result({ kind, status: 'unreachable', error_code: 'unexpected_status', details: {
+        status_code: 503, expected_status: 200, stage_timing: stageTiming
+      } });
+      const normalized = normalizeReport(legacyReport({ status: 'unreachable', summary: { total: 1, passed: 0, failed: 1 }, results: [source] }));
+      assert.equal(normalized.results[0].error_code, 'unexpected_status');
+      assert.equal(normalized.results[0].details.status_code, 503);
+      assert.deepEqual(normalized.results[0].details.stage_timing, stageTiming);
+    }
+  }
+});
+
+test('HTTP stage timing exact producer bytes are accepted or refused by both Web boundaries', async () => {
+  const corpus = JSON.parse(await readFile(new URL('../testdata/http-stage-timing-contract.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(corpus).sort(), ['cases', 'schema']);
+  assert.equal(corpus.schema, 'http-stage-timing-contract-v1');
+  const cases = new Map(corpus.cases.map(item => [item.name, item]));
+  assert.equal(cases.size, corpus.cases.length, 'case names must be unique');
+  for (const kind of ['http', 'https']) {
+    // Independent positive expectations prohibit a both-reject false GREEN,
+    // even if the producer accidentally marks every corpus case rejected.
+    for (const suffix of ['unexpected_status.full', 'unexpected_status.subset', 'unexpected_status.zero', 'unexpected_status.absent', 'unexpected_status.cap', 'healthy', 'sampled_503', 'redirect_limit']) {
+      assert.equal(cases.get(`${kind}.simulated.${suffix}`)?.accepted, true, `${kind}/${suffix}`);
+    }
+    for (const suffix of ['null', 'empty', 'unknown_key', 'negative', 'fraction', 'cap_overflow', 'integer_overflow', 'string', 'boolean', 'null_phase', 'array', 'wrong_kind', 'wrong_status', 'healthy_error', 'missing_error', 'unknown_error']) {
+      assert.equal(cases.get(`${kind}.mutation.${suffix}`)?.accepted, false, `${kind}/${suffix}`);
+    }
+    for (const code of ['cancelled', 'timeout', 'checker_capacity_unavailable', 'checker_panic', 'network_policy_blocked', 'invalid_url']) {
+      assert.equal(cases.get(`${kind}.mutation.${code}.absent_control`)?.accepted, true);
+      assert.equal(cases.get(`${kind}.mutation.${code}.timing`)?.accepted, false);
+    }
+  }
+  for (const item of corpus.cases) {
+    assert.deepEqual(Object.keys(item).sort(), ['accepted', 'name', 'wire_base64']);
+    assert.equal(typeof item.accepted, 'boolean');
+    const bytes = Buffer.from(item.wire_base64, 'base64');
+    assert.equal(bytes.toString('base64'), item.wire_base64, `${item.name}: canonical base64`);
+    const wire = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    assert.ok(wire.endsWith('\n'), `${item.name}: whole API response bytes`);
+    const decoded = JSON.parse(wire); // No reconstruction or JSON reserialization.
+    const parsed = parseResponse({ status: 200, ok: true }, wire);
+    assert.equal(parsed.ok, item.accepted, `${item.name}: raw response parser`);
+    if (item.accepted) {
+      const normalized = normalizeReport(decoded);
+      assert.equal(normalized.results[0].status, decoded.results[0].status, item.name);
+      assert.equal(normalized.results[0].error_code, decoded.results[0].error_code ?? '', item.name);
+      const block = decoded.results[0].details?.stage_timing;
+      if (block !== undefined) assert.deepEqual(normalized.results[0].details.stage_timing, block, item.name);
+      else assert.equal(Object.hasOwn(normalized.results[0].details ?? {}, 'stage_timing'), false, item.name);
+      if (item.name.includes('.unexpected_status.') || item.name.endsWith('.sampled_503')) {
+        assert.equal(normalized.results[0].details.status_code, 503, item.name);
+        assert.equal(normalized.results[0].error_code, 'unexpected_status', item.name);
+        assert.equal(normalized.analysis.findings.some(finding => finding.code === 'http_slow_server_response'), false, item.name);
+      }
+    } else {
+      assert.throws(() => normalizeReport(decoded), /schema/i, item.name);
+    }
+  }
+});
+
 async function findingContractFixture() {
   return JSON.parse(await readFile(new URL('../testdata/finding-contract.json', import.meta.url), 'utf8'));
 }
@@ -460,6 +522,22 @@ test('Web result parser consumes all 136 producer-fixture matrix rows repeatedly
       } else {
         assert.deepEqual(Object.keys(normalized.results[0].details).sort(), Object.keys(expectedDetails).sort(), `${shape.name}/${kind}`);
       }
+    }
+  }
+});
+
+test('stage timing exact outcome scope holds for every registered result row', async () => {
+  const contract = await findingContractFixture();
+  for (const shape of contract.result_shapes) {
+    for (const kind of shape.kinds) {
+      const report = resultShapeReport(shape, kind);
+      assert.doesNotThrow(() => normalizeReport(report), `${shape.name}/${kind}: valid control`);
+      report.results[0].details ??= {};
+      report.results[0].details.stage_timing = { ttfb_ms: 0 };
+      const allowed = (kind === 'http' || kind === 'https') &&
+        ((shape.status === 'healthy' && !shape.error_code) || (shape.status === 'unreachable' && shape.error_code === 'unexpected_status'));
+      if (allowed) assert.deepEqual(normalizeReport(report).results[0].details.stage_timing, { ttfb_ms: 0 });
+      else assert.throws(() => normalizeReport(report), /schema/i, `${shape.name}/${kind}: forbidden timing`);
     }
   }
 });

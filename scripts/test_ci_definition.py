@@ -4,6 +4,10 @@ from pathlib import Path
 import json
 import re
 import unittest
+import os
+import shutil
+import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,7 +93,7 @@ class PipelineDefinitionTests(unittest.TestCase):
         toolchain = files[2].read_text()
         self.assertIn("make release-vuln", release)
         for required in ("go-version: '1.26.11'", "node-version: '22.23.1'", "java-version: '17.0.21+9'",
-                         "platforms;android-35 build-tools;35.0.0"):
+                         "platforms;android-37.0 build-tools;36.0.0"):
             self.assertIn(required, toolchain)
 
     def test_make_reuses_existing_gates_and_scanners_fail_closed(self):
@@ -105,6 +109,44 @@ class PipelineDefinitionTests(unittest.TestCase):
         self.assertNotIn("audit --omit=dev", body)
         self.assertNotIn("|| true", body)
 
+    def test_android_native_build_pins_and_host_gate(self):
+        gradle = (ROOT / "android/app/build.gradle.kts").read_text()
+        make = (ROOT / "Makefile").read_text()
+        toolchain = (ROOT / ".github/actions/toolchain/action.yml").read_text()
+        for pin in ('ndkVersion = "27.2.12479018"', 'version = "3.22.1"',
+                    '"armeabi-v7a", "arm64-v8a", "x86", "x86_64"',
+                    '"-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"',
+                    '"-DCHECKNETWORK_HOST_TESTS=ON"', '"--no-tests=error"',
+                    'tasks.withType<Test>().configureEach', '"java.library.path"',
+                    'dependsOn(hostNativeTest)', 'minSdk = 26', 'targetSdk = 35',
+                    'Automatic native-tool downloads are disabled.',
+                    'nativeToolProbe.standardError.asText.get().trim()'):
+            self.assertIn(pin, gradle)
+        self.assertIn('ndk;27.2.12479018 cmake;3.22.1', toolchain)
+        make_commands = {
+            "android-native-test": "$(GRADLE_FLAGS) :app:hostNativeTest",
+            "android-test": "--test-gate $(GRADLE_FLAGS) :app:testDebugUnitTest :app:testReleaseUnitTest",
+            "android-lint": "$(GRADLE_FLAGS) :app:lintDebug :app:lintRelease",
+            "android-assemble": "$(GRADLE_FLAGS) :app:assembleDebug :app:assembleRelease",
+        }
+        for target, arguments in make_commands.items():
+            recipes = re.findall(r"^" + re.escape(target) + r":([^\n]*)\n((?:\t[^\n]*\n)*)", make, re.M)
+            self.assertEqual(recipes, [(" android-wrapper-verify android-env",
+                             "\tpython3 scripts/run-android-gradle.py " + arguments + "\n")], target)
+        ci = (ROOT / "scripts/ci-inner.sh").read_text()
+        active = [line for line in ci.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        for target in ("android-test", "android-lint", "android-assemble"):
+            arguments = make_commands[target].replace("$(GRADLE_FLAGS)", "${GRADLE_FLAGS:-}")
+            routes = [line for line in active if line.startswith("run_gate " + target + " ")]
+            self.assertEqual(routes, [f'run_gate {target} "$CI_EVIDENCE_DIR/{target}.log" '
+                                      'python3 scripts/run-android-gradle.py ' + arguments])
+        self.assertFalse(any("gradlew" in line or "rm -" in line or
+                             "assert-android-test-results.sh" in line for line in active),
+                         "CI must not invoke Gradle, delete or validate results outside the launcher lock")
+        self.assertIn('android-check: android-native-test android-test android-lint android-assemble', make)
+        self.assertIn('com.checknetwork.app.network.NativeTraceProbe',
+                      (ROOT / "android/app/proguard-rules.pro").read_text())
+
     def test_android_unit_test_gates_match_the_agp9_task_model(self):
         # AGP 9 creates unit-test components only for the tested build type by
         # default, which removes testReleaseUnitTest. The gates intentionally run
@@ -116,6 +158,36 @@ class PipelineDefinitionTests(unittest.TestCase):
             body = (ROOT / name).read_text()
             for task in ("testDebugUnitTest", "testReleaseUnitTest"):
                 self.assertIn(task, body)
+
+    def test_native_policy_rejects_noop_recipe_and_direct_ci_mutations(self):
+        with tempfile.TemporaryDirectory(prefix="android-policy-", dir=os.environ.get("TMPDIR")) as temporary:
+            root = Path(temporary)
+            for name in ("Makefile", "scripts/ci-inner.sh", "android/app/build.gradle.kts",
+                         "android/app/proguard-rules.pro", ".github/actions/toolchain/action.yml"):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / name, target)
+            make = (root / "Makefile").read_text()
+            ci = (root / "scripts/ci-inner.sh").read_text()
+            native = "\tpython3 scripts/run-android-gradle.py $(GRADLE_FLAGS) :app:hostNativeTest"
+            route = 'python3 scripts/run-android-gradle.py --test-gate ${GRADLE_FLAGS:-} :app:testDebugUnitTest :app:testReleaseUnitTest'
+            self.assertEqual(make.count(native), 1)
+            self.assertEqual(ci.count(route), 1)
+            for case in ("native-noop", "ci-direct", "ci-unlocked-delete"):
+                with self.subTest(case=case):
+                    (root / "Makefile").write_text(make.replace(native, "\t@true\n# " + native) if case == "native-noop" else make)
+                    mutant_ci = ci
+                    if case == "ci-direct":
+                        mutant_ci = ci.replace(route, "sh -c 'cd android && ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest'")
+                    elif case == "ci-unlocked-delete":
+                        mutant_ci = ci + "\nrm -rf android/app/build/test-results\n"
+                    (root / "scripts/ci-inner.sh").write_text(mutant_ci)
+                    with patch.dict(globals(), ROOT=root):
+                        result = unittest.TestResult()
+                        PipelineDefinitionTests("test_android_native_build_pins_and_host_gate").run(result)
+                    self.assertEqual(result.testsRun, 1)
+                    self.assertEqual(result.errors, [], "mutation must fail an assertion, not fixture setup")
+                    self.assertFalse(result.wasSuccessful(), "policy accepted " + case)
 
 
 if __name__ == "__main__":

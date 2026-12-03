@@ -143,6 +143,7 @@ public final class GeoDetailsActivityTest {
         MainActivity.setSessionFactoryForTests(dispatcher -> session);
         controller = Robolectric.buildActivity(MainActivity.class).setup().visible();
         MainActivity activity = controller.get();
+        ((android.widget.CheckBox) activity.findViewById(R.id.use_remote)).setChecked(true);
         ((EditText) activity.findViewById(R.id.api_url)).setText("https://api.example.test");
         activity.findViewById(R.id.run).performClick();
         calls.get(0).callback.onSuccess(raw, ReportParser.parse(raw));

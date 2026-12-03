@@ -50,6 +50,14 @@ write_binary_companion() {
     printf 'gradle binary test metadata\n' >"$dir/results.bin"
 }
 
+# Synthetic opaque metadata: only XML supplies test evidence.
+write_modern_binary_companion() {
+    dir=$1/binary
+    mkdir -p -- "$dir"
+    printf 'gradle output events\n' >"$dir/output-events.bin"
+    printf 'gradle generic test results\n' >"$dir/results-generic.bin"
+}
+
 expect_failure() {
     name=$1
     if "$gate" "$case_dir/debug" "$case_dir/release" >"$case_dir/stdout" 2>"$case_dir/stderr"; then
@@ -238,6 +246,16 @@ case "$(cat "$case_dir/stdout")" in
     *) printf 'not ok - binary metadata changed XML test totals\n' >&2; exit 1 ;;
 esac
 
+reset_case gradle-modern-binary
+write_good_pair
+write_modern_binary_companion "$case_dir/debug"
+write_modern_binary_companion "$case_dir/release"
+expect_success 'exact Gradle 9.9.2 binary companions are accepted but not counted'
+case "$(cat "$case_dir/stdout")" in
+    *'debug unit-test collection verified:'*'(3 tests;'*'release unit-test collection verified:'*'(3 tests;'*) ;;
+    *) printf 'not ok - modern binary metadata changed XML test totals\n' >&2; exit 1 ;;
+esac
+
 reset_case binary-xml
 write_good_pair
 write_binary_companion "$case_dir/debug"
@@ -290,6 +308,115 @@ truncate -s 50331648 "$case_dir/debug/binary/output.bin"
 truncate -s 50331648 "$case_dir/debug/binary/output.bin.idx"
 truncate -s 50331648 "$case_dir/debug/binary/results.bin"
 expect_failure 'binary companion total byte bound is enforced'
+
+# Exercise each variant independently: valid modern metadata must not hide XML
+# failures, and each rejection must start from an otherwise valid collection.
+for variant in debug release; do
+    reset_case "modern-$variant-only"
+    write_good_pair
+    write_modern_binary_companion "$case_dir/$variant"
+    expect_success "modern companion in $variant independently accepted"
+
+    for filename in output-events.bin results-generic.bin; do
+        reset_case "modern-$variant-missing-$filename"
+        write_good_pair
+        write_modern_binary_companion "$case_dir/$variant"
+        rm -f -- "$case_dir/$variant/binary/$filename"
+        expect_failure "modern $variant missing $filename rejected"
+
+        reset_case "modern-$variant-symlink-$filename"
+        write_good_pair
+        write_modern_binary_companion "$case_dir/$variant"
+        mv -- "$case_dir/$variant/binary/$filename" "$case_dir/outside.bin"
+        ln -s -- "$case_dir/outside.bin" "$case_dir/$variant/binary/$filename"
+        expect_failure "modern $variant symlink $filename rejected"
+
+        reset_case "modern-$variant-fifo-$filename"
+        write_good_pair
+        write_modern_binary_companion "$case_dir/$variant"
+        rm -f -- "$case_dir/$variant/binary/$filename"
+        mkfifo -- "$case_dir/$variant/binary/$filename"
+        expect_failure "modern $variant FIFO $filename rejected"
+
+        reset_case "modern-$variant-nested-$filename"
+        write_good_pair
+        write_modern_binary_companion "$case_dir/$variant"
+        rm -f -- "$case_dir/$variant/binary/$filename"
+        mkdir -- "$case_dir/$variant/binary/$filename"
+        expect_failure "modern $variant directory $filename rejected"
+
+        reset_case "modern-$variant-oversized-$filename"
+        write_good_pair
+        write_modern_binary_companion "$case_dir/$variant"
+        truncate -s 67108865 "$case_dir/$variant/binary/$filename"
+        expect_failure "modern $variant oversized $filename rejected"
+    done
+
+    for filename in output.bin output.bin.idx results.bin; do
+        reset_case "modern-$variant-mixed-$filename"
+        write_good_pair
+        write_modern_binary_companion "$case_dir/$variant"
+        : >"$case_dir/$variant/binary/$filename"
+        expect_failure "modern $variant with legacy $filename rejected within entry bound"
+    done
+
+    for filename in results.bin unexpected.bin in-progress-results-generic.bin nested.xml; do
+        reset_case "modern-$variant-substituted-$filename"
+        write_good_pair
+        write_modern_binary_companion "$case_dir/$variant"
+        mv -- "$case_dir/$variant/binary/results-generic.bin" "$case_dir/$variant/binary/$filename"
+        expect_failure "modern $variant substituted $filename rejected within entry bound"
+    done
+
+    reset_case "modern-$variant-unfinished"
+    write_good_pair
+    write_modern_binary_companion "$case_dir/$variant"
+    : >"$case_dir/$variant/binary/in-progress-results-generic.bin"
+    expect_failure "modern $variant with unfinished results alongside final results rejected"
+
+    reset_case "modern-$variant-symlink-directory"
+    write_good_pair
+    write_modern_binary_companion "$case_dir/$variant"
+    mv -- "$case_dir/$variant/binary" "$case_dir/outside-binary"
+    ln -s -- "$case_dir/outside-binary" "$case_dir/$variant/binary"
+    expect_failure "modern $variant symlinked binary directory rejected"
+
+    reset_case "modern-$variant-no-xml"
+    write_good_pair
+    write_modern_binary_companion "$case_dir/$variant"
+    rm -f -- "$case_dir/$variant/TEST-"*.xml
+    expect_failure "modern $variant metadata alone cannot supply XML evidence"
+
+    reset_case "modern-$variant-failed-xml"
+    write_good_pair
+    write_modern_binary_companion "$case_dir/$variant"
+    write_suite_file "$case_dir/$variant/TEST-$generic_class.xml" "$generic_class" "$generic_class" 1 0 1
+    expect_failure "modern $variant metadata cannot hide failed XML"
+done
+
+reset_case binary-both-layouts
+write_good_pair
+write_binary_companion "$case_dir/debug"
+write_modern_binary_companion "$case_dir/debug"
+expect_failure 'union of both complete binary layouts exceeds entry bound'
+
+reset_case binary-empty
+write_good_pair
+mkdir -- "$case_dir/debug/binary"
+expect_failure 'empty binary metadata directory is rejected'
+
+reset_case binary-different-layouts
+write_good_pair
+write_binary_companion "$case_dir/debug"
+write_modern_binary_companion "$case_dir/release"
+expect_success 'complete legacy and modern layouts accepted in separate variants'
+
+reset_case modern-binary-byte-boundary
+write_good_pair
+write_modern_binary_companion "$case_dir/debug"
+truncate -s 67108864 "$case_dir/debug/binary/output-events.bin"
+truncate -s 67108864 "$case_dir/debug/binary/results-generic.bin"
+expect_success 'modern binary per-file and aggregate byte limits are inclusive'
 
 reset_case good
 write_good_pair

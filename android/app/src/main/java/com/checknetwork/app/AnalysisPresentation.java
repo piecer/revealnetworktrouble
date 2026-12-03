@@ -2,6 +2,7 @@ package com.checknetwork.app;
 
 import com.checknetwork.app.core.AnalysisPresentationRegistry;
 import com.checknetwork.app.core.Report;
+import com.checknetwork.app.core.ReportMarkdownExporter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -29,15 +30,37 @@ public final class AnalysisPresentation {
     }
 
     private final List<Block> blocks;
+    private final com.checknetwork.app.core.TopologyGraphModel topologyGraph;
+    public com.checknetwork.app.core.TopologyGraphModel topologyGraph() { return topologyGraph; }
     private final com.checknetwork.app.core.GeoDetails geoDetails;
-    private AnalysisPresentation(List<Block> blocks, com.checknetwork.app.core.GeoDetails geoDetails) {
+    private AnalysisPresentation(List<Block> blocks, com.checknetwork.app.core.GeoDetails geoDetails, Report report) {
         this.blocks = Collections.unmodifiableList(blocks);
         this.geoDetails = geoDetails;
+        this.topologyGraph = com.checknetwork.app.core.TopologyGraphModel.from(report);
     }
     public java.util.Optional<com.checknetwork.app.core.GeoDetails> geoDetails() {
         return java.util.Optional.ofNullable(geoDetails);
     }
     public List<Block> blocks() { return blocks; }
+
+    /** Local provenance is owned by the session mode, not untrusted report metadata. */
+    public static AnalysisPresentation from(Report report, boolean local) {
+        if (!local) return from(report);
+        List<Block> out = new ArrayList<>();
+        SafeBudget budget = new SafeBudget(MAX_SAFE_PRESENTATION_CHARS);
+        addSafe(out, budget, "report_context", "Report", "Status: " + ReportMarkdownExporter.localReportStatus(report)
+                + "\nObservation point: " + ReportMarkdownExporter.LOCAL_OBSERVATION_POINT
+                + "\nStarted: " + report.startedAt() + "\nDuration: " + report.durationMs() + " ms");
+        addSafe(out, budget, "local_limits", "Local scope and limits", ReportMarkdownExporter.LOCAL_LIMITATIONS);
+        StringBuilder results = new StringBuilder("Checks: ").append(report.summary().total()).append(" total");
+        for (Report.Result result : report.results()) results.append("\n")
+                .append(AnalysisPresentationRegistry.kindLabel(result.kind())).append(" — ")
+                .append(ReportMarkdownExporter.localResultOutcome(result)).append(" — ")
+                .append(result.latencyMs()).append(" ms");
+        addSafe(out, budget, "result_summary", "Result summary", results.toString());
+        out.add(new Block("raw_results", "Raw results", rawResults(report), true));
+        return new AnalysisPresentation(out, null, report);
+    }
 
     public static AnalysisPresentation from(Report report) {
         List<Block> out = new ArrayList<>();
@@ -80,7 +103,7 @@ public final class AnalysisPresentation {
                 "Nodes: " + topology.nodeCount() + "\nLinks: " + topology.linkCount() + "\nRoutes: "
                         + topology.routeCount() + "\nTruncated: " + (topology.truncated() ? "yes" : "no")));
         out.add(new Block("raw_results", "Raw results", rawResults(report), true));
-        return new AnalysisPresentation(out, report.geoDetails().orElse(null));
+        return new AnalysisPresentation(out, report.geoDetails().orElse(null), report);
     }
 
     private static void addSafe(List<Block> out, SafeBudget budget, String key, String heading, String body) {

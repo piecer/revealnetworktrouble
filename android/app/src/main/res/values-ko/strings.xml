@@ -112,4 +112,36 @@
     <string name="hint_https">https:// URL</string>
     <string name="hint_service">호스트 또는 호스트:포트</string>
     <string name="hint_trace">호스트명 또는 IP 주소</string>
+    <string name="use_remote">원격 API 사용</string>
+    <string name="local_mode_explanation">이 기기: API 없이 이 Android 기기에서 검사합니다. HTTP는 상태와 헤더만 측정하며 응답 본문은 다운로드하지 않습니다. 지원되는 환경에서 제한된 UDP 탐사로 경로를 추적합니다. 무응답은 네트워크 장애의 증거가 아닙니다. 자동 분석, Geo 및 IP 정보 보강은 제공하지 않습니다. 원본 JSON의 관측 지점은 android_device입니다.</string>
+    <string name="remote_mode_explanation">원격 API: 이 기기가 아닌 설정한 API 서버에서 검사합니다.</string>
+    <string name="error_local_network">기기 내 진단을 시작하거나 완료하지 못했습니다. 이전 로컬 검사가 아직 종료 중일 수 있습니다. 잠시 후 다시 시도하세요.</string>
+    <string name="error_local_report">기기 내 진단이 유효한 보고서를 생성하지 못했습니다.</string>
+    <string name="topology_heading">경로 토폴로지 · 2D</string>
+    <string name="topology_routes">대상 및 시도</string>
+    <string name="topology_all">완료된 모든 시도</string>
+    <string name="topology_route">%1$d · %2$s · 시도 %3$d</string>
+    <string name="topology_partial">진단 중단·관측된 구간</string>
+    <string name="topology_partial_explanation">실행이 중단되어 관측된 홉만 표시합니다. 완료되거나 도달한 경로가 아닙니다. 미관측 구간은 네트워크 장애를 뜻하지 않습니다.</string>
+    <string name="topology_no_observations">경로 관측 자료가 없습니다. 네트워크 장애를 의미하지 않습니다. 시도를 선택하면 실행 상세를 확인할 수 있습니다.</string>
+    <string name="topology_completed">측정 완료 · 대상 도달: %1$s</string>
+    <string name="topology_yes">예</string>
+    <string name="topology_no">아니요</string>
+    <string name="topology_diagnostic">실행: %1$s\n%2$s</string>
+    <string name="topology_hide_unknown">무응답 홉 숨기기 (추론 연결 유지)</string>
+    <string name="topology_legend">테두리/연결 색은 시도를 구분합니다. 채움 = RTT: 청록 ≤20 ms, 황색 ≤100 ms, 산호색 &gt;100 ms; 회색 = 미관측. 점선은 무응답 구간을 잇는 표시이며 직접 인접 관계가 아닙니다. 압축 RTT/TTL 범위는 집계 값이며 시도별 정확한 측정값이 아닙니다.</string>
+    <string name="topology_help">노드를 눌러 상세 보기. 노드나 빈 공간을 끌어 이동합니다. +/− 확대·축소, 초기화로 맞춥니다. 키보드: 좌우는 노드 선택, 상하는 이동, +/−는 확대·축소. 노드 선택기로도 같은 상세 정보를 확인할 수 있습니다.</string>
+    <string name="topology_zoom_in">확대</string>
+    <string name="topology_zoom_out">축소</string>
+    <string name="topology_reset">초기화</string>
+    <string name="topology_nodes">관측 노드 상세</string>
+    <string name="topology_unknown">무응답 홉 ×%1$d</string>
+    <string name="topology_rtt_missing">RTT 미관측</string>
+    <string name="topology_rtt">RTT %1$s ms</string>
+    <string name="topology_rtt_mean">평균 RTT %1$s ms (집계)</string>
+    <string name="topology_node_details">%1$s\nTTL %2$s · 위치 %3$d\nIP/주소: %4$s\n%5$s</string>
+    <string name="topology_coverage">노드 %1$d/%2$d개, 연결 %3$d/%4$d개 표시. 한도: 노드 500개 / 연결 1000개. 더 자세히 보려면 시도를 선택하세요.</string>
+    <string name="topology_limited">불완전한 범위: 원본 또는 표시 구간에 제한이 있습니다. 누락된 홉은 만들어 넣지 않았습니다.</string>
+    <string name="topology_canvas">방향성 2D 경로 그래프. 접근 가능한 상세 정보는 노드 선택기를 이용하세요.</string>
+    <string name="topology_result_diagnostic">결과 전체의 실행 정보 (개별 시도 판정 아님): %1$s\n%2$s</string>
 </resources>

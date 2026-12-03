@@ -1,1 +1,4 @@
-# The app uses only Android platform APIs and does not require custom keep rules.
+# JNI exports bind this class and its native method names, including in release.
+-keep,allowoptimization class com.checknetwork.app.network.NativeTraceProbe {
+    native <methods>;
+}

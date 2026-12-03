@@ -1525,12 +1525,154 @@ test('checker execution findings render generic text instead of backend prose', 
   const backend = JSON.parse(serialized);
   backend.analysis.findings[0].title = 'private target and panic prose';
   backend.analysis.findings[0].summary = 'Bearer secret-token';
-  const { document } = setup(async () => response(JSON.stringify(backend)));
+  const { document } = setup(async () => response(JSON.stringify(backend)), { url: 'https://ui.example.test/?lang=en#diagnostics' });
   submit(document); await flush();
   const findings = document.querySelector('[data-analysis-section="findings"]');
   assert.match(findings.textContent, /checker stopped unexpectedly/i);
   assert.match(findings.textContent, /execution capacity was unavailable/i);
   assert.doesNotMatch(findings.textContent, /private target|panic prose|secret-token|Bearer/i);
+});
+
+test('U-2 localizes every finding body and directness without changing default English export', async () => {
+  const contract = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
+  const { FINDING_PRESENTATION_REGISTRY, presentReport } = await import('./app.js');
+  const seen = new Set();
+  for (const scenario of contract.scenarios.filter(item => item.name.startsWith('finding.'))) {
+    let englishExport;
+    for (const lang of ['ko', 'en']) {
+      const { document, app, dom } = setup(undefined, { url: `https://ui.example.test/?lang=${lang}#diagnostics` });
+      try {
+        const value = structuredClone(scenario.report);
+        const before = JSON.stringify(value);
+        const markdown = presentReport(document, value);
+        if (lang === 'ko') englishExport = markdown;
+        else assert.equal(markdown, englishExport, `${scenario.name}: UI language must not change export`);
+        for (const [index, finding] of value.analysis.findings.entries()) {
+          seen.add(finding.code);
+          const entry = FINDING_PRESENTATION_REGISTRY[`finding.${finding.code}`];
+          const article = document.querySelectorAll('.finding')[index];
+          assert.equal(article.querySelector('.finding-panel'), null);
+          article.querySelector('.finding-toggle').click();
+          for (const [key, field, selector] of [['cause', 'cause', 'p'], ['next_action', 'action', 'label'], ['expectation', 'expectation', 'p'], ['coverage_limitation', 'limitation', 'p']]) {
+            const text = article.querySelector(`[data-semantic-key="${key}"] ${selector}`).textContent;
+            if (lang === 'en') assert.equal(text, entry[field]);
+            else {
+              assert.match(text, /[가-힣]/u, `${finding.code}.${field}`);
+              assert.notEqual(text, entry[field], `${finding.code}.${field}`);
+            }
+            assert.ok(markdown.includes(entry[field]), `${finding.code}: canonical export ${field}`);
+          }
+          const directness = article.querySelector('[data-semantic-key="evidence_directness"] p').textContent;
+          const expected = lang === 'ko' ? {
+            direct: '검사 결과에서 직접 관측한 근거입니다.',
+            corroborated: '여러 제한된 관측 사실이 뒷받침하는 근거입니다.',
+            limited: '제한된 근거이므로 별도의 검증이 필요합니다.'
+          } : {
+            direct: 'Direct result evidence.',
+            corroborated: 'Corroborated evidence from multiple bounded facts.',
+            limited: 'Limited evidence; independent verification is required.'
+          };
+          assert.equal(directness, expected[finding.confidence]);
+          assert.equal(document.querySelectorAll('.finding-panel').length, 1);
+          assert.ok(document.querySelectorAll('*').length <= MAX_DOCUMENT_ELEMENTS);
+        }
+        assert.equal(JSON.stringify(value), before, 'localization cannot mutate the report');
+      } finally { app.destroy(); dom.window.close(); }
+    }
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(FINDING_PRESENTATION_REGISTRY).map(key => key.slice('finding.'.length)).sort());
+});
+
+test('U-2 Korean summary localizes status scope and bounded coverage without changing counts or export', async () => {
+  const contract = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
+  const { presentReport } = await import('./app.js');
+  const statuses = {
+    healthy: '설정된 모든 검사가 관측 범위 안에서 완료되었습니다. 서비스 전체의 정상 여부를 뜻하지 않습니다.',
+    degraded: '하나 이상의 제한된 관측에서 품질 저하가 나타났습니다. 더 넓은 범위의 정상 여부는 판단하지 않았습니다.',
+    unreachable: '하나 이상의 제한된 관측에서 대상에 도달하지 못했습니다. 더 넓은 범위의 정상 여부는 판단하지 않았습니다.'
+  };
+  for (const [status, text] of Object.entries(statuses)) {
+    for (const withAnalysis of [false, true]) {
+      const { document, app, dom } = setup();
+      try {
+        const value = structuredClone(contract.scenarios.find(item => item.report.status === status).report);
+        if (!withAnalysis) delete value.analysis;
+        const markdown = presentReport(document, value);
+        assert.equal(document.querySelector('#summary .status').textContent, text);
+        const metrics = [...document.querySelectorAll('#summary dl > div')].map(node => [node.querySelector('dt').textContent, node.querySelector('dd').textContent]);
+        assert.deepEqual(metrics, [
+          ['검사', String(value.summary.total)], ['문제 없음', String(value.summary.passed)], ['문제 보고', String(value.summary.failed)], ['소요', `${value.duration_ms} ms`],
+          ['관측 위치', 'API 서버 실행 환경이며, 현재 브라우저나 휴대전화가 아닙니다.'],
+          ['커버리지', withAnalysis ? `제한된 커버리지 사실: ${status === 'degraded' ? 9 : 2}건` : '자동 분석 불가']
+        ]);
+        assert.doesNotMatch(document.querySelector('#summary').textContent, /bounded coverage facts|execution environment|At least one|All configured/);
+        assert.match(markdown, /Observation point: API server execution environment, not this browser or phone\./);
+        assert.ok(markdown.includes(`Result status: no issue reported: ${value.summary.passed}`));
+      } finally { app.destroy(); dom.window.close(); }
+    }
+  }
+});
+
+test('U-2 localizes all bounded evidence shapes while preserving values and omitting hostile prose', async () => {
+  const contract = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
+  const { presentReport } = await import('./app.js');
+  const examples = {
+    error_code: '관측 코드:',
+    'http.status_code': '관측 HTTP 상태: 503. 기대 HTTP 상태: 200.',
+    resolver_comparison: '관측 레코드 집합 차이: 시스템에만 1개, 기준에만 1개.',
+    sample_stats: '관측 표본: 총 3개, 성공 1개, 실패 2개, 성공률 33%.',
+    stage_timing: '관측 지배적 단계 ttfb: 전체 1970 ms 중 1500 ms.',
+    'tls.certificate_expires_at': '관측 UTC 시각: 2026-09-09T00:00:00Z.',
+    'traceroute.attempts_cancelled': '관측 횟수: 1. 기대 횟수: 0.',
+    'traceroute.attempts_execution_failed': '관측 횟수: 1. 기대 횟수: 0.',
+    'traceroute.attempts_reached': '관측 완료 시도 도달: 2회 중 1회. 기대 완료 시도 도달: 2회 중 2회.',
+    'traceroute.attempts_timed_out': '관측 횟수: 1. 기대 횟수: 0.',
+    'traceroute.execution_failures': '관측 실행 실패: 총 2회, 시간 초과 1회, 취소 1회, 명령 오류 0회.',
+    'traceroute.path_signatures': '관측 완료 경로 근거 수: 2.',
+    'traceroute.path_status': '관측 완료 경로 근거 수: 1.'
+  };
+  const seen = new Set();
+  for (const scenario of contract.scenarios) {
+    for (const evidence of scenario.report.analysis.evidence) {
+      if (seen.has(evidence.signal)) continue;
+      seen.add(evidence.signal);
+      const value = structuredClone(scenario.report);
+      const findingIndex = value.analysis.findings.findIndex(finding => finding.evidence_ids.includes(evidence.id));
+      const ko = setup();
+      const en = setup(undefined, { url: 'https://ui.example.test/?lang=en#diagnostics' });
+      try {
+        const target = value.analysis.evidence.find(item => item.id === evidence.id);
+        target.attempt = 10;
+        const englishExport = presentReport(en.document, value);
+        assert.equal(presentReport(ko.document, value), englishExport);
+        for (const view of [ko, en]) view.document.querySelectorAll('.finding-toggle')[findingIndex].click();
+        const rows = view => [...view.document.querySelectorAll('.finding-panel tbody tr')].map(row => row.textContent);
+        const koRows = rows(ko); const enRows = rows(en);
+        assert.equal(koRows.length, enRows.length);
+        assert.ok(koRows.some(row => row.includes(examples[evidence.signal])), evidence.signal);
+        assert.ok(koRows.includes('제한된 시도: 10.'));
+        for (const [index, row] of koRows.entries()) {
+          assert.match(row, /[가-힣]/u);
+          assert.deepEqual((row.match(/\d+/g) || []).sort(), (enRows[index].match(/\d+/g) || []).sort(), `${evidence.signal}: numeric values`);
+        }
+        assert.equal(ko.document.querySelector('.finding-panel th').textContent, '안전한 범위 내 관측 사실');
+        assert.equal(en.document.querySelector('.finding-panel th').textContent, 'Safe bounded fact');
+        const poison = 'PRIVATE_CANARY https://secret.example/credential 192.0.2.1 <script>secret</script>';
+        for (const item of value.analysis.evidence) { item.observed = poison; item.expected = poison; item.address = poison; delete item.attempt; }
+        for (const finding of value.analysis.findings) { finding.title = poison; finding.summary = poison; }
+        for (const action of value.analysis.actions) { action.title = poison; action.step = poison; }
+        for (const view of [ko, en]) {
+          const markdown = presentReport(view.document, value);
+          view.document.querySelectorAll('.finding-toggle')[findingIndex].click();
+          const panel = view.document.querySelector('.finding-panel');
+          assert.equal(panel.querySelectorAll('tbody tr').length, 0);
+          assert.doesNotMatch(panel.textContent + markdown, /PRIVATE_CANARY|secret\.example|credential|192\.0\.2\.1|<script>/);
+          assert.ok(panel.textContent.includes(view === ko ? '표시할 수 있는 허용 목록 내 제한된 근거 값이 없습니다.' : 'No allowlisted bounded evidence value was available for display.'));
+        }
+      } finally { for (const view of [ko, en]) { view.app.destroy(); view.dom.window.close(); } }
+    }
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(examples).sort());
 });
 
 test('Web presentation registry exhaustively matches all producer finding keys with fixed relationships', async () => {
@@ -1845,7 +1987,7 @@ test('producer presentation fixture is consumed exactly across all 36 DOM and Ma
   }
 
   for (const scenario of contract.scenarios) await t.test(scenario.name, async () => {
-    const { dom, document } = setup();
+    const { dom, document } = setup(undefined, { url: 'https://ui.example.test/?lang=en#diagnostics' });
     const markdown = presentReport(document, structuredClone(scenario.report));
 
     const root = document.querySelector('#analysis-report');
@@ -1902,7 +2044,7 @@ test('producer presentation fixture is consumed exactly across all 36 DOM and Ma
     }
     if (scenario.name === 'control.mixed_greeting_healthy_dns_failed') {
       assert.match(status.textContent, /degraded|requires attention/i);
-      assert.match(verdict.textContent, new RegExp(lexLabel('verdict.attention', 'ko')));
+      assert.match(verdict.textContent, new RegExp(lexLabel('verdict.attention', 'en')));
       assert.match(root.textContent, /require attention/i);
       assert.equal(visibleText.match(new RegExp(greetingScope, 'g'))?.length, 1);
       assert.equal(document.body.textContent.match(new RegExp(greetingScope, 'g'))?.length, 2);

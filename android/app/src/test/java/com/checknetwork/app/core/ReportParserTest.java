@@ -222,7 +222,7 @@ public final class ReportParserTest {
             androidCodes.add(code.name().toLowerCase(java.util.Locale.ROOT));
         }
         assertEquals("Android FindingCode must equal the exact producer fixture", producerCodes, androidCodes);
-        assertEquals(23, androidCodes.size());
+        assertEquals(26, androidCodes.size());
 
         Object[] invalidCodes = {"future_finding", JSONObject.NULL, 7, "x".repeat(129),
                 "tls_untrusted\nBearer HOSTILE_SECRET_CANARY"};
@@ -625,7 +625,7 @@ public final class ReportParserTest {
         Set<String> actual=result.has("details")&&!result.isNull("details")?jsonStringSet(result.getJSONObject("details").names()):Set.of();
         boolean hasDetails=result.has("details"),hasError=result.has("error_code");
         if(hasDetails&&hasError&&"unreachable".equals(result.getString("status"))
-                &&Set.of("cancelled","checker_capacity_unavailable","checker_panic","connection_failed",
+                &&Set.of("checker_capacity_unavailable","checker_panic","connection_failed",
                 "network_policy_blocked","timeout").contains(result.getString("error_code"))
                 &&Set.of("dns","tcp").contains(result.getString("kind")))return true;
         if(hasDetails&&hasError&&"traceroute".equals(result.getString("kind"))
@@ -657,6 +657,58 @@ public final class ReportParserTest {
         JSONArray kinds=shape.getJSONArray("kinds");
         for(int i=0;i<kinds.length();i++)if(!Set.of("dns","tcp").contains(kinds.getString(i)))return kinds.getString(i);
         return kinds.getString(0);
+    }
+
+    @Test public void terminalDetailsRequireObservationOrExplicitLegacyPolicy() throws Exception {
+        for (String kind : new String[]{"http", "https", "smtp", "dns", "tcp", "traceroute"}) {
+            for (String code : new String[]{"cancelled", "checker_capacity_unavailable", "checker_panic",
+                    "connection_failed", "network_policy_blocked", "timeout"}) {
+                JSONObject result = resultObject(kind, "unreachable").put("error_code", code);
+                ReportParser.parse(oneResultReport(result).toString());
+                boolean legacyDnsTcp = Set.of("dns", "tcp").contains(kind) && !"cancelled".equals(code);
+                boolean legacyCancelledTrace = "traceroute".equals(kind) && "cancelled".equals(code);
+                result.put("details", new JSONObject());
+                if (legacyDnsTcp || legacyCancelledTrace) {
+                    assertTrue(ReportParser.parse(oneResultReport(result).toString()).results().get(0).details().isEmpty());
+                } else {
+                    assertThrows(kind + "/" + code + " empty details", ReportParseException.class,
+                            () -> ReportParser.parse(oneResultReport(result).toString()));
+                }
+                result.getJSONObject("details").put("unknown_detail_key", "HOSTILE_DETAIL_VALUE_CANARY");
+                if (legacyDnsTcp) {
+                    assertEquals("HOSTILE_DETAIL_VALUE_CANARY", ReportParser.parse(oneResultReport(result).toString())
+                            .results().get(0).details().get("unknown_detail_key"));
+                } else {
+                    assertThrows(kind + "/" + code + " unknown details", ReportParseException.class,
+                            () -> ReportParser.parse(oneResultReport(result).toString()));
+                }
+                result.put("details", new JSONObject().put("sample_stats", blockValueFor("sample_stats")));
+                if (producerBlockScope(kind, "unreachable", code).contains("sample_stats")) {
+                    assertTrue(ReportParser.parse(oneResultReport(result).toString()).results().get(0)
+                            .details().containsKey("sample_stats"));
+                } else {
+                    assertThrows(kind + "/" + code + " out-of-scope block", ReportParseException.class,
+                            () -> ReportParser.parse(oneResultReport(result).toString()));
+                }
+            }
+        }
+    }
+
+    @Test public void namedTerminalShapesRejectEmptyDetailsButGreetingKeepsLegacyEmptyObject() throws Exception {
+        String[][] terminals = {{"http", "invalid_url"}, {"https", "response_read_failed"},
+                {"https", "tls_downgrade"}, {"https", "tls_handshake_failed"},
+                {"imaps", "invalid_address"}, {"traceroute", "invalid_address"},
+                {"traceroute", "traceroute_unavailable"}};
+        for (String[] terminal : terminals) {
+            JSONObject result = resultObject(terminal[0], "unreachable").put("error_code", terminal[1]);
+            ReportParser.parse(oneResultReport(result).toString());
+            result.put("details", new JSONObject());
+            assertThrows(terminal[0] + "/" + terminal[1], ReportParseException.class,
+                    () -> ReportParser.parse(oneResultReport(result).toString()));
+        }
+        JSONObject greeting = resultObject("smtp", "degraded").put("error_code", "service_greeting_unverified")
+                .put("details", new JSONObject());
+        assertTrue(ReportParser.parse(oneResultReport(greeting).toString()).results().get(0).details().isEmpty());
     }
 
     @Test public void exactNamedShapesPreserveLegitimateProducerGeneralErrors() throws Exception {
@@ -989,7 +1041,9 @@ public final class ReportParserTest {
     }
 
     private static JSONObject reportForResultShape(JSONObject shape) throws Exception {
-        return reportForResultShape(shape,shape.getJSONArray("kinds").getString(0));
+        // Generic hostile-detail mutations need a closed kind, not the explicit
+        // DNS/TCP terminal legacy payload exception (covered independently).
+        return reportForResultShape(shape,detailRejectingAllowedKind(shape));
     }
 
     private static JSONObject reportForResultShape(JSONObject shape,String kind) throws Exception {
@@ -1005,7 +1059,9 @@ public final class ReportParserTest {
             JSONArray optional = shape.getJSONArray("optional_details");
             for (int i = 0; i < optional.length(); i++) putContractDetail(details, optional.getJSONObject(i), shape, kind);
         }
-        if (required.length() > 0 || shape.getJSONArray("optional_details").length() > 0) result.put("details", details);
+        // Optional blocks are a union across kinds; after scope filtering an empty
+        // object is not an observation and the producer omits it.
+        if (details.length() > 0) result.put("details", details);
         return oneResultReport(result);
     }
 
@@ -1049,15 +1105,37 @@ public final class ReportParserTest {
         return details;
     }
 
+    @Test public void unexpectedHttpStatusRetainsObservedStageTiming() throws Exception {
+        for (String kind : new String[]{"http", "https"}) {
+            JSONObject value = resultObject(kind, "unreachable").put("error_code", "unexpected_status")
+                    .put("details", new JSONObject().put("status_code", 503).put("expected_status", 200)
+                            .put("stage_timing", new JSONObject().put("connect_ms", 0).put("ttfb_ms", 12)));
+            Report parsed = ReportParser.parse(oneResultReport(value).toString());
+            assertEquals(Report.Status.UNREACHABLE, parsed.results().get(0).status());
+            Map<?, ?> timing = (Map<?, ?>) parsed.results().get(0).details().get("stage_timing");
+            assertNotNull(kind, timing);
+            assertEquals(Set.of("connect_ms", "ttfb_ms"), timing.keySet());
+            assertEquals(0, ((Number) timing.get("connect_ms")).intValue());
+            assertEquals(12, ((Number) timing.get("ttfb_ms")).intValue());
+            assertFalse(timing.containsKey("dns_ms"));
+            assertFalse(timing.containsKey("tls_ms"));
+            assertThrows(UnsupportedOperationException.class, timing::clear);
+        }
+    }
+
     // Producer scope, asserted here rather than assumed: the shape block union is not a
     // licence for every kind inside the shape.
     private static Set<String> producerBlockScope(String kind, String status, String errorCode) {
         Set<String> keys = new HashSet<>();
         if (Set.of("checker_capacity_unavailable", "checker_panic", "network_policy_blocked").contains(errorCode)) return keys;
         if (!"traceroute".equals(kind)) keys.add("sample_stats");
-        if ("healthy".equals(status) && errorCode.isEmpty()) {
-            if ("dns".equals(kind)) keys.add("resolver_comparison");
-            if ("http".equals(kind) || "https".equals(kind)) keys.add("stage_timing");
+        if ("dns".equals(kind) && "healthy".equals(status) && errorCode.isEmpty()) {
+            keys.add("resolver_comparison");
+        }
+        if (("http".equals(kind) || "https".equals(kind)) &&
+                (("healthy".equals(status) && errorCode.isEmpty()) ||
+                 ("unreachable".equals(status) && "unexpected_status".equals(errorCode)))) {
+            keys.add("stage_timing");
         }
         return keys;
     }

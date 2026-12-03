@@ -4,9 +4,9 @@
 
 A Go diagnostic API with a static Web workspace and an Android client. It checks DNS, TCP, HTTP(S), traceroute and server-first SSH/mail greetings, then presents observations, evidence and safe next steps.
 
-## Server-side measurements
+## Measurement location
 
-Checks run on the API server, not inside the browser or Android device. A remote API does not directly measure the user's Wi-Fi or mobile-carrier path. Analysis confidence describes the strength of evidence, not the probability of a root cause. An unanswered traceroute hop is not sufficient evidence of a broken link; Geo/ASN context does not establish device location or ownership.
+Web and Android remote-mode checks run on the API server. Android defaults to on-device DNS, TCP, HTTP(S), server-first greeting probes and UDP traceroute without API configuration. Its native 2D graph presents observed paths, unknown spans and explicitly incomplete diagnostic prefixes. Local probing follows the device's default network, including applicable VPN routing; it does not isolate a physical Wi-Fi/mobile-carrier path. Local Geo enrichment, automatic analysis and a native 3D graph are not provided. A remote API does not directly measure the user's device path. Analysis confidence describes the strength of evidence, not the probability of a root cause. An unanswered traceroute hop is not sufficient evidence of a broken link; Geo/ASN context does not establish device location or ownership. See the [Android guide](android/README.md) for resource bounds and the separate physical-device acceptance status.
 
 The source VERSION is `0.1.0`; this is not a claim that a release/tag has been published. Hosted CI enforcement, exact-SHA release verification and physical-platform acceptance remain separate gates. The project is licensed under [Apache-2.0](LICENSE); publishing a release still requires separate approval.
 
@@ -85,7 +85,7 @@ Screenshot sources, hashes and reproduction conditions are recorded in [screensh
 
 ## Android
 
-Requires JDK 17, Android platform 35 and build-tools 35.0.0. Environment verification does not automatically install these dependencies.
+Canonical Android gates require a Linux host, Python 3, a C11 host compiler/linker and Linux development headers, JDK 17, Android platform 37.0, build-tools 36.0.0, NDK 27.2.12479018 and CMake 3.22.1. Environment verification does not automatically install these dependencies. See the complete [Android prerequisites](android/README.md); the host JNI tests are Linux-specific.
 
 ```sh
 # Prepare JDK/SDK first; invoke from the repository root.
@@ -96,7 +96,7 @@ make android-lint
 make android-assemble
 ```
 
-A device's localhost is the device itself: configure a reachable API explicitly. Public credentials require HTTPS. Debug and release network policies differ. Raw JSON sharing uses a confirmed private-cache content URI; the process-observed lease cannot forcibly expire an already opened descriptor or a recipient's copy. Physical-device/TalkBack acceptance is separate from JVM tests.
+Local mode needs no API URL or token in either build variant. Enable **Use remote API** only when measurements should originate from a configured server; release remote mode and public credentials require HTTPS. Explicit local HTTP diagnostics use bounded raw sockets without credentials, cookies, redirects or body downloads; this does not relax the remote API policy. Raw JSON sharing uses a confirmed private-cache content URI; the process-observed lease cannot forcibly expire an already opened descriptor or a recipient's copy. Physical-device/TalkBack acceptance is separate from JVM/Robolectric loopback tests. See [Android usage and limits](android/README.md).
 
 ## Deployment security
 
