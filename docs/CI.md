@@ -16,7 +16,7 @@
 
 ## 로컬 실행
 
-Git, Docker CLI/Compose, Python 3, Go 및 Node가 필요하다. 기존 Go 테스트 중 Compose config 계약은 daemon 변경 없이 Docker Compose CLI를 사용한다. Full에는 JDK 17과 Android platform 35/build-tools 35.0.0이 추가로 필요하다.
+Git, Docker CLI/Compose, Python 3, Go 및 Node가 필요하다. 기존 Go 테스트 중 Compose config 계약은 daemon 변경 없이 Docker Compose CLI를 사용한다. Full에는 Linux 호스트 C11 컴파일러·링커/개발 헤더, JDK 17, Android platform 37.0/build-tools 36.0.0, NDK 27.2.12479018 및 CMake 3.22.1이 추가로 필요하다. host JNI 검증을 포함한 [전체 Android 필수 환경](../android/README.md)을 따른다.
 
 ```sh
 # GitHub와 같은 수정 Go 툴체인만 해당 명령에 적용한다. 시스템 Go를 변경하지 않는다.
@@ -39,7 +39,9 @@ make ci-security
 
 ## 버전과 보안 검사 범위
 
-공유 composite action `.github/actions/toolchain/action.yml`이 Go 1.26.11, Node 22.23.1, Temurin JDK 17.0.21+9, Android CLI tools 12266719/platform 35/build-tools 35.0.0을 고정한다. SDK license 자동 수락은 CI용 설정이다. 호스트 기본 JDK/Go를 바꿀 필요가 없다. Ubuntu runner는 `ubuntu-24.04`이며 runner image 전체가 재현 가능한 digest로 고정된 환경은 아니다.
+Android canonical 실행기는 Linux procfs/subreaper와 `waitid`의 unreaped-child 관측으로 자신이 시작한 빌드·검증 프로세스의 종료를 확인합니다. TERM/HUP/INT를 받으면 소유한 프로세스들을 정리하고 XML/receipt를 보관하기 전까지 checkout/호환 잠금을 유지합니다. 종료 확인을 잃거나 커널이 종료를 완료하지 못하면 잠금을 유지하는 실패 상태이며 운영자 확인이 필요합니다. SIGKILL·실행기 crash·호스트 손실은 이 보장 범위 밖입니다. 잠금 파일 삭제나 이름 기반의 전체 Gradle 종료로 우회하지 않습니다.
+
+공유 composite action `.github/actions/toolchain/action.yml`이 Go 1.26.11, Node 22.23.1, Temurin JDK 17.0.21+9, Android CLI tools 12266719/platform 37.0/build-tools 36.0.0/NDK 27.2.12479018/CMake 3.22.1을 고정한다. SDK license 자동 수락은 CI용 설정이다. 호스트 기본 JDK/Go를 바꿀 필요가 없다. Ubuntu runner는 `ubuntu-24.04`이며 runner image 전체가 재현 가능한 digest로 고정된 환경은 아니다.
 
 Security 도구:
 

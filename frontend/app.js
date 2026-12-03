@@ -8,7 +8,7 @@ import { TopologyRenderCoordinator } from './topology-renderer.js';
 import { createViewTransform, resetViewTransform, updateViewTransform, normalizeViewport, routeColor } from './topology-visualizer.js';
 import { commonPrefix, COMMON_MAX_ADDRESSES, COMMON_MAX_INPUT_CHARS } from './common-prefix.js';
 import { canonicalPublicIP } from './topology-presentation.js';
-import { label as lexLabel, findingLabel, resolveLang, SYMPTOM_PRESETS } from './lexicon.js';
+import { label as lexLabel, findingLabel, resolveLang, SYMPTOM_PRESETS, FINDING_TEXT_KO } from './lexicon.js';
 
 // U-2: display strings resolve through the ko/en lexicon; contract codes and
 // canonical English sentences stay intact (dataset values, human export, guide).
@@ -378,28 +378,29 @@ const PRESENTATION_FAILURE = Object.freeze({
 });
 function presentationFailure() { return { ...PRESENTATION_FAILURE }; }
 
-function boundedEvidenceValue(value, shape, perspective) {
+function boundedEvidenceValue(value, shape, perspective, lang = 'en') {
   const text = String(value ?? '');
-  const prefix = perspective === 'expected' ? 'Expected' : 'Observed';
+  const ko = lang === 'ko';
+  const prefix = ko ? (perspective === 'expected' ? '기대' : '관측') : (perspective === 'expected' ? 'Expected' : 'Observed');
   if (shape === 'none') return '';
-  if (shape === 'closed_error_code') return SAFE_ERROR_CODES.has(text) ? `${prefix} code: ${text}.` : '';
-  if (shape === 'http_status') return /^(?:[1-5][0-9]{2})$/.test(text) ? `${prefix} HTTP status: ${text}.` : '';
-  if (shape === 'count') return /^(?:0|[1-9]|10)$/.test(text) ? `${prefix} count: ${text}.` : '';
+  if (shape === 'closed_error_code') return SAFE_ERROR_CODES.has(text) ? (ko ? `${prefix} 코드: ${text}.` : `${prefix} code: ${text}.`) : '';
+  if (shape === 'http_status') return /^(?:[1-5][0-9]{2})$/.test(text) ? (ko ? `${prefix} HTTP 상태: ${text}.` : `${prefix} HTTP status: ${text}.`) : '';
+  if (shape === 'count') return /^(?:0|[1-9]|10)$/.test(text) ? (ko ? `${prefix} 횟수: ${text}.` : `${prefix} count: ${text}.`) : '';
   if (shape === 'completed_fraction') {
     const match = /^(\d{1,2})\/(\d{1,2}) completed attempts reached$/.exec(text);
-    return match && +match[1] <= +match[2] && +match[2] <= 10 ? `${prefix} completed reachability: ${match[1]} of ${match[2]} attempts.` : '';
+    return match && +match[1] <= +match[2] && +match[2] <= 10 ? (ko ? `${prefix} 완료 시도 도달: ${match[2]}회 중 ${match[1]}회.` : `${prefix} completed reachability: ${match[1]} of ${match[2]} attempts.`) : '';
   }
   if (shape === 'execution_failure_counts') {
     const match = /^(\d{1,2}) execution failures: (\d{1,2}) timed out, (\d{1,2}) cancelled, (\d{1,2}) command errors$/.exec(text);
     const values = match?.slice(1).map(Number);
     return values && values.every(number => number <= 10) && values[0] === values[1] + values[2] + values[3]
-      ? `${prefix} execution failures: total ${values[0]}, timed out ${values[1]}, cancelled ${values[2]}, command errors ${values[3]}.` : '';
+      ? (ko ? `${prefix} 실행 실패: 총 ${values[0]}회, 시간 초과 ${values[1]}회, 취소 ${values[2]}회, 명령 오류 ${values[3]}회.` : `${prefix} execution failures: total ${values[0]}, timed out ${values[1]}, cancelled ${values[2]}, command errors ${values[3]}.`) : '';
   }
   if (shape === 'path_count') {
     const degraded = /^degraded segment observed among (\d{1,2}) completed attempts?$/.exec(text);
     const signatures = /^multiple successful completed path signatures among (\d{1,2}) reached completed attempts$/.exec(text);
     const count = Number((degraded || signatures)?.[1]);
-    return Number.isInteger(count) && count >= 0 && count <= 10 ? `${prefix} completed path evidence count: ${count}.` : '';
+    return Number.isInteger(count) && count >= 0 && count <= 10 ? (ko ? `${prefix} 완료 경로 근거 수: ${count}.` : `${prefix} completed path evidence count: ${count}.`) : '';
   }
   // Accepted aggregate forms are the exact strings the producer can emit, so a
   // summary that is only shaped like one is not presented.
@@ -407,37 +408,38 @@ function boundedEvidenceValue(value, shape, perspective) {
     const match = /^dominant observed phase (dns|connect|tls|ttfb) (\d{1,6}) ms of (\d{1,6}) ms total$/.exec(text);
     const values = match?.slice(2).map(Number) ?? null;
     return values && values[0] <= values[1] && values[1] <= AGGREGATE_LIMITS.stageTimingMS
-      ? `${prefix} dominant phase ${match[1]}: ${values[0]} ms of ${values[1]} ms.` : '';
+      ? (ko ? `${prefix} 지배적 단계 ${match[1]}: 전체 ${values[1]} ms 중 ${values[0]} ms.` : `${prefix} dominant phase ${match[1]}: ${values[0]} ms of ${values[1]} ms.`) : '';
   }
   if (shape === 'sample_stats_summary') {
     const match = /^(\d{1,2}) samples: (\d{1,2}) succeeded, (\d{1,2}) failed, (\d{1,2}) percent success rate$/.exec(text);
     const values = match ? match.slice(1).map(Number) : null;
     return values && values[0] >= 1 && values[0] <= AGGREGATE_LIMITS.samples && values[1] + values[2] === values[0] && values[3] <= 100
-      ? `${prefix} samples: ${values[0]}, ${values[1]} succeeded, ${values[2]} failed, ${values[3]} percent success rate.` : '';
+      ? (ko ? `${prefix} 표본: 총 ${values[0]}개, 성공 ${values[1]}개, 실패 ${values[2]}개, 성공률 ${values[3]}%.` : `${prefix} samples: ${values[0]}, ${values[1]} succeeded, ${values[2]} failed, ${values[3]} percent success rate.`) : '';
   }
   if (shape === 'record_set_summary') {
     const match = /^record sets differ: (\d{1,3}) system-only, (\d{1,3}) reference-only$/.exec(text);
     const values = match ? match.slice(1).map(Number) : null;
     return values && values[0] <= AGGREGATE_LIMITS.comparisonValues && values[1] <= AGGREGATE_LIMITS.comparisonValues && values[0] + values[1] > 0
-      ? `${prefix} record sets differ: ${values[0]} system-only, ${values[1]} reference-only.` : '';
+      ? (ko ? `${prefix} 레코드 집합 차이: 시스템에만 ${values[0]}개, 기준에만 ${values[1]}개.` : `${prefix} record sets differ: ${values[0]} system-only, ${values[1]} reference-only.`) : '';
   }
   if (shape === 'utc_timestamp') {
     const parsed = new Date(text);
     return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(text) && !Number.isNaN(parsed.valueOf()) && parsed.toISOString() === text.replace('Z', '.000Z')
-      ? `${prefix} UTC timestamp: ${text}.` : '';
+      ? (ko ? `${prefix} UTC 시각: ${text}.` : `${prefix} UTC timestamp: ${text}.`) : '';
   }
   return '';
 }
 
-function safeEvidenceFacts(finding, evidenceByID, presentation) {
+function safeEvidenceFacts(finding, evidenceByID, presentation, lang = 'en') {
   const facts = [];
   for (const id of finding.evidence_ids) {
     const item = evidenceByID.get(id); const signal = item && EVIDENCE_SIGNAL_PRESENTATION_REGISTRY[item.signal];
     if (!signal || !presentation.signals.includes(item.signal)) throw presentationFailure();
-    const observed = boundedEvidenceValue(item.observed, signal.observedShape, 'observed');
-    const expected = boundedEvidenceValue(item.expected, signal.expectedShape, 'expected');
-    if (observed) facts.push(`${signal.label}. ${observed}${expected ? ` ${expected}` : ''}`);
-    if (Number.isInteger(item.attempt) && item.attempt >= 1 && item.attempt <= 10) facts.push(`Bounded attempt: ${item.attempt}.`);
+    const observed = boundedEvidenceValue(item.observed, signal.observedShape, 'observed', lang);
+    const expected = boundedEvidenceValue(item.expected, signal.expectedShape, 'expected', lang);
+    const label = lang === 'ko' ? lexLabel(`evidence.signal.${item.signal}`, lang) : signal.label;
+    if (observed) facts.push(`${label}. ${observed}${expected ? ` ${expected}` : ''}`);
+    if (Number.isInteger(item.attempt) && item.attempt >= 1 && item.attempt <= 10) facts.push(lang === 'ko' ? `제한된 시도: ${item.attempt}.` : `Bounded attempt: ${item.attempt}.`);
   }
   return facts.slice(0, 64);
 }
@@ -541,10 +543,10 @@ function findingPanel(doc, index, detail) {
   const panel = makeNode(doc, 'div', undefined, 'finding-panel'); panel.id = `finding-panel-${index}`;
   const evidenceRegion = analysisSection(doc, 'evidence', lexLabel('supporting_evidence', lang));
   const evidenceTitle = evidenceRegion.querySelector('h3'); evidenceTitle.id = `finding-evidence-title-${index}`;
-  const evidenceBlock = semanticBlock(doc, 'supporting_evidence', facts.length ? facts.join(' ') : 'No allowlisted bounded evidence value was available for display.');
+  const evidenceBlock = semanticBlock(doc, 'supporting_evidence', facts.length ? facts.join(' ') : lexLabel('evidence.empty', lang));
   const scroll = makeNode(doc, 'div', undefined, 'evidence-scroll'); scroll.tabIndex = 0; scroll.setAttribute('aria-labelledby', evidenceTitle.id);
   const table = makeNode(doc, 'table'); table.append(makeNode(doc, 'caption', `${lexLabel('supporting_evidence', lang)} [${findingLabel(presentation.key.replace('finding.', ''), lang)}]`));
-  const head = makeNode(doc, 'thead'); const headRow = makeNode(doc, 'tr'); const th = makeNode(doc, 'th', 'Safe bounded fact'); th.scope = 'col'; headRow.append(th); head.append(headRow); table.append(head);
+  const head = makeNode(doc, 'thead'); const headRow = makeNode(doc, 'tr'); const th = makeNode(doc, 'th', lexLabel('evidence.safe_fact', lang)); th.scope = 'col'; headRow.append(th); head.append(headRow); table.append(head);
   const body = makeNode(doc, 'tbody');
   for (const fact of facts) { const row = makeNode(doc, 'tr'); row.append(makeNode(doc, 'td', fact)); body.append(row); }
   table.append(body); scroll.append(table); evidenceBlock.append(scroll); evidenceRegion.append(evidenceBlock); panel.append(evidenceRegion);
@@ -609,8 +611,9 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
     const evidenceByID = new Map(analysis.evidence.map(item => [item.id, item]));
     if (!analysis.findings.length) findings.append(makeNode(doc, 'p', 'No locally presentable finding requiring attention was derived from the observed checks.'));
     analysis.findings.forEach((finding, index) => {
-      const presentation = FINDING_PRESENTATION_REGISTRY[`finding.${finding.code}`];
-      if (!presentation) throw new TypeError('finding presentation registry is incomplete');
+      const canonical = FINDING_PRESENTATION_REGISTRY[`finding.${finding.code}`];
+      if (!canonical || (lang === 'ko' && !FINDING_TEXT_KO[finding.code])) throw presentationFailure();
+      const presentation = lang === 'ko' ? { ...canonical, ...FINDING_TEXT_KO[finding.code] } : canonical;
       const severity = ['critical', 'warning', 'info'].includes(finding.severity) ? finding.severity : 'info';
       const article = makeNode(doc, 'article', undefined, `finding finding-${severity}`);
       article.dataset.severity = severity;
@@ -623,8 +626,8 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
       toggle.type = 'button'; toggle.setAttribute('aria-expanded', 'false'); toggle.dataset.findingIndex = String(index);
       toggle.setAttribute('aria-controls', `finding-panel-${index}`);
       article.append(toggle); findings.append(article);
-      const facts = safeEvidenceFacts(finding, evidenceByID, presentation);
-      accordion.details.push(Object.freeze({ presentation, facts: Object.freeze([...facts]), directness: lexLabel(finding.confidence, lang) }));
+      const facts = safeEvidenceFacts(finding, evidenceByID, presentation, lang);
+      accordion.details.push(Object.freeze({ presentation, facts: Object.freeze([...facts]), directness: lang === 'ko' ? lexLabel(`directness.${finding.confidence}`, lang) : DIRECTNESS_LABELS[finding.confidence] }));
       accordion.toggles.push(toggle);
     });
     root.append(findings);
@@ -643,13 +646,15 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
 function renderSafeResults(doc, report, targets = {}) {
   const summary = targets.summary || doc.querySelector('#summary'); summary.replaceChildren();
   const lang = langFor(doc);
-  // Status one-liner (lexicon) heads the card; the canonical full sentence stays as the authoritative wording.
+  // Keep the full observation-scope qualifier in the selected display language.
   summary.append(makeNode(doc, 'p', lexLabel(`status.${report.status}`, lang), 'status-line'));
-  const status = makeNode(doc, 'div', undefined, `status ${report.status}`); status.append(makeNode(doc, 'span'), doc.createTextNode(OVERALL_STATUS_TEXT[report.status])); summary.append(status);
+  const status = makeNode(doc, 'div', undefined, `status ${report.status}`); status.append(makeNode(doc, 'span'), doc.createTextNode(lang === 'ko' ? lexLabel(`summary.status.${report.status}`, lang) : OVERALL_STATUS_TEXT[report.status])); summary.append(status);
   const coverage = report.analysis?.coverage;
-  const coverageSummary = coverage ? `${coverageFacts(coverage, report.results).length} bounded coverage facts` : lexLabel('section.analysis_unavailable', lang);
+  const coverageSummary = coverage
+    ? (lang === 'ko' ? lexLabel('summary.coverage_facts', lang).replace('{count}', coverageFacts(coverage, report.results).length) : `${coverageFacts(coverage, report.results).length} bounded coverage facts`)
+    : lexLabel('section.analysis_unavailable', lang);
   const metrics = makeNode(doc, 'dl');
-  for (const [key, value] of [['metric.checks', report.summary.total], ['metric.passed', report.summary.passed], ['metric.failed', report.summary.failed], ['metric.duration', `${report.duration_ms} ms`], ['metric.observation_point', OBSERVATION_POINT], ['metric.coverage', coverageSummary]]) {
+  for (const [key, value] of [['metric.checks', report.summary.total], ['metric.passed', report.summary.passed], ['metric.failed', report.summary.failed], ['metric.duration', `${report.duration_ms} ms`], ['metric.observation_point', lang === 'ko' ? lexLabel('summary.observation_point', lang) : OBSERVATION_POINT], ['metric.coverage', coverageSummary]]) {
     const item = makeNode(doc, 'div'); item.append(makeNode(doc, 'dt', lexLabel(key, lang)), makeNode(doc, 'dd', value)); metrics.append(item);
   }
   summary.append(metrics);

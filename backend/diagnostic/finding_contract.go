@@ -191,7 +191,7 @@ func aggregateBlocks(kinds []Kind, status Status, code string) []ResultDetailCon
 		if kind == KindDNS && status == StatusHealthy {
 			blocks[ResultDetailResolverComparison] = ResultDetailContract{Key: ResultDetailResolverComparison, Type: DetailTypeResolverComparisonBlock}
 		}
-		if (kind == KindHTTP || kind == KindHTTPS) && status == StatusHealthy {
+		if (kind == KindHTTP || kind == KindHTTPS) && ((status == StatusHealthy && code == "") || (status == StatusUnreachable && code == "unexpected_status")) {
 			blocks[ResultDetailStageTiming] = ResultDetailContract{Key: ResultDetailStageTiming, Type: DetailTypeStageTimingBlock}
 		}
 	}

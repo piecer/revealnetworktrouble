@@ -1627,11 +1627,14 @@ function aggregateKeysForKind(kind, status, code) {
   // an aggregate computed for them.
   if (kind === 'traceroute' || UNOBSERVED_OUTCOME_CODES.has(code)) return keys;
   keys.sample_stats = (value, fieldPath) => sampleStatsBlock(value, fieldPath);
-  // A comparison block and a timing block only exist when the lookup or the
-  // response actually completed, so a failed outcome cannot carry them.
-  if (status === 'healthy' && code === '') {
-    if (kind === 'dns') keys.resolver_comparison = (value, fieldPath) => resolverComparisonBlock(value, fieldPath);
-    if (kind === 'http' || kind === 'https') keys.stage_timing = (value, fieldPath) => stageTimingBlock(value, fieldPath);
+  // Lookup comparisons require success. HTTP timings require a completed
+  // response body, including a response whose status differs from expectation.
+  if (status === 'healthy' && code === '' && kind === 'dns') {
+    keys.resolver_comparison = (value, fieldPath) => resolverComparisonBlock(value, fieldPath);
+  }
+  if ((kind === 'http' || kind === 'https') &&
+      ((status === 'healthy' && code === '') || (status === 'unreachable' && code === 'unexpected_status'))) {
+    keys.stage_timing = (value, fieldPath) => stageTimingBlock(value, fieldPath);
   }
   return keys;
 }

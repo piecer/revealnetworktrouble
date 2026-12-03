@@ -68,6 +68,7 @@ public final class IPContextActivityTest {
         MainActivity.setSessionFactoryForTests(dispatcher -> session);
         controller = Robolectric.buildActivity(MainActivity.class).setup().visible();
         MainActivity activity = controller.get();
+        ((android.widget.CheckBox) activity.findViewById(R.id.use_remote)).setChecked(true);
         ((EditText) activity.findViewById(R.id.api_url)).setText("https://api.example.test");
         if (credential != null) {
             ((android.widget.CheckBox) activity.findViewById(R.id.auth_enabled)).setChecked(true);

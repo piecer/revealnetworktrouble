@@ -143,6 +143,7 @@ public final class FormProjectionActivityTest {
         });
         controller=Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity=controller.get();
+        ((android.widget.CheckBox)activity.findViewById(R.id.use_remote)).setChecked(true);
         ((EditText)activity.findViewById(R.id.api_url)).setText("https://api.example.test");
         return activity;
     }

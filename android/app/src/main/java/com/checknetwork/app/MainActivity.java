@@ -39,6 +39,7 @@ import java.util.Objects;
 
 /** Native diagnostics UI backed only by the bounded transport/state contracts. */
 public final class MainActivity extends Activity {
+    private static final String KEY_REMOTE="form.remote";
     private static final String KEY_API="form.api",KEY_TIMEOUT="form.timeout",KEY_KINDS="form.kinds",KEY_ADDRESSES="form.addresses",KEY_EXPECTED="form.expected",KEY_ATTEMPTS="form.attempts";
     private static final int MAX_TARGETS=ContractLimits.MAX_TARGETS;
     private static final int MAX_REMOVE_ADDRESS_CODE_POINTS=48;
@@ -90,11 +91,12 @@ public final class MainActivity extends Activity {
     private Retained retained;
     private LinearLayout targets,report,results;
     private EditText apiUrl,timeout,bearer;
-    private CheckBox authEnabled;
+    private CheckBox authEnabled,useRemote;
     private TextView error,status;
     private ProgressBar progress;
     private Button run,cancel,retry,share,shareRaw,retryRawCleanup,addTarget;
     private Report readyReport;
+    private boolean readyLocal;
     private ReadyRaw readyRaw;
     private RawShareRuntime rawRuntime;
     private PendingRawShare pendingRawShare;
@@ -115,18 +117,22 @@ public final class MainActivity extends Activity {
         ViewCompat.setAccessibilityHeading(findViewById(R.id.targets_heading),true);
         Object previous=getLastNonConfigurationInstance();
         retained=previous instanceof Retained?(Retained)previous:new Retained(sessionFactory.create(r->new Handler(Looper.getMainLooper()).post(r)));
-        session=retained.session;rawRuntime=rawRuntimeFactory.create(this);
+        session=retained.session;retained.actionOwner=owner;rawRuntime=rawRuntimeFactory.create(this);
         suppressInput=true;
         apiUrl.setSaveEnabled(false);timeout.setSaveEnabled(false);bearer.setSaveEnabled(false);
         bearer.setText(retained.bearer);authEnabled.setChecked(retained.authEnabled);
         findViewById(R.id.bearer_label).setVisibility(retained.authEnabled?View.VISIBLE:View.GONE);
         bearer.setVisibility(retained.authEnabled?View.VISIBLE:View.GONE);
+        useRemote.setSaveEnabled(false);authEnabled.setSaveEnabled(false);
+        useRemote.setChecked(savedInstanceState!=null?savedInstanceState.getBoolean(KEY_REMOTE,false):retained.remote);
+        retained.remote=useRemote.isChecked();
         restoreForm(savedInstanceState);
+        updateModeControls();
         suppressInput=false;
         wireActions();session.attach(owner,this::renderState);attachRawRuntime();
         retained.context.attach(owner, snapshot -> {
             IPContextView view = results.findViewWithTag("ip_context_view");
-            if (view != null && !isDestroyed() && !isFinishing()) view.render(snapshot);
+            if (view != null && hasActionAuthority()) view.render(snapshot);
         });
     }
 
@@ -140,10 +146,10 @@ public final class MainActivity extends Activity {
 
     private void attachRawRuntime(){rawRuntime.attach(retained.rawOwner,this::renderRawShareState);rawAttached=true;rawAttachmentGeneration++;refreshRawShareEligibility();}
     private void detachRawRuntime(){if(!rawAttached)return;rawAttached=false;rawAttachmentGeneration++;rawRuntime.detach(retained.rawOwner);}
-    private boolean isCurrentRawAttachment(RawShareRuntime expectedRuntime,Object expectedOwner,long expectedGeneration){return rawAttached&&rawRuntime==expectedRuntime&&retained!=null&&retained.rawOwner==expectedOwner&&rawAttachmentGeneration==expectedGeneration&&!isFinishing()&&!isDestroyed();}
+    private boolean isCurrentRawAttachment(RawShareRuntime expectedRuntime,Object expectedOwner,long expectedGeneration){return hasActionAuthority()&&rawAttached&&rawRuntime==expectedRuntime&&retained!=null&&retained.rawOwner==expectedOwner&&rawAttachmentGeneration==expectedGeneration&&!isFinishing()&&!isDestroyed();}
 
     private void bindViews(){
-        targets=findViewById(R.id.targets);report=findViewById(R.id.report);results=findViewById(R.id.results);apiUrl=findViewById(R.id.api_url);timeout=findViewById(R.id.timeout);bearer=findViewById(R.id.bearer);authEnabled=findViewById(R.id.auth_enabled);
+        targets=findViewById(R.id.targets);report=findViewById(R.id.report);results=findViewById(R.id.results);apiUrl=findViewById(R.id.api_url);timeout=findViewById(R.id.timeout);bearer=findViewById(R.id.bearer);authEnabled=findViewById(R.id.auth_enabled);useRemote=findViewById(R.id.use_remote);
         error=findViewById(R.id.error);status=findViewById(R.id.request_status);progress=findViewById(R.id.progress);run=findViewById(R.id.run);cancel=findViewById(R.id.cancel);retry=findViewById(R.id.retry);share=findViewById(R.id.share);shareRaw=findViewById(R.id.share_raw);retryRawCleanup=findViewById(R.id.retry_raw_cleanup);addTarget=findViewById(R.id.add_target);
     }
 
@@ -161,17 +167,33 @@ public final class MainActivity extends Activity {
     private static String bounded(String value){if(value==null)return "";return value.length()>ContractLimits.MAX_STRING_CHARS?value.substring(0,ContractLimits.MAX_STRING_CHARS):value;}
 
     private void wireActions(){
-        TextWatcher watcher=watcher();apiUrl.addTextChangedListener(watcher);timeout.addTextChangedListener(watcher);bearer.addTextChangedListener(watcher);
-        authEnabled.setOnCheckedChangeListener((v,checked)->{findViewById(R.id.bearer_label).setVisibility(checked?View.VISIBLE:View.GONE);bearer.setVisibility(checked?View.VISIBLE:View.GONE);inputMutated();});
-        addTarget.setOnClickListener(v->{if(targets.getChildCount()<MAX_TARGETS){addTargetRow(CheckKind.DNS,"","","");inputMutated();}});
+        TextWatcher watcher=watcher();timeout.addTextChangedListener(watcher);
+        TextWatcher remoteWatcher=new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){if(useRemote.isChecked())inputMutated();}public void afterTextChanged(Editable e){}};
+        apiUrl.addTextChangedListener(remoteWatcher);bearer.addTextChangedListener(remoteWatcher);
+        authEnabled.setOnCheckedChangeListener((v,checked)->{if(!hasActionAuthority())return;updateModeControls();if(useRemote.isChecked())inputMutated();});
+        useRemote.setOnCheckedChangeListener((v,checked)->{
+            if(!hasActionAuthority())return;
+            retained.remote=checked;retained.contextConfig=null;
+            if(!checked){retained.bearer="";retained.authEnabled=false;bearer.setText("");authEnabled.setChecked(false);}
+            retained.context.bind(null,null);updateModeControls();hideError();inputMutated();
+        });
+        addTarget.setOnClickListener(v->{if(hasActionAuthority()&&targets.getChildCount()<MAX_TARGETS){addTargetRow(CheckKind.DNS,"","","");inputMutated();}});
         retryRawCleanup.setOnClickListener(v->retryRawCleanup());
-        run.setOnClickListener(v->startDiagnostics());retry.setOnClickListener(v->startDiagnostics());cancel.setOnClickListener(v->{clearReady();session.cancel();});share.setOnClickListener(v->shareReadyReport());shareRaw.setOnClickListener(v->warnBeforeRawShare());
+        run.setOnClickListener(v->startDiagnostics());retry.setOnClickListener(v->startDiagnostics());cancel.setOnClickListener(v->cancelDiagnostics());share.setOnClickListener(v->shareReadyReport());shareRaw.setOnClickListener(v->warnBeforeRawShare());
+    }
+
+    private void updateModeControls(){
+        boolean remote=useRemote.isChecked();
+        for(int id:new int[]{R.id.api_url_label,R.id.api_url,R.id.auth_enabled})findViewById(id).setVisibility(remote?View.VISIBLE:View.GONE);
+        boolean auth=remote&&authEnabled.isChecked();
+        findViewById(R.id.bearer_label).setVisibility(auth?View.VISIBLE:View.GONE);bearer.setVisibility(auth?View.VISIBLE:View.GONE);
+        ((TextView)findViewById(R.id.mode_explanation)).setText(remote?R.string.remote_mode_explanation:R.string.local_mode_explanation);
     }
 
     private TextWatcher watcher(){return new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){inputMutated();}public void afterTextChanged(Editable e){}};}
-    private TextWatcher addressWatcher(){return new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){refreshRemoveDescriptions();inputMutated();}public void afterTextChanged(Editable e){}};}
-    private void inputMutated(){if(suppressInput)return;clearReady();session.invalidateInput(safeSignature());}
-    private String safeSignature(){try{return collectForm().signature();}catch(RuntimeException invalid){return "invalid-form";}}
+    private TextWatcher addressWatcher(){return new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){if(!hasActionAuthority())return;refreshRemoveDescriptions();inputMutated();}public void afterTextChanged(Editable e){}};}
+    private void inputMutated(){if(suppressInput||!hasActionAuthority())return;clearReady();session.invalidateInput(safeSignature());}
+    private String safeSignature(){String mode=useRemote.isChecked()?"remote|":"local|";try{return mode+collectForm().signature();}catch(RuntimeException invalid){return mode+"invalid-form";}}
 
     private void addTargetRow(CheckKind initial,String addressText,String expectedText,String attemptsText){
         View row=LayoutInflater.from(this).inflate(R.layout.target_row,targets,false);Spinner kind=row.findViewById(R.id.kind);EditText address=row.findViewById(R.id.address),expected=row.findViewById(R.id.expected_status),attempts=row.findViewById(R.id.attempts);
@@ -181,10 +203,10 @@ public final class MainActivity extends Activity {
         // Spinner may deliver multiple deferred restoration notifications. Compare the
         // semantic selection, not the number of callbacks, and reject retired views.
         CheckKind[] selectedKind={initial};
-        AdapterView.OnItemSelectedListener kindListener=new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int position,long id){if(isDestroyed()||isFinishing()||retainingSession||row.getParent()!=targets||position!=kind.getSelectedItemPosition())return;CheckKind selected=CheckKind.values()[position];updateRow(row,selected);if(selectedKind[0]==selected)return;selectedKind[0]=selected;inputMutated();}};
+        AdapterView.OnItemSelectedListener kindListener=new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int position,long id){if(!hasActionAuthority()||row.getParent()!=targets||position!=kind.getSelectedItemPosition())return;CheckKind selected=CheckKind.values()[position];updateRow(row,selected);if(selectedKind[0]==selected)return;selectedKind[0]=selected;inputMutated();}};
         kind.setOnItemSelectedListener(kindListener);
         Button remove=row.findViewById(R.id.remove);row.setTag(new TargetRowListeners(addressWatcher,watcher));
-        remove.setOnClickListener(v->{if(targets.getChildCount()>1){detachTargetRowListeners(row);targets.removeView(row);refreshRemoveDescriptions();inputMutated();}});
+        remove.setOnClickListener(v->{if(hasActionAuthority()&&row.getParent()==targets&&targets.getChildCount()>1){detachTargetRowListeners(row);targets.removeView(row);refreshRemoveDescriptions();inputMutated();}});
         targets.addView(row);updateRow(row,initial);refreshRemoveDescriptions();addTarget.setEnabled(targets.getChildCount()<MAX_TARGETS);
     }
     private void detachTargetRowListeners(View row){
@@ -240,31 +262,45 @@ public final class MainActivity extends Activity {
         final int timeoutMs;try{timeoutMs=Integer.parseInt(timeout.getText().toString().trim());}catch(NumberFormatException e){throw new IllegalArgumentException(getString(R.string.error_timeout));}
         List<FormState.Target> values=new ArrayList<>();
         for(int i=0;i<targets.getChildCount();i++){View row=targets.getChildAt(i);CheckKind kind=CheckKind.values()[((Spinner)row.findViewById(R.id.kind)).getSelectedItemPosition()];values.add(new FormState.Target(kind,((EditText)row.findViewById(R.id.address)).getText().toString(),(!applicableOnly||kind.supportsExpectedStatus())?((EditText)row.findViewById(R.id.expected_status)).getText().toString():"",(!applicableOnly||kind==CheckKind.TRACEROUTE)?((EditText)row.findViewById(R.id.attempts)).getText().toString():""));}
-        return new FormState(apiUrl.getText().toString(),timeoutMs,values);
+        return new FormState(applicableOnly&&!useRemote.isChecked()?"":apiUrl.getText().toString(),timeoutMs,values);
     }
+    private boolean hasActionAuthority(){return retained!=null&&retained.actionOwner==owner&&!retainingSession&&!isFinishing()&&!isDestroyed()&&!session.isDestroyed();}
+    private void cancelDiagnostics(){if(!hasActionAuthority())return;clearReady();session.cancel();}
     private void startDiagnostics(){
+        if(!hasActionAuthority())return;
         hideError();clearReady();
-        try{FormState form=collectForm();ReportRequest request=form.toRequest();String credential=authEnabled.isChecked()?bearer.getText().toString():null;ApiConnectionConfig config=connectionConfigFactory.create(form.apiBase(),(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0,credential);retained.contextConfig=config;session.start(config,request);}catch(IllegalArgumentException e){showError(humanInputError(e));}
+        if(!hasActionAuthority())return;
+        final long generation=presentationGeneration;
+        try{
+            FormState form=collectForm();ReportRequest request=form.toRequest();
+            if(useRemote.isChecked()){
+                String credential=authEnabled.isChecked()?bearer.getText().toString():null;
+                ApiConnectionConfig config=connectionConfigFactory.create(form.apiBase(),(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0,credential);
+                if(!hasActionAuthority()||generation!=presentationGeneration)return;
+                retained.contextConfig=config;session.start(config,request);
+            }else{retained.contextConfig=null;session.start(request);}
+        }catch(IllegalArgumentException e){if(hasActionAuthority()&&generation==presentationGeneration)showError(humanInputError(e));}
     }
     private String humanInputError(IllegalArgumentException e){String message=e.getMessage();if(message!=null&&(message.contains("Timeout")||message.contains("timeout")))return getString(R.string.error_timeout);if(message!=null&&(message.contains("origin")||message.contains("URL")))return getString(R.string.error_api_base);return message==null?getString(R.string.error_target,1,"Invalid input"):message;}
 
     private void renderState(RequestState state){
+        if(!hasActionAuthority())return;
         boolean loading=state.phase()==RequestState.Phase.LOADING;progress.setVisibility(loading?View.VISIBLE:View.GONE);cancel.setVisibility(loading?View.VISIBLE:View.GONE);run.setEnabled(!loading);retry.setVisibility(state.phase()==RequestState.Phase.ERROR||state.phase()==RequestState.Phase.CANCELLED?View.VISIBLE:View.GONE);
         switch(state.phase()){
             case IDLE->status.setText(R.string.state_idle);
             case LOADING->{status.setText(R.string.state_loading);clearReady();status.requestFocus();}
             case READY->renderReady(state);
-            case ERROR->{status.setText(R.string.state_error);clearReady();showTransportError(state.error().orElseThrow());}
+            case ERROR->{status.setText(R.string.state_error);clearReady();showTransportError(state.error().orElseThrow(),session.isLocalExecution(state));}
             case CANCELLED->{status.setText(R.string.state_cancelled);clearReady();status.requestFocus();}
         }
     }
-    private void showTransportError(TransportException failure){
+    private void showTransportError(TransportException failure,boolean local){
         if(failure.kind()==TransportException.Kind.API){showApiError(failure.apiError().orElseThrow());return;}
         int res=switch(failure.kind()){
-            case NETWORK->R.string.error_network;
+            case NETWORK->local?R.string.error_local_network:R.string.error_network;
             case TIMEOUT->R.string.error_timeout_request;
             case RESPONSE_TOO_LARGE->R.string.error_response_large;
-            case INVALID_RESPONSE->R.string.error_invalid_response;
+            case INVALID_RESPONSE->local?R.string.error_local_report:R.string.error_invalid_response;
             case UNSUPPORTED_CAPABILITY->capabilityErrorResource(
                     failure.capabilityMismatchReason().orElseThrow());
             case API,CANCELLED->throw new IllegalStateException("Unexpected error-state failure kind");
@@ -294,11 +330,11 @@ public final class MainActivity extends Activity {
     private void clearReady(){if(retained!=null)retained.context.bind(null,null);presentationGeneration++;presentationPhase=PresentationPhase.EMPTY;forgetInstalledCandidate();readyReport=null;readyRaw=null;pendingRawShare=null;if(rawWarningDialog!=null){rawWarningDialog.dismiss();rawWarningDialog=null;}retireRawShareAndCancelPreparation();results.removeAllViews();report.setVisibility(View.GONE);share.setEnabled(false);shareRaw.setEnabled(false);}
     private void renderReady(RequestState state){
         final long generation=++presentationGeneration;
-        final PresentationOwner expected=new PresentationOwner(state.ownerId(),state.signature(),state.rawJson().orElseThrow(),state.report().orElseThrow());
+        final PresentationOwner expected=new PresentationOwner(state.ownerId(),state.signature(),state.rawJson().orElseThrow(),state.report().orElseThrow(),session.isLocalExecution(state));
         presentationPhase=PresentationPhase.RENDERING;
         final View candidate;
         try{
-            AnalysisPresentation presentation=AnalysisPresentation.from(expected.report());
+            AnalysisPresentation presentation=AnalysisPresentation.from(expected.report(),expected.local());
             candidate=presentationRenderer.render(this,presentation,point->{});
             if(candidate==null||candidate.getParent()!=null)throw new IllegalStateException("renderer must return one detached hierarchy");
             presentationCommitter.checkpoint(CommitPoint.PRE_SWAP);
@@ -316,8 +352,8 @@ public final class MainActivity extends Activity {
             publishStep(generation,expected,CommitPoint.FOCUS,()->report.requestFocus());
             publishStep(generation,expected,CommitPoint.LIVE_ANNOUNCEMENT,()->status.announceForAccessibility(getString(R.string.state_ready)));
             publishStep(generation,expected,CommitPoint.SHARE_ELIGIBILITY,()->{
-                readyReport=expected.report();
-                retained.context.bind(readyReport,retained.contextConfig);
+                readyReport=expected.report();readyLocal=expected.local();
+                retained.context.bind(expected.local()?null:readyReport,expected.local()?null:session.executionConfig(state));
                 readyRaw=new ReadyRaw(expected.ownerId(),expected.signature(),expected.raw());
                 share.setEnabled(true);
             });
@@ -334,18 +370,20 @@ public final class MainActivity extends Activity {
             if(index++==1)checkpoint.at(RenderPoint.MID_BUILD);
             if(block.folded()){
                 final long generation = activity.presentationGeneration;
+                if (!value.topologyGraph().routes().isEmpty()) candidate.addView(new TopologyGraphView(activity, value.topologyGraph(),
+                        () -> activity.hasActionAuthority() && generation == activity.presentationGeneration && candidate.getParent() == activity.results));
                 value.geoDetails().ifPresent(details -> candidate.addView(new GeoDetailsView(activity, details,
-                        () -> generation == activity.presentationGeneration && candidate.getParent() == activity.results)));
+                        () -> activity.hasActionAuthority() && generation == activity.presentationGeneration && candidate.getParent() == activity.results)));
                 activity.addFoldedBlock(candidate,block);continue;
             }
             TextView heading=new TextView(activity);heading.setText(block.heading());heading.setTextColor(activity.getColor(R.color.lime));heading.setTextSize(18);heading.setTypeface(null,android.graphics.Typeface.BOLD);ViewCompat.setAccessibilityHeading(heading,true);heading.setPadding(0,12,0,4);candidate.addView(heading);
             TextView body=new TextView(activity);body.setText(block.body());body.setTextColor(activity.getColor(R.color.ink));body.setTextSize(15);body.setPadding(0,0,0,12);candidate.addView(body);
         }
         Report contextReport = activity.session.state().report().orElse(null);
-        if (contextReport != null) {
+        if (contextReport != null && !activity.session.isLocalExecution(activity.session.state())) {
             final long generation = activity.presentationGeneration;
             candidate.addView(new IPContextView(activity, contextReport, activity.retained.context,
-                    () -> generation == activity.presentationGeneration && candidate.getParent() == activity.results
+                    () -> activity.hasActionAuthority() && generation == activity.presentationGeneration && candidate.getParent() == activity.results
                             && !activity.isDestroyed() && !activity.isFinishing()));
         }
         return candidate;
@@ -354,11 +392,12 @@ public final class MainActivity extends Activity {
         Button toggle=new Button(this);toggle.setId(R.id.raw_results_toggle);toggle.setText(R.string.raw_results_show);toggle.setAllCaps(false);toggle.setMinHeight(dp(48));toggle.setPadding(dp(12),dp(12),dp(12),dp(12));
         TextView body=new TextView(this);body.setId(R.id.raw_results_body);body.setText(block.body());body.setTextColor(getColor(R.color.ink));body.setTextSize(15);body.setPadding(0,dp(8),0,dp(12));body.setVisibility(View.GONE);
         ViewCompat.setStateDescription(toggle,getString(R.string.raw_results_collapsed));
-        toggle.setOnClickListener(v->{boolean expand=body.getVisibility()!=View.VISIBLE;body.setVisibility(expand?View.VISIBLE:View.GONE);toggle.setText(expand?R.string.raw_results_hide:R.string.raw_results_show);ViewCompat.setStateDescription(toggle,getString(expand?R.string.raw_results_expanded:R.string.raw_results_collapsed));});
+        final long generation=presentationGeneration;
+        toggle.setOnClickListener(v->{if(!hasActionAuthority()||generation!=presentationGeneration||candidate.getParent()!=results)return;boolean expand=body.getVisibility()!=View.VISIBLE;body.setVisibility(expand?View.VISIBLE:View.GONE);toggle.setText(expand?R.string.raw_results_hide:R.string.raw_results_show);ViewCompat.setStateDescription(toggle,getString(expand?R.string.raw_results_expanded:R.string.raw_results_collapsed));});
         candidate.addView(toggle,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));candidate.addView(body);
     }
     private void publishStep(long generation,PresentationOwner expected,CommitPoint point,Runnable publication){if(!isCurrentReady(generation,expected))throw new StalePresentationException();presentationCommitter.checkpoint(point);if(!isCurrentReady(generation,expected))throw new StalePresentationException();publication.run();}
-    private boolean isCurrentReady(long generation,PresentationOwner expected){if(generation!=presentationGeneration)return false;RequestState current=session.state();return current.phase()==RequestState.Phase.READY&&current.ownerId()==expected.ownerId()&&current.signature().equals(expected.signature())&&current.rawJson().filter(expected.raw()::equals).isPresent()&&current.report().filter(value->value==expected.report()).isPresent();}
+    private boolean isCurrentReady(long generation,PresentationOwner expected){if(!hasActionAuthority()||generation!=presentationGeneration)return false;RequestState current=session.state();return current.phase()==RequestState.Phase.READY&&session.isLocalExecution(current)==expected.local()&&current.ownerId()==expected.ownerId()&&current.signature().equals(expected.signature())&&current.rawJson().filter(expected.raw()::equals).isPresent()&&current.report().filter(value->value==expected.report()).isPresent();}
     private void failPresentationIfCurrent(long generation,PresentationOwner expected,View candidate){if(!isCurrentReady(generation,expected)){discardCandidate(candidate);recoverCurrentInstalledHierarchy();return;}rollbackCandidateIfCurrent(generation,expected,candidate,true);}
     private boolean isExactInstalledHierarchy(View candidate){return candidate.getParent()==results&&results.getChildCount()==1&&results.getChildAt(0)==candidate;}
     private void forgetInstalledCandidate(){installedCandidate=null;installedCandidateGeneration=-1;installedCandidateOwner=null;}
@@ -384,17 +423,17 @@ public final class MainActivity extends Activity {
     private static void discardCandidate(View candidate){if(candidate!=null&&candidate.getParent() instanceof android.view.ViewGroup parent)try{parent.removeView(candidate);}catch(RuntimeException ignored){}}
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     PresentationPhase presentationPhaseForTests(){return presentationPhase;}
-    void renderReadyForTest(String ignoredRaw,Report value){View candidate=DEFAULT_PRESENTATION_RENDERER.render(this,AnalysisPresentation.from(value),point->{});results.removeAllViews();results.addView(candidate);readyReport=value;readyRaw=null;report.setVisibility(View.VISIBLE);share.setEnabled(true);}
-    private void shareReadyReport(){if(readyReport==null)return;Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,getString(R.string.share_subject)).putExtra(Intent.EXTRA_TEXT,ReportMarkdownExporter.export(readyReport));startActivity(Intent.createChooser(send,getString(R.string.share_chooser)));}
+    void renderReadyForTest(String ignoredRaw,Report value){View candidate=DEFAULT_PRESENTATION_RENDERER.render(this,AnalysisPresentation.from(value,!useRemote.isChecked()),point->{});results.removeAllViews();results.addView(candidate);readyReport=value;readyLocal=!useRemote.isChecked();readyRaw=null;report.setVisibility(View.VISIBLE);share.setEnabled(true);}
+    private void shareReadyReport(){if(!hasActionAuthority()||readyReport==null||installedCandidateOwner!=null&&!isCurrentReady(installedCandidateGeneration,installedCandidateOwner))return;Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,getString(R.string.share_subject)).putExtra(Intent.EXTRA_TEXT,ReportMarkdownExporter.export(readyReport,readyLocal));startActivity(Intent.createChooser(send,getString(R.string.share_chooser)));}
     private void warnBeforeRawShare(){
-        ReadyRaw candidate=readyRaw;if(candidate==null||!shareRaw.isEnabled())return;
+        ReadyRaw candidate=readyRaw;if(!hasActionAuthority()||candidate==null||!shareRaw.isEnabled())return;
         long warnedOwner=candidate.ownerId();String warnedSignature=candidate.signature();
         AlertDialog warning=new AlertDialog.Builder(this).setTitle(R.string.raw_share_warning_title).setMessage(R.string.raw_share_warning_message)
                 .setNegativeButton(R.string.raw_share_cancel,null).setPositiveButton(R.string.raw_share_confirm,(dialog,which)->shareConfirmedRaw(warnedOwner,warnedSignature)).show();
-        rawWarningDialog=warning;refreshRawShareEligibility();warning.setOnDismissListener(dialog->{if(rawWarningDialog==warning){rawWarningDialog=null;refreshRawShareEligibility();}});
+        rawWarningDialog=warning;refreshRawShareEligibility();warning.setOnDismissListener(dialog->{if(hasActionAuthority()&&rawWarningDialog==warning){rawWarningDialog=null;refreshRawShareEligibility();}});
     }
     private void shareConfirmedRaw(long warnedOwner,String warnedSignature){
-        ReadyRaw candidate=readyRaw;if(candidate==null||!rawAttached||isFinishing()||isDestroyed())return;
+        ReadyRaw candidate=readyRaw;if(!hasActionAuthority()||candidate==null||!rawAttached)return;
         RequestState current=session.state();
         if(candidate.ownerId()!=warnedOwner||!candidate.signature().equals(warnedSignature)||current.phase()!=RequestState.Phase.READY||current.ownerId()!=candidate.ownerId()||!current.signature().equals(candidate.signature())||!current.rawJson().filter(candidate.json()::equals).isPresent())return;
         PendingRawShare request=new PendingRawShare(candidate.ownerId(),candidate.signature(),candidate.json());
@@ -405,7 +444,7 @@ public final class MainActivity extends Activity {
     }
 
     private void renderRawShareState(RawShareRuntime.Snapshot snapshot){
-        if(!rawAttached||isFinishing()||isDestroyed())return;
+        if(!hasActionAuthority()||!rawAttached)return;
         switch(snapshot.phase()){
             case CLEANING->{if(pendingRawShare!=null)status.setText(R.string.raw_share_state_cleaning);}
             case PREPARING->{if(pendingRawShare!=null)status.setText(R.string.raw_share_state_preparing);}
@@ -426,14 +465,14 @@ public final class MainActivity extends Activity {
 
     private void refreshRawShareEligibility(){
         RawShareRuntime.Phase phase=rawRuntime.snapshot().phase();
-        boolean cleanupFailed=rawAttached&&!isFinishing()&&!isDestroyed()&&phase==RawShareRuntime.Phase.CLEANUP_FAILED;
+        boolean cleanupFailed=hasActionAuthority()&&rawAttached&&phase==RawShareRuntime.Phase.CLEANUP_FAILED;
         retryRawCleanup.setVisibility(cleanupFailed?View.VISIBLE:View.GONE);retryRawCleanup.setEnabled(cleanupFailed);
         boolean rendered=readyRaw!=null&&presentationPhase==PresentationPhase.RENDERED&&installedCandidateOwner!=null&&isCurrentReady(installedCandidateGeneration,installedCandidateOwner);
-        shareRaw.setEnabled(rawAttached&&!isFinishing()&&!isDestroyed()&&rendered&&pendingRawShare==null&&rawWarningDialog==null&&(phase==RawShareRuntime.Phase.IDLE||phase==RawShareRuntime.Phase.GRANTED));
+        shareRaw.setEnabled(hasActionAuthority()&&rawAttached&&rendered&&pendingRawShare==null&&rawWarningDialog==null&&(phase==RawShareRuntime.Phase.IDLE||phase==RawShareRuntime.Phase.GRANTED));
     }
 
     private void retryRawCleanup(){
-        if(!rawAttached||isFinishing()||isDestroyed()||rawRuntime.snapshot().phase()!=RawShareRuntime.Phase.CLEANUP_FAILED)return;
+        if(!hasActionAuthority()||!rawAttached||rawRuntime.snapshot().phase()!=RawShareRuntime.Phase.CLEANUP_FAILED)return;
         if(rawRuntime.retryCleanup()==RawShareRuntime.Admission.ACCEPTED){
             pendingRawShare=null;hideError();status.setText(R.string.raw_share_state_cleaning);
         }
@@ -441,6 +480,7 @@ public final class MainActivity extends Activity {
     }
 
     private void launchMaterializedRaw(RawShareRuntime.Snapshot notified){
+        if(!hasActionAuthority())return;
         PendingRawShare request=pendingRawShare;if(request==null){rawRuntime.retire(retained.rawOwner);return;}
         RequestState current=session.state();RawShareRuntime.Snapshot exact=rawRuntime.snapshot();
         if(!rawAttached||current.phase()!=RequestState.Phase.READY||current.ownerId()!=request.ownerId()||!current.signature().equals(request.signature())||!current.rawJson().filter(request.json()::equals).isPresent()||exact.phase()!=RawShareRuntime.Phase.MATERIALIZED||exact.uri()==null||!exact.uri().equals(notified.uri())){
@@ -463,8 +503,8 @@ public final class MainActivity extends Activity {
     }
     private void showRawShareFailure(){showError(getString(R.string.raw_share_error));}
 
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);try{FormState form=collectForm(false);out.putString(KEY_API,bounded(form.apiBase()));out.putInt(KEY_TIMEOUT,form.timeoutMs());ArrayList<String> kinds=new ArrayList<>(),addresses=new ArrayList<>(),expected=new ArrayList<>(),attempts=new ArrayList<>();for(FormState.Target target:form.targets()){kinds.add(target.kind().wireValue());addresses.add(bounded(target.address()));expected.add(bounded(target.expectedStatus()));attempts.add(bounded(target.attempts()));}out.putStringArrayList(KEY_KINDS,kinds);out.putStringArrayList(KEY_ADDRESSES,addresses);out.putStringArrayList(KEY_EXPECTED,expected);out.putStringArrayList(KEY_ATTEMPTS,attempts);}catch(RuntimeException ignored){}}
-    @Override public Object onRetainNonConfigurationInstance(){retainingSession=true;retained.bearer=bearer.getText().toString();retained.authEnabled=authEnabled.isChecked();return retained;}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean(KEY_REMOTE,useRemote.isChecked());try{FormState form=collectForm(false);out.putString(KEY_API,bounded(form.apiBase()));out.putInt(KEY_TIMEOUT,form.timeoutMs());ArrayList<String> kinds=new ArrayList<>(),addresses=new ArrayList<>(),expected=new ArrayList<>(),attempts=new ArrayList<>();for(FormState.Target target:form.targets()){kinds.add(target.kind().wireValue());addresses.add(bounded(target.address()));expected.add(bounded(target.expectedStatus()));attempts.add(bounded(target.attempts()));}out.putStringArrayList(KEY_KINDS,kinds);out.putStringArrayList(KEY_ADDRESSES,addresses);out.putStringArrayList(KEY_EXPECTED,expected);out.putStringArrayList(KEY_ATTEMPTS,attempts);}catch(RuntimeException ignored){}}
+    @Override public Object onRetainNonConfigurationInstance(){if(!hasActionAuthority())return retained;retainingSession=true;retained.bearer=bearer.getText().toString();retained.authEnabled=authEnabled.isChecked();return retained;}
     @Override protected void onDestroy(){
         for(int i=0;i<targets.getChildCount();i++)detachTargetRowListeners(targets.getChildAt(i));
         session.detach(owner);retained.context.detach(owner);
@@ -477,8 +517,8 @@ public final class MainActivity extends Activity {
     }
     private record ReadyRaw(long ownerId,String signature,String json){}
     private record PendingRawShare(long ownerId,String signature,String json){}
-    private record PresentationOwner(long ownerId,String signature,String raw,Report report){}
+    private record PresentationOwner(long ownerId,String signature,String raw,Report report,boolean local){}
     private record TargetRowListeners(TextWatcher address,TextWatcher fields){}
     private static final class StalePresentationException extends RuntimeException {}
-    private static final class Retained {final DiagnosticsSession session;final IPContextSession context;ApiConnectionConfig contextConfig;final Object rawOwner=new Object();String bearer="";boolean authEnabled;Retained(DiagnosticsSession session){this.session=session;this.context=contextSessionFactory.create(r -> new Handler(Looper.getMainLooper()).post(r));}}
+    private static final class Retained {final DiagnosticsSession session;final IPContextSession context;Object actionOwner;ApiConnectionConfig contextConfig;final Object rawOwner=new Object();String bearer="";boolean authEnabled,remote;Retained(DiagnosticsSession session){this.session=session;this.context=contextSessionFactory.create(r -> new Handler(Looper.getMainLooper()).post(r));}}
 }

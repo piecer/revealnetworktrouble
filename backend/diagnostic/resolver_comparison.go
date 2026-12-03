@@ -3,6 +3,7 @@ package diagnostic
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"sort"
 )
 
@@ -58,15 +59,35 @@ func resolveAndCompare(ctx context.Context, system, reference RecordResolver, ho
 	if !comparableRecordTypes[recordType] {
 		return recordComparison{}, fmt.Errorf("record type %q is not comparable", recordType)
 	}
-	systemAnswers, err := system.LookupType(ctx, host, recordType)
-	if err != nil {
+	if ctx.Err() != nil {
 		return recordComparison{GapSide: "system"}, nil
 	}
+	systemAnswers, err := system.LookupType(ctx, host, recordType)
+	if err != nil || ctx.Err() != nil || (recordType == "A" && !validComparisonA(systemAnswers)) {
+		return recordComparison{GapSide: "system"}, nil
+	}
+	if ctx.Err() != nil {
+		return recordComparison{GapSide: "reference"}, nil
+	}
 	referenceAnswers, err := reference.LookupType(ctx, host, recordType)
-	if err != nil {
+	if err != nil || ctx.Err() != nil || (recordType == "A" && !validComparisonA(referenceAnswers)) {
 		return recordComparison{GapSide: "reference"}, nil
 	}
 	return compareRecordResolutions(systemAnswers, referenceAnswers), nil
+}
+
+// Validate the raw count before deduplication: truncation is not a complete answer.
+func validComparisonA(values []string) bool {
+	if len(values) == 0 || len(values) > 64 {
+		return false
+	}
+	for _, value := range values {
+		ip, err := netip.ParseAddr(value)
+		if err != nil || !ip.Is4() || ip.String() != value {
+			return false
+		}
+	}
+	return true
 }
 
 func dedupeSorted(values []string) []string {

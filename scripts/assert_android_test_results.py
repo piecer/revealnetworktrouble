@@ -20,8 +20,15 @@ MAX_XML_TEXT_CHARS = 64 * 1024 * 1024
 READ_CHUNK_BYTES = 64 * 1024
 
 BINARY_METADATA_DIRECTORY = "binary"
-BINARY_METADATA_FILES = frozenset(("output.bin", "output.bin.idx", "results.bin"))
-MAX_BINARY_METADATA_ENTRIES = len(BINARY_METADATA_FILES)
+# Complete layouts only, never arbitrary subsets of their combined filenames.
+# Gradle 9.9.2's SerializableTestResultStore writes the modern pair; its Writer
+# renames in-progress-results-generic.bin on close, so that temporary is rejected.
+BINARY_METADATA_LAYOUTS = (
+    frozenset(("output.bin", "output.bin.idx", "results.bin")),  # Legacy Gradle.
+    frozenset(("output-events.bin", "results-generic.bin")),  # Pinned Gradle 9.9.2.
+)
+BINARY_METADATA_FILES = frozenset().union(*BINARY_METADATA_LAYOUTS)
+MAX_BINARY_METADATA_ENTRIES = max(len(layout) for layout in BINARY_METADATA_LAYOUTS)
 MAX_BINARY_METADATA_DEPTH = 1
 MAX_BINARY_METADATA_FILE_BYTES = 64 * 1024 * 1024
 MAX_BINARY_METADATA_TOTAL_BYTES = 128 * 1024 * 1024
@@ -182,8 +189,8 @@ def validate_binary_companion(root: Path) -> None:
         if total_bytes > MAX_BINARY_METADATA_TOTAL_BYTES:
             fail(f"Android unit-test binary metadata exceeds total byte limit: {root}")
 
-    if names != BINARY_METADATA_FILES:
-        fail(f"Android unit-test binary metadata layout is incomplete: {root}")
+    if names not in BINARY_METADATA_LAYOUTS:
+        fail(f"Android unit-test binary metadata layout is incomplete or mixed: {root}")
 
 
 def collect_xml(root: Path) -> List[Path]:

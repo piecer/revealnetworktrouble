@@ -30,6 +30,12 @@ const KO = Object.freeze({
   'status.degraded': '주의 — 검사 범위 내 확인 필요한 관측 (서비스 전체 판정 아님)',
   'status.unreachable': '주의 — 검사 범위 내 도달 불가 관측 (서비스 전체 판정 아님)',
 
+  'summary.status.healthy': '설정된 모든 검사가 관측 범위 안에서 완료되었습니다. 서비스 전체의 정상 여부를 뜻하지 않습니다.',
+  'summary.status.degraded': '하나 이상의 제한된 관측에서 품질 저하가 나타났습니다. 더 넓은 범위의 정상 여부는 판단하지 않았습니다.',
+  'summary.status.unreachable': '하나 이상의 제한된 관측에서 대상에 도달하지 못했습니다. 더 넓은 범위의 정상 여부는 판단하지 않았습니다.',
+  'summary.observation_point': 'API 서버 실행 환경이며, 현재 브라우저나 휴대전화가 아닙니다.',
+  'summary.coverage_facts': '제한된 커버리지 사실: {count}건',
+
   // Verdict one-liner.
   'verdict.healthy': '검사 범위 내 주의 필요 판정 없음',
   'verdict.attention': '검사 범위 내 주의 필요',
@@ -55,7 +61,26 @@ const KO = Object.freeze({
   'interpretation_guide': '판단 기준',
   'coverage_detail': '한계 목록',
 
-  // Evidence directness (short label; the canonical caveat stays in the guide).
+  'evidence.empty': '표시할 수 있는 허용 목록 내 제한된 근거 값이 없습니다.',
+  'evidence.safe_fact': '안전한 범위 내 관측 사실',
+  'evidence.signal.error_code': '검사 결과 오류 코드',
+  'evidence.signal.http.status_code': 'HTTP 상태 코드 비교',
+  'evidence.signal.resolver_comparison': '로컬 해석기 레코드 집합',
+  'evidence.signal.sample_stats': '반복 표본 결과',
+  'evidence.signal.stage_timing': '지배적인 응답 단계',
+  'evidence.signal.tls.certificate_expires_at': '인증서 만료 시각',
+  'evidence.signal.traceroute.attempts_cancelled': '취소된 경로 추적 시도',
+  'evidence.signal.traceroute.attempts_execution_failed': '실패한 경로 추적 명령 시도',
+  'evidence.signal.traceroute.attempts_reached': '완료된 경로 추적의 도달 여부',
+  'evidence.signal.traceroute.attempts_timed_out': '시간이 초과된 경로 추적 시도',
+  'evidence.signal.traceroute.execution_failures': '경로 추적 실행 실패',
+  'evidence.signal.traceroute.path_signatures': '목적지에 도달한 완료 경로의 패턴',
+  'evidence.signal.traceroute.path_status': '품질이 저하된 완료 경로 근거',
+
+  // Evidence directness (full finding explanation and short labels).
+  'directness.direct': '검사 결과에서 직접 관측한 근거입니다.',
+  'directness.corroborated': '여러 제한된 관측 사실이 뒷받침하는 근거입니다.',
+  'directness.limited': '제한된 근거이므로 별도의 검증이 필요합니다.',
   direct: '직접 근거',
   corroborated: '교차 검증',
   limited: '한계 근거',
@@ -106,6 +131,9 @@ const EN = Object.freeze({
   'toggle.show_panel': 'Show bounded evidence and action',
   'interpretation_guide': 'Interpretation guide',
   'coverage_detail': 'Coverage details',
+
+  'evidence.empty': 'No allowlisted bounded evidence value was available for display.',
+  'evidence.safe_fact': 'Safe bounded fact',
 
   direct: 'Direct evidence: this check observed the signal itself.',
   corroborated: 'Corroborated by independent observation.',
@@ -195,6 +223,37 @@ const FINDINGS_EN = Object.freeze({
   malformed_details: 'malformed details',
   unsupported_details: 'unsupported details',
 });
+
+// Full finding copy is local, never translated from producer-supplied prose.
+// English remains in the canonical presentation registry used by human export.
+export const FINDING_TEXT_KO = Object.freeze(Object.fromEntries([
+  ['checker_capacity_unavailable', '검사 실행 용량을 확보하지 못해 서비스 동작을 관측하지 못했습니다.', '정해진 한도 내에서 검사 실행이 허용되고 완료됩니다.', '검사 실행 용량에 관한 결과이며, 대상 서비스의 정상 여부를 뜻하지 않습니다.', '검사 실행 용량이 확보되면 다시 시도하세요.'],
+  ['checker_panic', '서비스 동작을 확인하기 전에 검사기가 예기치 않게 중단되었습니다.', '검사기가 정해진 한도 내에서 검사를 완료하고 관측 결과를 제공합니다.', '검사기 실행 오류에 관한 결과이며, 대상 서비스의 정상 여부를 뜻하지 않습니다.', '제한된 검사를 다시 실행하고, 실행 오류가 반복되면 담당자에게 전달하세요.'],
+  ['dns_resolution_failed', '이름 해석에 성공한 관측 결과를 얻지 못했습니다.', '설정한 이름이 의도한 주소 하나 이상으로 해석됩니다.', 'DNS 이름 해석만 다루며, 이후 연결 가능 여부는 확인하지 못했습니다.', '설정한 해석기의 결과를 사용이 승인된 정상 해석기와 비교하세요.'],
+  ['endpoint_connect_failed', '대상 엔드포인트와의 연결이 완료되지 않았습니다.', '의도한 엔드포인트가 이 관측 위치에서의 연결을 허용합니다.', '연결 수립만 다루며, 애플리케이션 동작은 검사하지 않았습니다.', '수신 서비스와 접근 정책을 확인한 뒤 같은 관측 위치에서 다시 검사하세요.'],
+  ['execution_cancelled', '취소 요청으로 검사가 종료되었습니다.', '제한된 관측이 완료될 때까지 검사가 계속 실행됩니다.', '취소된 검사로 서비스의 정상이나 장애를 판단할 수 없습니다.', '검사가 완료될 때까지 실행할 수 있는 상황에서 다시 검사하세요.'],
+  ['execution_timeout', '정해진 제한 시간 안에 검사가 완료되지 않았습니다.', '설정한 제한 시간 안에 검사가 완료됩니다.', '시간 초과만으로는 대상, 경로, 검사기 중 어디에서 지연이 발생했는지 알 수 없습니다.', '같은 제한 시간으로 한 번 더 검사하고, 대상의 가용성은 별도로 확인하세요.'],
+  ['http_slow_server_response', '응답 단계가 앞선 각 단계보다 뚜렷하게 길어, 측정된 지연은 연결 수립 이후에 나타났습니다.', '응답 단계의 소요 시간이 앞선 단계들과 비슷한 수준입니다.', '이 관측 위치에서 측정한 단계만 비교했으며, 서버 처리기와 상위 서비스의 소요 시간은 관측하지 않았습니다.', '같은 요청의 서버 처리기 및 상위 서비스 소요 시간과 비교하세요.'],
+  ['http_unexpected_status', '관측한 HTTP 상태 코드가 설정한 기대 상태 코드와 다릅니다.', '엔드포인트가 설정한 HTTP 상태 코드를 반환합니다.', '제한된 HTTP 상태 코드 관측만 비교했으며, 애플리케이션의 종단 간 정상 여부는 확인하지 못했습니다.', '경로, 상태 확인 엔드포인트, 설정한 기대 상태 코드를 확인하세요.'],
+  ['intermittent_connectivity', '같은 대상의 반복 표본에서 서로 다른 결과가 관측되었습니다.', '같은 대상의 반복 표본이 동일한 결과 유형을 유지합니다.', '표본의 관측 기간은 제한적이며, 실패 비율만으로 원인이 되는 구성 요소를 알 수 없습니다.', '더 긴 기간에 걸쳐 검사를 반복하고 실패 비율을 비교하세요.'],
+  ['invalid_target', '네트워크 관측을 시작하기 전에 대상 입력이 거부되었습니다.', '대상의 문법, 스킴, 호스트 이름, 포트가 허용된 형식입니다.', '거부된 입력으로 네트워크나 서비스의 정상 여부를 판단할 수 없습니다.', '대상 입력을 수정한 뒤 제한된 검사를 다시 실행하세요.'],
+  ['local_resolver_divergence', '같은 이름에 대한 로컬 해석기의 레코드 집합이 기준 해석기의 결과와 다릅니다.', '로컬 해석기와 기준 해석기가 같은 레코드 집합을 반환합니다.', '완료된 레코드 집합만 비교했으며, 클라이언트가 실제로 사용하는 해석기 경로는 확인하지 못했습니다.', '클라이언트 경로에서 사용하는 해석기를 확인한 뒤 같은 레코드 유형으로 다시 비교하세요.'],
+  ['service_greeting_unverified', '전송 계층 연결 후 기대한 서버 선행 인사 응답을 확인하지 못했습니다.', '의도한 서비스가 클라이언트 입력 없이 정해진 범위의 서버 선행 인사 응답을 반환합니다.', '명령, 인증, STARTTLS, 사서함, 종단 간 서비스 동작은 검사하지 않았습니다.', '의도한 수신 서비스와 서버 선행 인사 응답을 확인한 뒤 다시 검사하세요.'],
+  ['target_policy_blocked', '연결을 시도하기 전에 배포 정책이 대상을 차단했습니다.', '선택한 배포 정책이 해당 대상을 허용합니다.', '정책으로 네트워크 관측이 차단되어 대상의 정상 여부를 판단할 수 없습니다.', '승인된 대상이나 명시적으로 권한을 부여받은 신뢰된 로컬 배포를 사용하세요.'],
+  ['tls_certificate_expired', '관측한 TLS 인증서는 검증 시점에 이미 만료되어 있었습니다.', '엔드포인트가 검증 시점에 유효한 인증서를 제공합니다.', '인증서 유효성만으로 애플리케이션이나 서비스 전체의 정상 여부를 판단할 수 없습니다.', '의도한 인증서 체인을 갱신하고 배포한 뒤 다시 검증하세요.'],
+  ['tls_certificate_expiring', '관측한 TLS 인증서가 정해진 갱신 기간 안에 만료됩니다.', '엔드포인트가 현재 유효하고 갱신까지 충분한 여유가 있는 인증서를 제공합니다.', '갱신 기간 관측만으로 갱신이나 배포의 성공 여부를 확인할 수 없습니다.', '인증서 갱신 일정과 배포된 인증서 체인을 확인하세요.'],
+  ['tls_certificate_not_yet_valid', '관측한 TLS 인증서는 검증 시점에 아직 유효 기간이 시작되지 않았습니다.', '엔드포인트가 검증 시점에 유효한 인증서를 제공합니다.', '이 관측만으로 배포 오류와 시스템 시계 오류를 구분할 수 없습니다.', '인증서 유효 기간 시작 시점, 배포 상태, 시스템 시계를 확인하세요.'],
+  ['tls_downgrade', 'HTTPS 관측 과정에서 검증된 TLS가 유지되지 않았습니다.', '모든 리다이렉트와 최종 응답이 검증된 TLS를 유지합니다.', '정해진 범위의 리다이렉트 및 응답 경로에 한정된 관측입니다.', '리다이렉트와 최종 엔드포인트에서 검증된 TLS가 유지되는지 확인하세요.'],
+  ['tls_handshake_failed', '전송 계층 연결은 수립되었지만 TLS 핸드셰이크가 완료되지 않았습니다.', '의도한 엔드포인트와 TLS 핸드셰이크가 완료됩니다.', 'TLS 연결 수립에 실패하여 애플리케이션 동작은 검사하지 않았습니다.', '인증서 체인, 서버 이름, 프로토콜 버전, 암호군 호환성을 확인하세요.'],
+  ['tls_hostname_mismatch', 'TLS 인증서를 요청한 서버 이름으로 검증하지 못했습니다.', '요청한 서버 이름으로 인증서 검증이 성공합니다.', '이 신원 검증 실패만으로 엔드포인트의 다른 동작을 판단할 수 없습니다.', '인증서의 이름이나 엔드포인트 라우팅을 수정한 뒤 다시 검증하세요.'],
+  ['tls_untrusted', 'TLS 인증서 체인을 승인된 신뢰 기준점까지 검증하지 못했습니다.', '엔드포인트의 인증서 체인이 승인된 신뢰 기준점까지 검증됩니다.', '이 신뢰 체인 결과만으로 애플리케이션 전체의 동작을 판단할 수 없습니다.', '의도한 인증서 체인 전체를 배포하고 신뢰 기준점을 확인하세요.'],
+  ['traceroute_execution_failed', '하나 이상의 경로 추적 명령 시도에서 완료된 경로 관측을 얻지 못했습니다.', '정해진 범위의 각 명령 시도가 완료되어 해석 가능한 경로 근거를 제공합니다.', '실패한 명령 시도는 경로나 목적지의 정상 여부에 관한 근거를 제공하지 않습니다.', '경로 추적 도구의 가용성과 권한을 확인한 뒤 제한된 경로 추적을 다시 실행하세요.'],
+  ['traceroute_partial_reachability', '완료된 경로 추적 시도들 사이에서 목적지 도달 여부가 달랐습니다.', '완료된 시도에서 일관된 도달 여부 또는 재현 가능한 차이가 나타납니다.', '경로 추적의 도달 여부는 경로 근거이며, 애플리케이션의 종단 간 정상 여부를 뜻하지 않습니다.', '도달한 경로와 도달하지 못한 경로에서 처음으로 일관된 차이가 나타나는 지점을 비교하세요.'],
+  ['traceroute_path_degraded', '완료된 경로에 분석기가 품질 저하로 분류한 구간이 포함되어 있습니다.', '완료된 경로를 반복 관측하여 같은 구간의 품질 저하가 지속되는지 확인합니다.', '경로 구간의 품질 저하만으로 근본 원인이나 애플리케이션 영향을 알 수 없습니다.', '같은 관측 위치와 사용이 승인된 다른 관측 위치에서 다시 검사하세요.'],
+  ['traceroute_path_unstable', '목적지에 도달한 완료된 경로 추적 시도에서 서로 다른 경로 순서가 관측되었습니다.', '경로가 안정되거나 같은 경로 차이가 재현됩니다.', '경로 변화만으로 패킷 손실이나 애플리케이션 장애를 판단할 수 없습니다.', '목적지에 도달한 경로들을 반복 비교하여 처음으로 달라지는 홉을 확인하세요.'],
+  ['traceroute_unavailable', '경로 추적 기능을 사용할 수 없어 경로를 관측하지 못했습니다.', '진단 시작 전에 정상 동작하는 경로 추적 기능을 사용할 수 있습니다.', '경로 추적 관측 없이는 경로나 목적지의 정상 여부를 판단할 수 없습니다.', '지원되는 경로 추적 기능을 복구한 뒤 제한된 검사를 다시 실행하세요.'],
+  ['traceroute_unreachable', '완료된 경로 추적 시도 중 목적지에 도달한 관측이 없습니다.', '하나 이상의 완료된 경로 추적이 목적지에 도달하거나 마지막으로 응답하는 홉을 일관되게 확인합니다.', '경로 추적의 미도달만으로 모든 애플리케이션 프로토콜이 도달 불가라고 판단할 수 없습니다.', '같은 관측 위치에서 다시 검사하고 마지막으로 응답하는 홉을 비교하세요.']
+].map(([code, cause, expectation, limitation, action]) => [code, Object.freeze({ cause, expectation, limitation, action })])));
 
 export const LEXICON = Object.freeze({ ko: KO, en: EN });
 export const FINDING_LABELS = Object.freeze({ ko: FINDINGS_KO, en: FINDINGS_EN });

@@ -95,9 +95,105 @@ func TestStageTimingRecorderKeepsNoPhaseForFailedPhases(t *testing.T) {
 	}
 }
 
-// The live path fires the real httptrace events over loopback. Only presence is
-// asserted: an IP literal performs no DNS lookup and plain HTTP performs no TLS
-// handshake, so exactly connect and TTFB must appear.
+// Real HTTP and TLS loopback responses retain their completed measurements
+// even when the status does not match. Timing presence, not wall time, is asserted.
+func TestHTTPUnexpectedStatusLiveTimingRemainsAvailable(t *testing.T) {
+	for _, kind := range []Kind{KindHTTP, KindHTTPS} {
+		t.Run(string(kind), func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			})
+			var server *httptest.Server
+			var checker Checker
+			if kind == KindHTTPS {
+				server = httptest.NewTLSServer(handler)
+				checker = HTTPSChecker{Client: server.Client()}
+			} else {
+				server = httptest.NewServer(handler)
+				checker = HTTPChecker{Client: server.Client()}
+			}
+			defer server.Close()
+			result := checker.Check(context.Background(), Target{Kind: kind, Address: server.URL})
+			if result.Status != StatusUnreachable || result.ErrorCode != "unexpected_status" || result.Details["status_code"] != 503 {
+				t.Fatalf("503 facts changed: %+v", result)
+			}
+			block, ok := result.Details[ResultDetailStageTiming].(map[string]any)
+			if !ok || len(block) == 0 {
+				t.Fatalf("503 lost measured timing: %+v", result)
+			}
+			for _, key := range []string{ResultDetailConnectPhaseMS, ResultDetailTTFBPhaseMS} {
+				if ms, ok := block[key].(int64); !ok || ms < 0 {
+					t.Fatalf("missing measured phase %s: %+v", key, block)
+				}
+			}
+			if _, exists := block[ResultDetailDNSPhaseMS]; exists {
+				t.Fatalf("IP-literal request invented DNS timing: %+v", block)
+			}
+			if _, exists := block[ResultDetailTLSPhaseMS]; exists != (kind == KindHTTPS) {
+				t.Fatalf("TLS measurement scope changed: %+v", block)
+			}
+			analysis := Analyze([]Result{result}, time.Now().UTC())
+			if !contractV2CoverageHas(analysis, "results[0].details.stage_timing") || contractV2LimitationForSignal(analysis, "stage_timing") != nil {
+				t.Fatalf("measured 503 timing rejected by analysis: %+v", analysis.Coverage)
+			}
+		})
+	}
+}
+
+func TestHTTPStageTimingRegistryExactOutcomeScope(t *testing.T) {
+	for _, shape := range ProducerFindingContract().ResultShapes {
+		want := false
+		for _, kind := range shape.Kinds {
+			if (kind == KindHTTP || kind == KindHTTPS) && ((shape.Status == StatusHealthy && shape.ErrorCode == "") || (shape.Status == StatusUnreachable && shape.ErrorCode == "unexpected_status")) {
+				want = true
+			}
+		}
+		got := false
+		for _, detail := range shape.OptionalDetails {
+			got = got || detail.Key == ResultDetailStageTiming
+		}
+		if got != want {
+			t.Errorf("%s stage timing allowed=%t, want %t", shape.Name, got, want)
+		}
+	}
+}
+
+func TestHTTPUnexpectedStatusSlowTimingIsCoverageNotSlowFinding(t *testing.T) {
+	for _, kind := range []Kind{KindHTTP, KindHTTPS} {
+		analysis := Analyze([]Result{{Kind: kind, Status: StatusUnreachable, ErrorCode: "unexpected_status", Details: map[string]any{
+			"status_code": 503, "expected_status": 200,
+			ResultDetailStageTiming: map[string]int64{ResultDetailConnectPhaseMS: 0, ResultDetailTTFBPhaseMS: 2000},
+		}}}, time.Now().UTC())
+		if !contractV2CoverageHas(analysis, "results[0].details.stage_timing") {
+			t.Errorf("%s missing measured timing coverage: %+v", kind, analysis.Coverage)
+		}
+		if contractV2FindingPresent(analysis, FindingHTTPSlowServerResponse) {
+			t.Errorf("%s invented healthy-only slow-response finding: %+v", kind, analysis.Findings)
+		}
+		if !contractV2FindingPresent(analysis, FindingHTTPUnexpectedStatus) {
+			t.Errorf("%s lost unexpected-status finding: %+v", kind, analysis.Findings)
+		}
+	}
+}
+
+func TestHTTPStageTimingExactPredicateRejectsEveryOtherOutcome(t *testing.T) {
+	codes := map[string]bool{"": true, "unexpected_status": true, "unregistered": true}
+	for _, shape := range ProducerFindingContract().ResultShapes {
+		codes[shape.ErrorCode] = true
+	}
+	for _, kind := range allKinds() {
+		for _, status := range []Status{StatusHealthy, StatusDegraded, StatusUnreachable} {
+			for code := range codes {
+				want := (kind == KindHTTP || kind == KindHTTPS) && ((status == StatusHealthy && code == "") || (status == StatusUnreachable && code == "unexpected_status"))
+				if got := closedBlockLegalFor(kind, status, code, ResultDetailStageTiming); got != want {
+					t.Errorf("%s/%s/%s stage timing legal=%t, want %t", kind, status, code, got, want)
+				}
+			}
+		}
+	}
+}
+
+// An IP literal performs no DNS lookup and plain HTTP performs no TLS handshake.
 func TestHTTPCheckerLivePathRecordsConnectAndTTFBPhases(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

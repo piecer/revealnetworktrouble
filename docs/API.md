@@ -68,6 +68,14 @@ Web and Android context controls are separate follow-on stages.
 
 서비스 주소에 포트를 생략하면 표준 포트를 사용하며 `host:port`로 재정의할 수 있다. traceroute 대상은 `attempts`로 1~10회 반복 실행할 수 있으며, 생략하면 기본 5회 실행한다. `timeout_ms`는 각 반복 실행의 제한 시간으로 적용된다. traceroute 밖의 kind는 `samples`로 1~10회 반복을 요청할 수 있고 생략 시 1회이며, traceroute에는 `samples`를 쓸 수 없다. 반복 window는 target별로 `timeout_ms × samples`이고 요청 deadline은 그 최대를 커버한다 — window를 넘긴 샘플은 자기 error를 보고한다. 반복 집계는 `details.sample_stats`의 `count`·`successes`·`failures`·`success_rate`·`p50_ms`·`p95_ms`·`jitter_ms`·`latency_distribution_available`이고 `count = successes + failures`와 반올림한 `success_rate`가 맞지 않으면 block 자체가 검증 실패다. 실행별 결과는 `details.attempts`에, 전체 횟수·도달·실패 집계는 `details.attempts_total`, `details.attempts_reached`, `details.attempts_failed`에 저장된다. 이전 클라이언트 호환을 위한 대표 경로는 `details.topology`에 유지한다. 각 토폴로지는 `nodes`, `links`, `reached`를 제공하며 노드/구간 상태는 `healthy`, `degraded`, `unknown`, `failure`로 구분한다. 공인 IP 노드에는 `public_ip: true`가 표시되고 식별에 성공하면 `geolocation`(도시·지역·국가·위도·경도)과 `asn`(번호·사업자)이 추가된다. GeoIP 조회 실패는 이 필드만 생략하며 진단 상태를 바꾸지 않는다. 응답의 `status`는 `healthy`, `degraded`, `unreachable` 중 하나다.
 
+### 선택적 DNS A 레코드 비교
+
+운영자가 `CHECKNETWORK_DNS_REFERENCE`를 명시한 서버는 정상 DNS 결과에 기존 선택적 `details.resolver_comparison`을 추가할 수 있다. 요청 형식과 미설정 시의 DNS 결과는 유지한다. 기본 조회가 성공한 이름만 비교하며 IP literal·조회 실패·정책 차단 대상은 추가 조회하지 않는다.
+
+블록의 exact keys는 `comparable`, `match`, `only_system`, `only_reference`, `gap_side`다. 양쪽 A 조회가 완료되면 정규화·중복 제거·정렬한 집합을 비교한다. 일치하면 차집합은 빈 배열이고 `match=true`; 불일치는 기존 `local_resolver_divergence` finding의 근거가 된다. 실패·미완료·빈 응답·원시 답변 상한 초과는 `comparable=false`, `match=false`, 빈 차집합 배열과 `gap_side=system|reference`로 나타나며 불일치 판정을 만들지 않는다. 성공 비교의 `gap_side`는 빈 문자열이다. 배열은 null이 아니며 잘린 응답을 성공 집합으로 표시하지 않는다.
+
+이 블록은 기존 닫힌 계약상 healthy DNS에만 붙는다. 기준 답변은 hosts가 아닌 명시 endpoint의 DNS 응답에서 얻고, 양 DNS 응답은 전체 구조와 같은 이름/타입의 답변 근거를 검증한다. UDP TC·미지원 RDATA/DNSSEC·system search-name 대체는 gap이며 불일치 근거가 아니다. 기본 DNS 실패와 기준 성공의 비교, 다른 레코드 타입 선택, 정확한 DNS 응답 코드 구분은 아직 지원하지 않는다. 결과 차이는 API 서버 관측 위치에서 비교한 A 레코드의 차이일 뿐, 로컬 해석기의 장애나 클라이언트 경로의 원인을 확정하지 않는다. 기본 `latency_ms`는 원래 DNS 조회 시간이며 비교 시간은 report 전체 기간에 포함된다. 설정·제3자 전송·공통 제한시간은 [운영 안내](OPERATIONS.md#선택적-dns-비교)를 따른다.
+
 ### Server-first service greeting
 
 SSH/SMTP/submission/SMTPS/IMAP/IMAPS/POP3/POP3S checker는 연결(implicit TLS kind는 검증된 TLS 포함) 뒤 **0 client bytes**를 쓰고 server-first CRLF line만 읽는다. 전체 read는 정확히 최대 4,096 bytes, 최대 8 lines, line당 CRLF 포함 최대 512 bytes다. bare LF, line/aggregate/line-count 초과, EOF/read error, grammar 불일치는 `degraded` + `service_greeting_unverified`이며 details는 생략된다.

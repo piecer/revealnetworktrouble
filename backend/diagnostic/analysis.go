@@ -154,9 +154,9 @@ func (b *analysisBuilder) analyzeFact(fact normalizedResultFacts, now time.Time)
 				"A stable failure share appears over the longer window.",
 				"Escalate if the failure share keeps appearing on the same target.")
 		}
-		// The comparison block is only evidence when a checker wrote it. In this
-		// version no checker calls the record comparison, so a live run cannot reach
-		// this finding; it is pinned through the fixture scenarios.
+		// Opted-in DNSChecker A-record comparisons can reach this finding after
+		// a successful primary lookup. Failed or incomplete comparisons remain
+		// coverage gaps, never evidence of divergence.
 		if fact.comparison != nil && fact.comparison.Comparable && !fact.comparison.Match {
 			b.add(fact, FindingLocalResolverDivergence, SeverityWarning, CategoryNameResolution,
 				"Local resolver answer differs from the reference",

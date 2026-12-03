@@ -207,6 +207,9 @@ dt { color:var(--muted); font-size:11px; } dd { margin:3px 0 0; font:600 17px ui
   .target-row .icon-button { grid-column:3; grid-row:1; } .actions { flex-wrap:wrap; }
   .actions label { margin-left:0; } .primary { width:100%; }
   dl { width:100%; } dl div { flex:1; min-width:0; padding-left:10px; }
+  #summary dl { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); row-gap:16px; }
+  #summary dl > div:nth-child(n+5) { grid-column:1/-1; }
+  #summary dl > div:nth-child(n+5) dd { font-size:14px; line-height:1.55; }
   .result { grid-template-columns:58px 1fr 52px; } .result time { grid-column:2; text-align:left; }
   .topology { grid-column:1/-1; }
   .topology-head { align-items:flex-start; padding:15px; }

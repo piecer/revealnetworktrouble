@@ -13,7 +13,7 @@ const binary = path.resolve(process.argv[2] || path.join(root, 'bin/checknetwork
 const parent = process.argv[3] || os.tmpdir();
 fs.mkdirSync(parent, { recursive: true });
 const output = fs.mkdtempSync(path.join(parent, 'checknetwork-embedded-'));
-const receipt = { passed: false, binary, cases: [], errors: [], output };
+const receipt = { passed: false, binary, cases: [], localization: [], errors: [], output };
 const children = new Set();
 
 async function startAPI(mode = 'trusted-local') {
@@ -47,7 +47,10 @@ async function startAPI(mode = 'trusted-local') {
   // Preflight the matching package/browser before provisioning any API resources.
   const browser = await chromium.launch();
   receipt.browser = browser.version();
-  const fixture = http.createServer((_request, response) => { response.end('owned local TCP/HTTP fixture'); });
+  const fixture = http.createServer((request, response) => {
+    if (request.url === '/warning') response.statusCode = 503;
+    response.end('owned local TCP/HTTP fixture');
+  });
   let fixtureOpen = false;
   try {
     await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve)); fixtureOpen = true;
@@ -82,6 +85,59 @@ async function startAPI(mode = 'trusted-local') {
       await page.waitForFunction(() => document.querySelector('#diagnostics-workspace').dataset.state === 'ready');
       receipt.cases.push({ width, view: 'diagnostics', source: 'real Go API + owned local TCP endpoint', status: report.results[0].status });
       await page.screenshot({ path: path.join(output, `diagnostics-${width}.png`), fullPage: true });
+      // Exercise translated facts from a real HTTP observation, not a mocked report.
+      for (const lang of ['ko', 'en']) {
+        await page.goto(`${base}/?lang=${lang}`);
+        while (await page.locator('#targets .target-row').count() > 1) await page.locator('#targets .target-row').last().locator('button').click();
+        const warningRow = page.locator('#targets .target-row').first();
+        await warningRow.locator('select').selectOption('http');
+        await warningRow.locator('input').first().fill(`http://${target}/warning`);
+        const responsePromise = page.waitForResponse(r => r.url() === `${base}/api/v1/reports?geo_details=1` && r.request().method() === 'POST');
+        await page.locator('#run').click();
+        const warningResponse = await responsePromise;
+        assert.equal(warningResponse.status(), 200);
+        const warning = await warningResponse.json();
+        assert.equal(warning.results[0].details.status_code, 503);
+        const timing = warning.results[0].details.stage_timing;
+        assert.ok(timing && Object.hasOwn(timing, 'ttfb_ms'), 'actual failed response preserves observed TTFB');
+        for (const [phase, value] of Object.entries(timing)) {
+          assert.ok(['connect_ms', 'ttfb_ms'].includes(phase), 'IP-literal plain HTTP must not invent DNS or TLS phases');
+          assert.ok(Number.isInteger(value) && value >= 0, 'observed zero remains a valid timing');
+        }
+        fs.writeFileSync(path.join(output, `http-503-${width}-${lang}.json`), JSON.stringify(warning) + '\n');
+        assert.ok(warning.analysis.coverage.available.includes('results[0].details.stage_timing'), 'failure timing is available evidence, not unsupported data');
+        assert.ok(!warning.analysis.coverage.limitations.some(issue => issue.signal === 'stage_timing'), 'valid measured failure timing has no contract limitation');
+        assert.ok(warning.analysis.findings.some(f => f.code === 'http_unexpected_status'));
+        await page.waitForFunction(() => ['ready', 'error'].includes(document.querySelector('#diagnostics-workspace').dataset.state));
+        assert.equal(await page.locator('#diagnostics-workspace').getAttribute('data-state'), 'ready', JSON.stringify({ result: warning.results[0], screen: await page.locator('#diagnostics-workspace').textContent() }));
+        const finding = page.locator('[data-presentation-key="finding.http_unexpected_status"]');
+        assert.match(await finding.locator('[data-semantic-key="cause"]').textContent(), lang === 'ko' ? /관측한 HTTP 상태 코드/ : /observed HTTP status/);
+        assert.match(await finding.locator('[data-semantic-key="next_action"]').textContent(), lang === 'ko' ? /기대 상태 코드를 확인/ : /configured status expectation/);
+        await finding.locator('.finding-toggle').click();
+        assert.match(await finding.locator('[data-semantic-key="supporting_evidence"]').textContent(), lang === 'ko' ? /관측 HTTP 상태: 503/ : /Observed HTTP status: 503/);
+        assert.match(await finding.locator('[data-semantic-key="coverage_limitation"]').textContent(), lang === 'ko' ? /종단 간 정상 여부/ : /end-to-end application health/);
+        assert.match(await page.locator('#summary').textContent(), lang === 'ko' ? /API 서버 실행 환경/ : /API server execution environment/);
+        const layout = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth, elements: document.querySelectorAll('*').length }));
+        assert.ok(layout.scrollWidth <= width, `localized result overflow at ${width}/${lang}`);
+        assert.ok(layout.elements <= 1200, `localized document budget at ${width}/${lang}`);
+        if (width <= 700) {
+          const summaryLayout = await page.locator('#summary dl').evaluate(dl => ({
+            width: dl.getBoundingClientRect().width,
+            prose: [...dl.children].slice(4).map(item => {
+              const box = item.querySelector('dd').getBoundingClientRect();
+              return { width: box.width, height: box.height, right: box.right };
+            })
+          }));
+          assert.equal(summaryLayout.prose.length, 2);
+          for (const box of summaryLayout.prose) {
+            assert.ok(box.width >= summaryLayout.width * 0.8, `mobile summary prose squeezed into a narrow column: ${JSON.stringify(summaryLayout)}`);
+            assert.ok(box.height < 240 && box.right <= width, `mobile summary prose must remain readable: ${JSON.stringify(box)}`);
+          }
+        }
+        receipt.localization.push({ width, lang, source: 'real Go API + owned HTTP 503 endpoint', stage_timing: timing, ...layout });
+        await page.screenshot({ path: path.join(output, `finding-${width}-${lang}.png`), fullPage: true });
+      }
+      await page.goto(base);
       // Topology/Geo below intentionally replay a producer fixture, never claim live path measurements.
       await page.route(`${base}/api/v1/reports?geo_details=1`, route => route.fulfill({ status: 200, contentType: 'application/json', body: topology }));
       await page.locator('[data-view-link="topology"]').click();
@@ -133,6 +189,7 @@ async function startAPI(mode = 'trusted-local') {
     receipt.cases.push({ view: 'public-mode', source: 'real API, public UI and preserved API Bearer auth', ...auth });
     await page.close();
     assert.equal(receipt.cases.length, 13, 'all viewports/views plus public auth must execute');
+    assert.equal(receipt.localization.length, 4, 'both languages at both viewport widths must execute');
     receipt.passed = true;
   } finally {
     await browser.close();

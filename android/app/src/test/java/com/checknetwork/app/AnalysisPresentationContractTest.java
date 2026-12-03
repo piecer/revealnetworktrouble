@@ -26,8 +26,8 @@ public final class AnalysisPresentationContractTest {
     private static final String POISON = "POISON-private.example-Bearer-secret-192.0.2.77";
     private static final String GREETING_SCOPE = "Expected server-first greeting observed; command, authentication, STARTTLS, mailbox, and end-to-end service behavior were not tested.";
 
-    @Test public void registryIsExhaustiveForAllTwentyThreeClosedFindingCodesAndSixStableKeys() throws Exception {
-        assertEquals(23, Report.FindingCode.values().length);
+    @Test public void registryIsExhaustiveForAllTwentySixClosedFindingCodesAndSixStableKeys() throws Exception {
+        assertEquals(26, Report.FindingCode.values().length);
         assertEquals(EnumSet.allOf(Report.FindingCode.class), AnalysisPresentationRegistry.registeredCodes());
         assertEquals(SEMANTIC_KEYS, AnalysisPresentationRegistry.semanticKeys());
         for (Report.FindingCode code : Report.FindingCode.values()) {
@@ -187,8 +187,11 @@ public final class AnalysisPresentationContractTest {
             case ENDPOINT_CONNECT_FAILED -> "connection_failed";
             case EXECUTION_CANCELLED -> "cancelled";
             case EXECUTION_TIMEOUT -> "timeout";
+            case HTTP_SLOW_SERVER_RESPONSE -> "dominant observed phase ttfb 1500 ms of 1600 ms total";
             case HTTP_UNEXPECTED_STATUS -> "unexpected_status";
+            case INTERMITTENT_CONNECTIVITY -> "2 samples: 1 succeeded, 1 failed, 50 percent success rate";
             case INVALID_TARGET -> "invalid_url";
+            case LOCAL_RESOLVER_DIVERGENCE -> "record sets differ: 1 system-only, 1 reference-only";
             case SERVICE_GREETING_UNVERIFIED -> "service_greeting_unverified";
             case TARGET_POLICY_BLOCKED -> "network_policy_blocked";
             case TLS_CERTIFICATE_EXPIRED -> "tls_certificate_expired";
@@ -209,7 +212,10 @@ public final class AnalysisPresentationContractTest {
 
     private static String safeSignal(Report.FindingCode code) {
         return switch (code) {
+            case HTTP_SLOW_SERVER_RESPONSE -> "stage_timing";
             case HTTP_UNEXPECTED_STATUS -> "http.status_code";
+            case INTERMITTENT_CONNECTIVITY -> "sample_stats";
+            case LOCAL_RESOLVER_DIVERGENCE -> "resolver_comparison";
             case TLS_CERTIFICATE_EXPIRING -> "tls.certificate_expires_at";
             case TRACEROUTE_EXECUTION_FAILED -> "traceroute.attempts_execution_failed";
             case TRACEROUTE_PARTIAL_REACHABILITY, TRACEROUTE_UNREACHABLE -> "traceroute.attempts_reached";

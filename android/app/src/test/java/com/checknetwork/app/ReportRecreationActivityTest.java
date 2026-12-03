@@ -78,6 +78,7 @@ public final class ReportRecreationActivityTest {
         MainActivity.setConnectionConfigFactoryForTests((base,debug,bearer) -> ApiConnectionConfig.create(base,true,bearer));
         MainActivity.setSessionFactoryForTests(dispatcher -> { session=DiagnosticsSession.create(dispatcher); return session; });
         controller=Robolectric.buildActivity(MainActivity.class).setup().visible();
+        ((android.widget.CheckBox) activity().findViewById(R.id.use_remote)).setChecked(true);
         ((EditText) activity().findViewById(R.id.api_url)).setText("http://127.0.0.1:"+server.getLocalPort());
     }
     private void runReport() throws Exception {

@@ -85,7 +85,7 @@ Android는 Activity presentation, `core`, `network`, `state`를 분리한다. `R
 
 ## 8. 설계상 한계
 
-- 진단의 관측 위치는 API 서버다. 원격 Web/Android 기기의 로컬 Wi-Fi·통신사 경로를 직접 측정하지 않는다.
+- Web/Android 원격 모드의 관측 위치는 API 서버다. Android 기본 로컬 모드는 기기에서 직접 검사하며 UDP 경로 수집은 JNI의 일반 UDP 소켓과 커널 오류 큐를 사용한다. 기본 네트워크/VPN 라우팅을 따르며 원격 API로 자동 전환하지 않는다. 호스트 네이티브·Robolectric 검증은 실제 Android 기기/커널 정책 검증과 구분한다.
 - traceroute 무응답·RTT 차이·ASN/Geo 문맥은 원인 확정이 아니다. unavailable과 inferred를 숨기지 않는다.
 - startup traceroute는 trusted deployment PATH의 실행 파일을 실제 loopback probe해 캐시한다. 임의 바이너리를 sandbox하는 기능이 아니며 nil capability는 readiness 실패다.
 - raw 공유·로그·공급자 조회에는 개인정보 경계가 남는다. human redaction이 모든 민감 정보를 자동 식별한다는 보장은 없다.

@@ -1042,6 +1042,6 @@ public final class MainActivityTest {
     }
     private static final class FakeFactory implements RequestCoordinator.CallFactory {final List<FakeCall> calls=new ArrayList<>();final List<ReportRequest> requests=new ArrayList<>();public RequestCoordinator.CancellableCall create(ReportRequest request){requests.add(request);FakeCall c=new FakeCall();calls.add(c);return c;}}
     private static final class FakeCall implements RequestCoordinator.CancellableCall {RequestCoordinator.Callback callback;int cancels;public void start(RequestCoordinator.Callback value){callback=value;}public void cancel(){cancels++;}void succeed(String raw,Report report){callback.onSuccess(raw,report);}void fail(TransportException error){callback.onError(error);}}
-    private static void setValidApi(MainActivity activity){((EditText)activity.findViewById(R.id.api_url)).setText("https://api.example.test");}
+    private static void setValidApi(MainActivity activity){((CheckBox)activity.findViewById(R.id.use_remote)).setChecked(true);((EditText)activity.findViewById(R.id.api_url)).setText("https://api.example.test");}
     private static int index(CheckKind kind){for(int i=0;i<TargetKindOption.all().size();i++)if(TargetKindOption.all().get(i).kind()==kind)return i;return -1;}
 }

@@ -52,7 +52,7 @@ public final class IPContextLifecycleActivityTest {
         MainActivity.setSessionFactoryForTests(dispatcher -> diagnostics);
         MainActivity.setContextSessionFactoryForTests(dispatcher -> context);
         controller = Robolectric.buildActivity(MainActivity.class).setup().visible();
-        MainActivity activity = controller.get(); ((EditText) activity.findViewById(R.id.api_url)).setText("https://api.example.test");
+        MainActivity activity = controller.get(); ((CheckBox) activity.findViewById(R.id.use_remote)).setChecked(true); ((EditText) activity.findViewById(R.id.api_url)).setText("https://api.example.test");
         raw = fixture.equals("large-full") ? IPContextAddressesTest.largeFullReport() : GeoDetailsTest.fixture(fixture); report(activity); drain(); return activity;
     }
     void report(MainActivity activity) {

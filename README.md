@@ -2,7 +2,7 @@
 
 CheckNetwork는 네트워크 연결 문제를 확인하고, 관측 결과를 바탕으로 원인 후보와 다음 점검 방법을 보여주는 도구입니다. 웹이나 Android 앱에서 DNS, TCP, HTTP(S), 경로 추적과 서비스 응답을 검사할 수 있습니다.
 
-실제 검사는 **API 서버가 실행되는 네트워크**에서 수행합니다. 원격 서버에 연결한 경우, 결과를 내 PC나 휴대전화에서 직접 측정한 값으로 해석하면 안 됩니다.
+웹과 Android의 원격 API 모드는 **API 서버가 실행되는 네트워크**에서 검사합니다. Android 앱의 기본 **이 기기** 모드는 API 설정 없이 휴대전화에서 직접 검사합니다. 원격 관측과 기기 관측을 구분해야 합니다.
 
 ## 무엇을 할 수 있나요?
 
@@ -16,7 +16,7 @@ CheckNetwork는 네트워크 연결 문제를 확인하고, 관측 결과를 바
 | 공통 구간 | IPv4/IPv6 주소가 공유하는 접두사와 주소 범위를 계산. 서버 요청 없음 |
 | 보고서 | 사람이 읽는 요약과 원본 JSON을 별도로 내려받기 |
 
-웹은 정적 HTML/CSS/JavaScript, API는 Go로 구성되어 있습니다. Android 앱은 같은 API를 사용하며, 대화형 그래프 대신 경로 요약과 IP 상세 정보를 제공합니다.
+웹은 정적 HTML/CSS/JavaScript, API는 Go로 구성되어 있습니다. Android 앱은 기본적으로 DNS·TCP·HTTP(S)·서비스 인사말과 UDP traceroute를 기기에서 직접 검사합니다. 경로는 네이티브 2D 그래프로 표시하며, 선택적인 원격 모드에서는 같은 API의 결과와 IP 상세 정보를 사용합니다. Android 로컬 Geo·자동 원인 분석과 3D 경로 화면은 제공하지 않습니다. 실제 Android 기기 검증 상태와 UDP 경로 측정 한계는 [Android 안내](android/README.md)를 참고하세요.
 
 ## 빠른 시작
 
@@ -122,7 +122,7 @@ python3 -m http.server 3000 --bind 127.0.0.1 --directory frontend
 
 ## Android 앱
 
-Android 8.0(API 26) 이상을 지원합니다. 빌드에는 JDK 17, Android SDK 35, Build-Tools 35.0.0이 필요합니다.
+Android 8.0(API 26) 이상을 지원합니다. canonical Android 검증에는 Linux 호스트, Python 3와 C11 개발 도구, JDK 17, Android SDK 37.0, Build-Tools 36.0.0, NDK 27.2.12479018 및 CMake 3.22.1이 필요합니다. 전체 조건은 [Android 안내](android/README.md)를 참고하세요.
 
 Android Studio에서 `android/`를 열거나 저장소 루트에서 다음 명령을 실행하세요.
 
@@ -131,7 +131,7 @@ make android-env
 make android-assemble
 ```
 
-디버그 앱의 에뮬레이터 기본 API 주소는 `http://10.0.2.2:8080`입니다. 위의 소스 직접 실행 방식과 연결할 때 사용하는 주소입니다. 릴리스 앱은 유효한 HTTPS API 주소가 필요하며, 서명·배포 설정은 별도로 해야 합니다.
+기본 로컬 모드는 debug/release 모두 API 주소 없이 실행합니다. **원격 API 사용**을 켰을 때만 주소를 설정하며, 디버그 에뮬레이터의 개발 API 기본 주소는 `http://10.0.2.2:8080`입니다. 릴리스 원격 모드는 유효한 HTTPS API를 요구합니다. 서명·배포 설정은 별도입니다.
 
 설정, 공유 방식과 실기기 주의사항은 [Android 안내](android/README.md)를 참고하세요.
 
@@ -208,7 +208,7 @@ Android 환경까지 준비했다면 `make android-check`로 Android 테스트·
 
 DNS·TCP·HTTP(S)·traceroute·SSH/메일 계열 상태를 검사하고 관측 증거와 다음 점검 단계를 보고하는 Go API + Web + Android 앱이다.
 
-중요: 검사는 API 서버 측에서 실행된다. 브라우저나 Android가 연결한 원격 서버의 관측이지, 사용자 기기의 Wi-Fi·통신사 경로를 직접 측정한 결과가 아니다. `confidence`도 장애 원인 확률이 아니라 수집한 근거의 수준이다.
+중요: 웹과 Android 원격 모드의 검사는 API 서버 측 관측이며 사용자 기기의 Wi-Fi·통신사 경로를 직접 측정한 결과가 아니다. Android 기본 로컬 모드는 기기의 기본 네트워크에서 UDP 경로를 포함해 직접 probing한다. VPN이 있으면 그 라우팅을 따르며 물리적인 Wi-Fi·통신사 경로만을 분리해 측정한다고 주장하지 않는다. 로컬 Geo·자동 분석은 제공하지 않는다. `confidence`는 장애 원인 확률이 아니라 수집한 근거의 수준이다.
 
 소스 버전은 `VERSION`의 `0.1.0`이다. 이 값만으로 공개 릴리스/태그 발행이나 지원 플랫폼 검증 완료를 뜻하지 않는다. CI 배지도 원격 workflow 반영·실행 후의 상태를 표시하며 로컬 통과 결과를 대신하지 않는다. 프로젝트 라이선스는 [Apache-2.0](LICENSE)이며 공개 배포 승인은 별도다.
 
@@ -278,7 +278,7 @@ curl --fail -X POST http://127.0.0.1:8080/api/v1/reports \
 
 ## Android 빠른 시작
 
-필요: JDK 17, Android platform 35, build-tools 35.0.0. Wrapper 검증/환경 검사기는 자동 설치기가 아니다. [환경 설정](docs/OPERATIONS.md)을 먼저 따른다.
+필요: Linux 호스트와 C11 개발 도구/Python 3, JDK 17, Android platform 37.0, build-tools 36.0.0, NDK 27.2.12479018 및 CMake 3.22.1. Wrapper 검증/환경 검사기는 자동 설치기가 아니다. [전체 필수 환경](android/README.md)과 [환경 설정](docs/OPERATIONS.md)을 먼저 따른다.
 
 ```sh
 # JDK/SDK를 준비한 후 저장소 루트에서 실행한다.
@@ -289,7 +289,7 @@ make android-lint
 make android-assemble
 ```
 
-debug는 개발용 네트워크 정책, release는 더 엄격한 정책을 사용한다. 단말의 localhost는 단말 자신이므로 별도의 API 호스트 설정이 필요하다. public credential에는 HTTPS가 필요하다. 기본 공유는 redacted human summary이고 원본 JSON은 경고 확인 후 private-cache content URI로 공유한다. 실기기/TalkBack·프로세스 종료 후 descriptor 동작은 별도 acceptance다.
+기본 로컬 모드는 API 설정 없이 기기에서 검사한다. 원격 모드를 선택할 때만 별도의 API 호스트를 설정하며 public credential에는 HTTPS가 필요하다. 로컬 HTTP 대상 검사는 명시적인 cleartext 진단으로 원격 API 정책과 구분한다. 기본 공유는 redacted human summary이고 원본 JSON은 경고 확인 후 private-cache content URI로 공유한다. 실기기/TalkBack·프로세스 종료 후 descriptor 동작은 별도 acceptance다.
 
 ## 보안 배포
 

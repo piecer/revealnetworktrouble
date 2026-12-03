@@ -5,6 +5,7 @@ import com.checknetwork.app.core.ReportRequest;
 import com.checknetwork.app.network.ApiConnectionConfig;
 import com.checknetwork.app.network.CapabilitiesTransport;
 import com.checknetwork.app.network.OperationDeadline;
+import com.checknetwork.app.network.LocalProbeTransport;
 import com.checknetwork.app.network.ReportTransport;
 import com.checknetwork.app.network.TransportException;
 import com.checknetwork.app.state.RequestCoordinator;
@@ -13,11 +14,22 @@ import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Retainable lifecycle owner for one diagnostics lane; never holds an Activity reference. */
 public final class DiagnosticsSession {
+    // Process ownership, not session ownership: cancellation never frees a running
+    // worker until its runnable actually returns. No pending local work is queued.
+    private static final ThreadPoolExecutor LOCAL_EXECUTOR = new ThreadPoolExecutor(
+            0, 2, 30L, TimeUnit.SECONDS, new SynchronousQueue<>(), runnable -> {
+                Thread thread = new Thread(runnable, "diagnostics-local");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
     public interface Listener { void onStateChanged(RequestState state); }
     public interface Dispatcher { void dispatch(Runnable runnable); }
     interface ProductionTransports {
@@ -31,6 +43,12 @@ public final class DiagnosticsSession {
     private Object owner;
     private Listener listener;
     private boolean destroyed;
+    // Capture before LOADING delivery, not after start returns: listeners and
+    // completions can synchronously replace this execution with another mode.
+    private StartingExecution startingExecution;
+    private Execution execution;
+    private record StartingExecution(ApiConnectionConfig config) {}
+    private record Execution(long ownerId, boolean local, ApiConnectionConfig config) {}
 
     DiagnosticsSession(RequestCoordinator coordinator, Dispatcher dispatcher, ExecutorService executor) {
         this(coordinator, dispatcher, executor, null);
@@ -88,13 +106,31 @@ public final class DiagnosticsSession {
         }
     }
 
-    public long start(ReportRequest request) { return coordinator.start(request); }
+    public synchronized long start(ReportRequest request) { return startExecution(null, request); }
 
     public synchronized long start(ApiConnectionConfig config, ReportRequest request) {
-        Objects.requireNonNull(config, "config");
-        if (productionFactory != null) productionFactory.setNextConfig(config);
-        try { return coordinator.start(request); }
-        finally { if (productionFactory != null) productionFactory.clearUnconsumedConfig(); }
+        return startExecution(Objects.requireNonNull(config, "config"), request);
+    }
+
+    private long startExecution(ApiConnectionConfig config, ReportRequest request) {
+        if (destroyed) throw new IllegalStateException("session is destroyed");
+        StartingExecution previous = startingExecution;
+        startingExecution = new StartingExecution(config);
+        try {
+            if (productionFactory != null && config != null) productionFactory.setNextConfig(config);
+            return coordinator.start(request);
+        } finally {
+            startingExecution = previous;
+            if (productionFactory != null) productionFactory.clearUnconsumedConfig();
+        }
+    }
+
+    synchronized boolean isLocalExecution(RequestState state) {
+        return execution != null && execution.ownerId() == state.ownerId() && execution.local();
+    }
+
+    synchronized ApiConnectionConfig executionConfig(RequestState state) {
+        return execution != null && execution.ownerId() == state.ownerId() ? execution.config() : null;
     }
 
     public void invalidateInput(String signature) { coordinator.invalidateInput(signature); }
@@ -106,6 +142,7 @@ public final class DiagnosticsSession {
         synchronized (this) {
             if (destroyed) return;
             destroyed = true;
+            execution = null;
             owner = null;
             listener = null;
         }
@@ -122,7 +159,16 @@ public final class DiagnosticsSession {
         final Object expectedOwner;
         final Listener expectedListener;
         synchronized (this) {
-            if (destroyed || owner == null || listener == null) return;
+            if (destroyed || coordinator.state() != state) return;
+            if (state.phase() == RequestState.Phase.LOADING && startingExecution != null) {
+                ApiConnectionConfig config = startingExecution.config();
+                execution = new Execution(state.ownerId(), config == null, config);
+            } else if (state.phase() == RequestState.Phase.IDLE || state.phase() == RequestState.Phase.CANCELLED) {
+                execution = null;
+            } else if (state.phase() == RequestState.Phase.ERROR && execution != null) {
+                execution = new Execution(execution.ownerId(), execution.local(), null);
+            }
+            if (owner == null || listener == null) return;
             expectedOwner = owner;
             expectedListener = listener;
         }
@@ -164,8 +210,30 @@ public final class DiagnosticsSession {
 
         void clearUnconsumedConfig() { nextConfig.set(null); }
 
+        private RequestCoordinator.CancellableCall localCall(ReportRequest request) {
+            LocalProbeTransport.Call call = new LocalProbeTransport().newCall(request);
+            return new RequestCoordinator.CancellableCall() {
+                @Override public void start(RequestCoordinator.Callback callback) {
+                    LOCAL_EXECUTOR.execute(() -> {
+                        try {
+                            LocalProbeTransport.Response response = call.execute();
+                            callback.onSuccess(response.rawJson(), response.report());
+                        } catch (TransportException error) {
+                            callback.onError(error);
+                        } catch (RuntimeException | Error unexpected) {
+                            callback.onError(TransportException.of(TransportException.Kind.NETWORK));
+                        } finally {
+                            callback.onFinally();
+                        }
+                    });
+                }
+                @Override public void cancel() { call.cancel(); }
+            };
+        }
+
         @Override public RequestCoordinator.CancellableCall create(ReportRequest request) {
-            ApiConnectionConfig snapshot = Objects.requireNonNull(nextConfig.getAndSet(null), "connection config");
+            ApiConnectionConfig snapshot = nextConfig.getAndSet(null);
+            if (snapshot == null) return localCall(request);
             OperationDeadline operationDeadline =
                     new OperationDeadline(clock, ReportTransport.MAX_DEADLINE_MILLIS);
             return new RequestCoordinator.CancellableCall() {

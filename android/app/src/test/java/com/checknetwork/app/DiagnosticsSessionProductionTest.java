@@ -161,6 +161,7 @@ public final class DiagnosticsSessionProductionTest {
             MainActivity activity = null;
             try {
                 activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+                ((android.widget.CheckBox) activity.findViewById(R.id.use_remote)).setChecked(true);
                 ((EditText) activity.findViewById(R.id.api_url)).setText("https://api.example.test");
                 activity.findViewById(R.id.run).performClick();
                 executor.submit(() -> {}).get(3, TimeUnit.SECONDS);

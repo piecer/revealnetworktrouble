@@ -1,5 +1,12 @@
 # CheckNetwork 프로젝트 검토 및 개선 로드맵
 
+## 우선순위 실행 — 2026-11-29 (진행 중)
+
+- P1 → P2 → P3 순서로 현재 코드와 미완료 항목을 다시 대조한다. 우선순위 P와 아래 Phase 번호는 다르다. [실행 범위·검증 기록](docs/archive/ROADMAP-PRIORITIES-2026-11-29.md)을 따른다.
+- U-2의 기존 완료 표시는 전체 수용 완료가 아니었다. finding 본문·근거·요약의 ko/en 연결을 통합했고 독립 코드/DOM 리뷰를 통과했다. 첫 화면 후보 축약과 나머지 안내 문구는 별도 잔여다. D-1의 기본 off인 선택적 A 레코드 비교를 실제 실행 경로에 연결했다. 독립 리뷰에서 발견한 부분 DNS 응답 오판과 기준 측 hosts 우회 결함을 수정하고, 재리뷰를 통과한 정확한 소스를 통합했다. 통합 `make test`/`make web-test-syntax`/`make vet`/`make build` 및 전체 uncached Go race 테스트는 통과했다. D-1의 UDP-only 기준 조회와 미지원 응답 gap 등 제한은 운영 문서에 명시했으며 전체 D-1 완료는 아니다.
+- HTTP 예상 밖 상태의 `stage_timing`을 Go/Web/Android 계약에 연결하여 실제 HTTP 503 → Chromium 보고서 수용을 복구했다. 승인된 compileSdk 37 / Build Tools 36 설정과 기존 Android 계약 fixture/pin 및 Gradle 결과 metadata 검증기 수정을 포함해 부모 `make android-check`가 통과했다(debug/release 각각 773개, lint·assemble 포함). 모바일 요약의 긴 문구가 좁은 열에 몰리는 문제도 실제 브라우저 RED→GREEN과 화면 검토로 수정했다. 기존 traceroute 취소/timeout의 빈 details에 대한 Web/Android 차이는 별도 잔여로 기록했다. P1 전체 완료 및 P2/P3 착수로 표시하지 않는다.
+- 이름 변경·릴리스 발행·운영 재배포·Android 추가 작업의 기존 보류는 명시적으로 변경 승인된 범위 외에는 유지한다. 원격 상태는 이번에 재확인하지 않았다.
+
 ## 구현 진행 — 2026-11-15
 
 원본 `PLAN.md`를 이 파일로 통합했다(원문 분석 기록은 [보관](docs/archive/PLAN-ANALYSIS-2026-11-21.md)). 아래 분석 본문은 작성 당시의 기준과 한계를 보존하며 원격 PR·CI 상태를 현재 시점에 다시 확인했다는 뜻은 아니다. 실행 계획 v3(코드 대조 반영)은 같은 규칙에 따라 [보관 기록](docs/archive/PLAN-EXECUTION-2026-11-27.md)에 둔다.
