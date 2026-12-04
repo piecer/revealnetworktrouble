@@ -24,6 +24,51 @@ public final class TopologyGraphModel {
                              boolean truncated) {
         public Projection { nodes=List.copyOf(nodes); edges=List.copyOf(edges); }
     }
+    /** Display grouping only: occurrence IDs, edges and individual measurements stay intact. */
+    public record SharedNode(String id, List<Node> observations) {
+        public SharedNode { observations=List.copyOf(observations); }
+    }
+    public record Comparison(Projection occurrences, List<SharedNode> nodes, Map<String,String> displayIds) {
+        public Comparison { nodes=List.copyOf(nodes); displayIds=Map.copyOf(displayIds); }
+    }
+    public Comparison compare(int selectedRoute,boolean hideUnknown,boolean includePartial) {
+        Projection occurrences=project(selectedRoute,hideUnknown,includePartial);
+        Map<String,List<Node>> groups=new java.util.LinkedHashMap<>();
+        for(Node n:occurrences.nodes()) {
+            // Never group symbolic source labels, unknowns, or ambiguous compact TTL ranges.
+            String address=!n.unknown()&&n.ttlMin()==n.ttlMax()?numericAddress(n.address()):null;
+            String key=address!=null?"ip:"+n.ttlMin()+":"+address:"occurrence:"+n.id();
+            groups.computeIfAbsent(key,ignored->new ArrayList<>()).add(n);
+        }
+        List<SharedNode> nodes=new ArrayList<>();Map<String,String> ids=new HashMap<>();
+        for(List<Node> group:groups.values()) {
+            String id=group.get(0).id();nodes.add(new SharedNode(id,group));
+            for(Node n:group)ids.put(n.id(),id);
+        }
+        return new Comparison(occurrences,nodes,ids);
+    }
+    private static String numericAddress(String address) {
+        // A character whitelist cannot prevent resolver fallback for malformed IPv6.
+        // Parse bytes only; topology accepts non-public literals without changing Geo policy.
+        if(address.length()>45)return null;
+        String literal=address.toLowerCase(java.util.Locale.ROOT);
+        if(literal.indexOf(':')>=0&&literal.indexOf('.')>=0) {
+            int tail=literal.lastIndexOf(':')+1;
+            byte[] ipv4=GeoAddressPolicy.parse(literal.substring(tail));
+            if(ipv4==null||ipv4.length!=4)return null;
+            literal=literal.substring(0,tail)
+                    +Integer.toHexString(((ipv4[0]&255)<<8)|(ipv4[1]&255))+":"
+                    +Integer.toHexString(((ipv4[2]&255)<<8)|(ipv4[3]&255));
+        }
+        byte[] bytes=GeoAddressPolicy.parse(literal);
+        if(bytes==null)return null;
+        if(bytes.length==16) {
+            boolean mapped=bytes[10]==(byte)255&&bytes[11]==(byte)255;
+            for(int i=0;i<10;i++)if(bytes[i]!=0)mapped=false;
+            if(mapped)bytes=java.util.Arrays.copyOfRange(bytes,12,16);
+        }
+        return java.util.Arrays.toString(bytes);
+    }
     private final List<Route> routes;
     private final boolean sourceTruncated;
     private TopologyGraphModel(List<Route> routes,boolean truncated) { this.routes=List.copyOf(routes); sourceTruncated=truncated; }
@@ -93,10 +138,13 @@ public final class TopologyGraphModel {
     }
     /** selectedRoute=-1 is completed attempts only; a selected interrupted attempt shows its observed prefix. */
     public Projection project(int selectedRoute,boolean hideUnknown) {
+        return project(selectedRoute,hideUnknown,false);
+    }
+    private Projection project(int selectedRoute,boolean hideUnknown,boolean includePartial) {
         List<List<Node>> paths=new ArrayList<>();List<List<Edge>> connections=new ArrayList<>();
         boolean truncated=sourceTruncated;int totalNodes=0,totalLinks=0;
         for(Route route:routes) {
-            if(selectedRoute>=0?route.index()!=selectedRoute:route.eligibility()!=Eligibility.COMPLETED)continue;
+            if(selectedRoute>=0?route.index()!=selectedRoute:!includePartial&&route.eligibility()!=Eligibility.COMPLETED)continue;
             truncated|=!route.complete();
             List<Node> path=new ArrayList<>();List<Edge> links=new ArrayList<>();int skipped=0;
             for(int i=0;i<route.nodes().size();) {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="topology_comparison_all">관측 경로 합쳐 보기</string>
+    <string name="topology_comparison_include_partial">중단된 시도의 관측도 포함</string>
+    <string name="topology_comparison_completed">완료</string>
+    <string name="topology_comparison_interrupted">중단</string>
+    <string name="topology_comparison_empty">관측 없음</string>
+    <string name="topology_comparison_inventory">완료: %1$d · 중단: %2$d · 관측 없음: %3$d</string>
+    <string name="topology_comparison_excluded">중단된 시도의 관측을 숨겼습니다. 각 시도는 개별 선택할 수 있습니다.</string>
+    <string name="topology_comparison_contributions">공유 노드의 개별 관측</string>
+    <string name="topology_comparison_shared">표시된 관측 %1$d개 · RTT 범위 %2$s · RTT 없음: %3$d\n개별 관측을 선택하면 대상, 시도, 원래 RTT를 확인할 수 있습니다.</string>
+    <string name="topology_comparison_legend">관측 IP와 정확한 TTL이 같으면 노드를 공유합니다. 같은 물리 라우터라는 증거는 아닙니다. 테두리·곡선 색은 시도 구분, 점선은 중단, 파선은 무응답 구간 추정, 일점쇄선은 둘 다를 뜻합니다. 내부 부채꼴은 각 RTT: 청록 ≤20 ms, 노랑 ≤100 ms, 주황 &gt;100 ms, 회색은 값 없음. 공유 노드에는 확인된 RTT 범위가 표시되며 압축 값은 평균일 수 있습니다. 개별 관측을 선택해 원래 값을 확인하세요.</string>
+    <string name="topology_comparison_coverage">화면 노드 %1$d개 · 무응답 묶음 적용 관측 %2$d/%3$d개 · 경로 연결 %4$d/%5$d개. 생략: 관측 %6$d개, 연결 %7$d개. 표시 한도: 관측 500개 / 연결 1000개. 개별 시도를 선택하면 해당 관측 경로 전체를 확인할 수 있습니다.</string>
+    <string name="topology_comparison_individual">대상 %1$d · 시도 %2$d</string>
+    <string name="topology_comparison_partial_scope">중단된 시도에만 해당: 관측된 구간이며 완료·도달 경로가 아닙니다. 완료 통계에는 포함하지 않으며, 관측 누락은 네트워크 장애의 증거가 아닙니다.</string>
+</resources>

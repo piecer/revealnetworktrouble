@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="topology_comparison_all">Combined observations</string>
+    <string name="topology_comparison_include_partial">Include interrupted observations</string>
+    <string name="topology_comparison_completed">Completed</string>
+    <string name="topology_comparison_interrupted">Interrupted</string>
+    <string name="topology_comparison_empty">No observations</string>
+    <string name="topology_comparison_inventory">Completed: %1$d · Interrupted: %2$d · No observations: %3$d</string>
+    <string name="topology_comparison_excluded">Interrupted observations are hidden. Every attempt remains individually selectable.</string>
+    <string name="topology_comparison_contributions">Observations at this shared node</string>
+    <string name="topology_comparison_shared">%1$d observations shown · RTT range %2$s · unavailable: %3$d\nUse the observation selector for each target, attempt and original RTT.</string>
+    <string name="topology_comparison_legend">Same observed IP + exact TTL shares a node, not proof of one physical router. Ring/curve color identifies each attempt; dotted = interrupted, dashed = inferred gap, dash-dot = both. Fill sectors show each RTT: teal ≤20 ms, amber ≤100 ms, coral &gt;100 ms, gray unavailable. Shared labels show the range of available RTTs; compact values may be means. Select an observation for original details.</string>
+    <string name="topology_comparison_coverage">%1$d display nodes · %2$d/%3$d folded hop observations · %4$d/%5$d route links. Omitted: %6$d observations, %7$d links. Display budget: 500 observations / 1000 links. Select an individual attempt for its full available path.</string>
+    <string name="topology_comparison_individual">Target %1$d · attempt %2$d</string>
+    <string name="topology_comparison_partial_scope">Interrupted attempts only: observed prefixes, not completed or reached routes. These do not alter completed statistics; missing coverage is not network failure.</string>
+</resources>
