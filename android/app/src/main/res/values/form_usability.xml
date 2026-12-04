@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kind_label">Check type · Traceroute at the end</string>
+    <string name="kind_prompt">Choose a check</string>
+    <string-array name="kind_choices">
+        <item>DNS — Resolve a hostname</item>
+        <item>TCP — Test a host and port</item>
+        <item>HTTP — Check a web response</item>
+        <item>HTTPS — Check a secure web response</item>
+        <item>SSH — Check remote login service</item>
+        <item>SMTP — Check outgoing mail</item>
+        <item>Submission — Check mail submission</item>
+        <item>SMTPS — Check secure outgoing mail</item>
+        <item>IMAP — Check mailbox access</item>
+        <item>IMAPS — Check secure mailbox access</item>
+        <item>POP3 — Check mail retrieval</item>
+        <item>POP3S — Check secure mail retrieval</item>
+        <item>Traceroute — Trace the network path</item>
+    </string-array>
+    <string name="guide_dns">Enter a hostname, for example example.com. Do not add a URL scheme.</string>
+    <string name="guide_tcp">Enter host:port, for example example.com:443 or [2001:db8::1]:443. A port is required.</string>
+    <string name="guide_http">Enter a complete http:// URL, for example http://example.com/. Expected status is optional.</string>
+    <string name="guide_https">Enter a complete https:// URL, for example https://example.com/. Expected status is optional.</string>
+    <string name="guide_trace">Enter a hostname or IP address, for example example.com or 192.0.2.1. Attempts are optional (1–10).</string>
+    <string name="guide_service">Enter a host or host:port. A bare host uses the service default port; no URL scheme.</string>
+    <string name="clear_address">Clear address</string>
+    <string name="clear_address_for_target">Clear address for target %1$d</string>
+    <string name="error_address">Enter an address of 1 to 4096 characters. See the format guidance above.</string>
+    <string name="error_expected_status">Expected HTTP status must be 100 to 599, or leave it empty.</string>
+    <string name="error_attempts">Traceroute attempts must be 1 to 10, or leave it empty.</string>
+    <string name="error_bearer_input">Check the credential: no control characters, at most 4096 UTF-8 bytes.</string>
+    <string name="error_form_input">Check the form inputs before starting diagnostics.</string>
+</resources>

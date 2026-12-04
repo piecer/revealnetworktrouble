@@ -39,7 +39,7 @@ import java.util.Objects;
 
 /** Native diagnostics UI backed only by the bounded transport/state contracts. */
 public final class MainActivity extends Activity {
-    private static final String KEY_REMOTE="form.remote";
+    private static final String KEY_REMOTE="form.remote",KEY_TIMEOUT_DRAFT="form.timeout_draft";
     private static final String KEY_API="form.api",KEY_TIMEOUT="form.timeout",KEY_KINDS="form.kinds",KEY_ADDRESSES="form.addresses",KEY_EXPECTED="form.expected",KEY_ATTEMPTS="form.attempts";
     private static final int MAX_TARGETS=ContractLimits.MAX_TARGETS;
     private static final int MAX_REMOVE_ADDRESS_CODE_POINTS=48;
@@ -156,7 +156,7 @@ public final class MainActivity extends Activity {
     private void restoreForm(Bundle state){
         String base=getString(R.string.default_api_base);int timeoutMs=ContractLimits.DEFAULT_TIMEOUT_MS;
         if(state!=null){base=bounded(state.getString(KEY_API,""));timeoutMs=state.getInt(KEY_TIMEOUT,ContractLimits.DEFAULT_TIMEOUT_MS);}
-        apiUrl.setText(base);timeout.setText(String.valueOf(timeoutMs));
+        apiUrl.setText(base);timeout.setText(state!=null&&state.containsKey(KEY_TIMEOUT_DRAFT)?bounded(state.getString(KEY_TIMEOUT_DRAFT)):String.valueOf(timeoutMs));
         ArrayList<String> kinds=state==null?null:state.getStringArrayList(KEY_KINDS),addresses=state==null?null:state.getStringArrayList(KEY_ADDRESSES),expected=state==null?null:state.getStringArrayList(KEY_EXPECTED),attempts=state==null?null:state.getStringArrayList(KEY_ATTEMPTS);
         int count=addresses==null?0:Math.min(MAX_TARGETS,addresses.size());
         for(int i=0;i<count;i++){
@@ -177,7 +177,7 @@ public final class MainActivity extends Activity {
             if(!checked){retained.bearer="";retained.authEnabled=false;bearer.setText("");authEnabled.setChecked(false);}
             retained.context.bind(null,null);updateModeControls();hideError();inputMutated();
         });
-        addTarget.setOnClickListener(v->{if(hasActionAuthority()&&targets.getChildCount()<MAX_TARGETS){addTargetRow(CheckKind.DNS,"","","");inputMutated();}});
+        addTarget.setOnClickListener(v->{if(hasActionAuthority()&&targets.getChildCount()<MAX_TARGETS){addTargetRow(CheckKind.DNS,"","","");inputMutated();focusInput(targets.getChildAt(targets.getChildCount()-1).findViewById(R.id.address));}});
         retryRawCleanup.setOnClickListener(v->retryRawCleanup());
         run.setOnClickListener(v->startDiagnostics());retry.setOnClickListener(v->startDiagnostics());cancel.setOnClickListener(v->cancelDiagnostics());share.setOnClickListener(v->shareReadyReport());shareRaw.setOnClickListener(v->warnBeforeRawShare());
     }
@@ -188,7 +188,45 @@ public final class MainActivity extends Activity {
         boolean auth=remote&&authEnabled.isChecked();
         findViewById(R.id.bearer_label).setVisibility(auth?View.VISIBLE:View.GONE);bearer.setVisibility(auth?View.VISIBLE:View.GONE);
         ((TextView)findViewById(R.id.mode_explanation)).setText(remote?R.string.remote_mode_explanation:R.string.local_mode_explanation);
+        refreshInputNavigation();
     }
+
+    /** Resolve from the current visible form on every action: never follow stale IDs. */
+    private List<EditText> visibleInputs(){
+        List<EditText> fields=new ArrayList<>();
+        if(apiUrl.getVisibility()==View.VISIBLE)fields.add(apiUrl);
+        if(bearer.getVisibility()==View.VISIBLE)fields.add(bearer);
+        for(int i=0;i<targets.getChildCount();i++)for(int id:new int[]{R.id.address,R.id.expected_status,R.id.attempts}){
+            EditText field=targets.getChildAt(i).findViewById(id);
+            if(field.getVisibility()==View.VISIBLE)fields.add(field);
+        }
+        fields.add(timeout);return fields;
+    }
+    private void refreshInputNavigation(){
+        for(EditText field:visibleInputs()){
+            field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN|
+                    (field==timeout?android.view.inputmethod.EditorInfo.IME_ACTION_DONE:android.view.inputmethod.EditorInfo.IME_ACTION_NEXT));
+            field.setOnEditorActionListener((view,action,event)->{
+                if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_NEXT&&action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE&&
+                        !(action==android.view.inputmethod.EditorInfo.IME_NULL&&event!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ENTER))return false;
+                // Consume retired/hidden actions too, preventing Android fallback navigation.
+                if(!hasActionAuthority())return true;
+                List<EditText> current=visibleInputs();int index=current.indexOf(field);
+                if(index<0)return true;
+                if(event!=null&&event.getAction()!=android.view.KeyEvent.ACTION_UP)return true;
+                if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE&&index+1<current.size())focusInput(current.get(index+1));
+                else ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(field.getWindowToken(),0);
+                return true;
+            });
+        }
+    }
+    private void focusInput(EditText field){
+        if(!hasActionAuthority()||!visibleInputs().contains(field))return;
+        field.requestFocus();
+        scrollInput(field);
+        field.post(()->{if(hasActionAuthority()&&field.isFocused()&&visibleInputs().contains(field))scrollInput(field);});
+    }
+    private void scrollInput(EditText field){field.requestRectangleOnScreen(new android.graphics.Rect(0,0,field.getWidth(),field.getHeight()),true);}
 
     private TextWatcher watcher(){return new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){inputMutated();}public void afterTextChanged(Editable e){}};}
     private TextWatcher addressWatcher(){return new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){if(!hasActionAuthority())return;refreshRemoveDescriptions();inputMutated();}public void afterTextChanged(Editable e){}};}
@@ -197,7 +235,13 @@ public final class MainActivity extends Activity {
 
     private void addTargetRow(CheckKind initial,String addressText,String expectedText,String attemptsText){
         View row=LayoutInflater.from(this).inflate(R.layout.target_row,targets,false);Spinner kind=row.findViewById(R.id.kind);EditText address=row.findViewById(R.id.address),expected=row.findViewById(R.id.expected_status),attempts=row.findViewById(R.id.attempts);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,kindLabels());adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);kind.setAdapter(adapter);kind.setSaveEnabled(false);kind.setSelection(kindIndex(initial));
+        String[] choices=getResources().getStringArray(R.array.kind_choices);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,R.layout.kind_selected,kindLabels()){
+            @Override public View getDropDownView(int position,View convertView,android.view.ViewGroup parent){
+                TextView item=(TextView)super.getDropDownView(position,convertView,parent);
+                item.setText(choices[position]);return item;
+            }
+        };adapter.setDropDownViewResource(R.layout.kind_choice);kind.setAdapter(adapter);kind.setSaveEnabled(false);kind.setSelection(kindIndex(initial));
         address.setSaveEnabled(false);expected.setSaveEnabled(false);attempts.setSaveEnabled(false);address.setText(addressText);expected.setText(expectedText);attempts.setText(attemptsText);
         TextWatcher addressWatcher=addressWatcher(),watcher=watcher();address.addTextChangedListener(addressWatcher);expected.addTextChangedListener(watcher);attempts.addTextChangedListener(watcher);
         // Spinner may deliver multiple deferred restoration notifications. Compare the
@@ -206,7 +250,8 @@ public final class MainActivity extends Activity {
         AdapterView.OnItemSelectedListener kindListener=new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int position,long id){if(!hasActionAuthority()||row.getParent()!=targets||position!=kind.getSelectedItemPosition())return;CheckKind selected=CheckKind.values()[position];updateRow(row,selected);if(selectedKind[0]==selected)return;selectedKind[0]=selected;inputMutated();}};
         kind.setOnItemSelectedListener(kindListener);
         Button remove=row.findViewById(R.id.remove);row.setTag(new TargetRowListeners(addressWatcher,watcher));
-        remove.setOnClickListener(v->{if(hasActionAuthority()&&row.getParent()==targets&&targets.getChildCount()>1){detachTargetRowListeners(row);targets.removeView(row);refreshRemoveDescriptions();inputMutated();}});
+        remove.setOnClickListener(v->{if(hasActionAuthority()&&row.getParent()==targets&&targets.getChildCount()>1){detachTargetRowListeners(row);targets.removeView(row);refreshRemoveDescriptions();refreshInputNavigation();inputMutated();}});
+        row.findViewById(R.id.clear_address).setOnClickListener(v->{if(!hasActionAuthority()||row.getParent()!=targets)return;address.setText("");focusInput(address);});
         targets.addView(row);updateRow(row,initial);refreshRemoveDescriptions();addTarget.setEnabled(targets.getChildCount()<MAX_TARGETS);
     }
     private void detachTargetRowListeners(View row){
@@ -215,14 +260,15 @@ public final class MainActivity extends Activity {
         ((EditText)row.findViewById(R.id.expected_status)).removeTextChangedListener(listeners.fields());
         ((EditText)row.findViewById(R.id.attempts)).removeTextChangedListener(listeners.fields());
         ((Spinner)row.findViewById(R.id.kind)).setOnItemSelectedListener(null);
-        row.findViewById(R.id.remove).setOnClickListener(null);row.setTag(null);
+        row.findViewById(R.id.remove).setOnClickListener(null);row.findViewById(R.id.clear_address).setOnClickListener(null);row.setTag(null);
     }
     private void updateRow(View row,CheckKind kind){
         EditText address=row.findViewById(R.id.address),expected=row.findViewById(R.id.expected_status),attempts=row.findViewById(R.id.attempts);address.setHint(addressHint(kind));
+        ((TextView)row.findViewById(R.id.address_guidance)).setText(addressGuidance(kind));
         int http=kind.supportsExpectedStatus()?View.VISIBLE:View.GONE;expected.setVisibility(http);row.findViewById(R.id.expected_status_label).setVisibility(http);
-        int trace=kind==CheckKind.TRACEROUTE?View.VISIBLE:View.GONE;attempts.setVisibility(trace);row.findViewById(R.id.attempts_label).setVisibility(trace);refreshRemoveDescriptions();
+        int trace=kind==CheckKind.TRACEROUTE?View.VISIBLE:View.GONE;attempts.setVisibility(trace);row.findViewById(R.id.attempts_label).setVisibility(trace);refreshRemoveDescriptions();refreshInputNavigation();
     }
-    private void refreshRemoveDescriptions(){for(int i=0;i<targets.getChildCount();i++){View row=targets.getChildAt(i);Spinner spinner=row.findViewById(R.id.kind);EditText address=row.findViewById(R.id.address);String kind=spinner.getSelectedItem()==null?"":spinner.getSelectedItem().toString(),presentation=targetAddressPresentation(address.getText());row.findViewById(R.id.remove).setContentDescription(presentation.isEmpty()?getString(R.string.remove_target_without_address,i+1,kind):getString(R.string.remove_target_with_address,i+1,kind,presentation));}}
+    private void refreshRemoveDescriptions(){addTarget.setEnabled(targets.getChildCount()<MAX_TARGETS);for(int i=0;i<targets.getChildCount();i++){View row=targets.getChildAt(i);Spinner spinner=row.findViewById(R.id.kind);EditText address=row.findViewById(R.id.address);row.findViewById(R.id.remove).setEnabled(targets.getChildCount()>1);row.findViewById(R.id.clear_address).setContentDescription(getString(R.string.clear_address_for_target,i+1));String kind=spinner.getSelectedItem()==null?"":spinner.getSelectedItem().toString(),presentation=targetAddressPresentation(address.getText());row.findViewById(R.id.remove).setContentDescription(presentation.isEmpty()?getString(R.string.remove_target_without_address,i+1,kind):getString(R.string.remove_target_with_address,i+1,kind,presentation));}}
     private static String targetAddressPresentation(CharSequence raw){
         String value=raw==null?"":raw.toString();
         int scheme=value.indexOf("://");
@@ -254,6 +300,7 @@ public final class MainActivity extends Activity {
     private static boolean isUriSchemeCodePoint(int codePoint){return codePoint>='a'&&codePoint<='z'||codePoint>='A'&&codePoint<='Z'||codePoint>='0'&&codePoint<='9'||codePoint=='+'||codePoint=='-'||codePoint=='.';}
     private List<String> kindLabels(){return List.of(getString(R.string.kind_dns),getString(R.string.kind_tcp),getString(R.string.kind_http),getString(R.string.kind_https),getString(R.string.kind_ssh),getString(R.string.kind_smtp),getString(R.string.kind_submission),getString(R.string.kind_smtps),getString(R.string.kind_imap),getString(R.string.kind_imaps),getString(R.string.kind_pop3),getString(R.string.kind_pop3s),getString(R.string.kind_traceroute));}
     private int addressHint(CheckKind kind){return switch(kind){case DNS->R.string.hint_dns;case TCP->R.string.hint_tcp;case HTTP->R.string.hint_http;case HTTPS->R.string.hint_https;case TRACEROUTE->R.string.hint_trace;default->R.string.hint_service;};}
+    private int addressGuidance(CheckKind kind){return switch(kind){case DNS->R.string.guide_dns;case TCP->R.string.guide_tcp;case HTTP->R.string.guide_http;case HTTPS->R.string.guide_https;case TRACEROUTE->R.string.guide_trace;default->R.string.guide_service;};}
     private static int kindIndex(CheckKind kind){return kind.ordinal();}
 
     private FormState collectForm(){return collectForm(true);}
@@ -271,17 +318,73 @@ public final class MainActivity extends Activity {
         hideError();clearReady();
         if(!hasActionAuthority())return;
         final long generation=presentationGeneration;
+        clearInputErrors();
         try{
-            FormState form=collectForm();ReportRequest request=form.toRequest();
-            if(useRemote.isChecked()){
+            final boolean remote=useRemote.isChecked();
+            ApiConnectionConfig config=null;
+            if(remote){
+                if(!validateField(apiUrl,R.string.error_api_base,()->{
+                    if(apiUrl.length()>ContractLimits.MAX_STRING_CHARS)throw new IllegalArgumentException();
+                }))return;
                 String credential=authEnabled.isChecked()?bearer.getText().toString():null;
-                ApiConnectionConfig config=connectionConfigFactory.create(form.apiBase(),(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0,credential);
+                try{
+                    // The factory is the sole policy/admission boundary. Construct once and
+                    // reuse its exact config; static pre-validation would bypass injected policy.
+                    config=connectionConfigFactory.create(apiUrl.getText().toString(),
+                            (getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0,credential);
+                }catch(IllegalArgumentException invalid){
+                    if(hasActionAuthority()&&generation==presentationGeneration)showConnectionInputError(invalid);
+                    return;
+                }
+                // Both success and failure may return from a reentrant factory.
                 if(!hasActionAuthority()||generation!=presentationGeneration)return;
-                retained.contextConfig=config;session.start(config,request);
-            }else{retained.contextConfig=null;session.start(request);}
-        }catch(IllegalArgumentException e){if(hasActionAuthority()&&generation==presentationGeneration)showError(humanInputError(e));}
+            }
+            if(!validateInputs())return;
+            FormState form=collectForm();ReportRequest request=form.toRequest();
+            if(!hasActionAuthority()||generation!=presentationGeneration)return;
+            if(remote){retained.contextConfig=config;session.start(config,request);}
+            else{retained.contextConfig=null;session.start(request);}
+        }catch(IllegalArgumentException e){if(hasActionAuthority()&&generation==presentationGeneration)showError(getString(R.string.error_form_input));}
     }
-    private String humanInputError(IllegalArgumentException e){String message=e.getMessage();if(message!=null&&(message.contains("Timeout")||message.contains("timeout")))return getString(R.string.error_timeout);if(message!=null&&(message.contains("origin")||message.contains("URL")))return getString(R.string.error_api_base);return message==null?getString(R.string.error_target,1,"Invalid input"):message;}
+    private void showConnectionInputError(IllegalArgumentException invalid){
+        // ApiConnectionConfig exposes no typed field errors. Match only its closed local
+        // constructor vocabulary; never re-run the factory or display arbitrary exception prose.
+        String message=invalid.getMessage();
+        if("API base URL must be an allowed origin".equals(message))showFieldError(apiUrl,R.string.error_api_base);
+        else if("Bearer credential exceeds the byte limit".equals(message)||"Bearer credential contains invalid characters".equals(message))
+            showFieldError(bearer,R.string.error_bearer_input);
+        else showError(getString(R.string.error_form_input));
+    }
+    private void clearInputErrors(){
+        for(EditText field:List.of(apiUrl,bearer,timeout))field.setError(null);
+        for(int i=0;i<targets.getChildCount();i++)for(int id:new int[]{R.id.address,R.id.expected_status,R.id.attempts})
+            ((EditText)targets.getChildAt(i).findViewById(id)).setError(null);
+    }
+    private boolean validateInputs(){
+        for(int i=0;i<targets.getChildCount();i++){
+            View row=targets.getChildAt(i);
+            CheckKind kind=CheckKind.values()[((Spinner)row.findViewById(R.id.kind)).getSelectedItemPosition()];
+            EditText address=row.findViewById(R.id.address),expected=row.findViewById(R.id.expected_status),attempts=row.findViewById(R.id.attempts);
+            String raw=address.getText().toString();
+            // Validate each field with the same producer as FormState.toRequest(), not exception prose.
+            if(!validateField(address,R.string.error_address,()->new FormState.Target(kind,raw,"","").toInput()))return false;
+            if(kind.supportsExpectedStatus()&&!validateField(expected,R.string.error_expected_status,
+                    ()->new FormState.Target(kind,raw,expected.getText().toString(),"").toInput()))return false;
+            if(kind==CheckKind.TRACEROUTE&&!validateField(attempts,R.string.error_attempts,
+                    ()->new FormState.Target(kind,raw,"",attempts.getText().toString()).toInput()))return false;
+        }
+        return validateField(timeout,R.string.error_timeout,()->collectForm());
+    }
+    private boolean validateField(EditText field,int message,Runnable validation){
+        try{validation.run();return true;}
+        catch(IllegalArgumentException invalid){
+            if(hasActionAuthority())showFieldError(field,message);
+            return false;
+        }
+    }
+    private void showFieldError(EditText field,int message){
+        String text=getString(message);showError(text);field.setError(text);focusInput(field);
+    }
 
     private void renderState(RequestState state){
         if(!hasActionAuthority())return;
@@ -520,7 +623,23 @@ public final class MainActivity extends Activity {
     }
     private void showRawShareFailure(){showError(getString(R.string.raw_share_error));}
 
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean(KEY_REMOTE,useRemote.isChecked());try{FormState form=collectForm(false);out.putString(KEY_API,bounded(form.apiBase()));out.putInt(KEY_TIMEOUT,form.timeoutMs());ArrayList<String> kinds=new ArrayList<>(),addresses=new ArrayList<>(),expected=new ArrayList<>(),attempts=new ArrayList<>();for(FormState.Target target:form.targets()){kinds.add(target.kind().wireValue());addresses.add(bounded(target.address()));expected.add(bounded(target.expectedStatus()));attempts.add(bounded(target.attempts()));}out.putStringArrayList(KEY_KINDS,kinds);out.putStringArrayList(KEY_ADDRESSES,addresses);out.putStringArrayList(KEY_EXPECTED,expected);out.putStringArrayList(KEY_ATTEMPTS,attempts);}catch(RuntimeException ignored){}}
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);out.putBoolean(KEY_REMOTE,useRemote.isChecked());
+        // Draft persistence must not parse/trim options or discard every row for an invalid timeout.
+        // Credentials remain excluded; each string and row count retains the existing storage bound.
+        out.putString(KEY_API,bounded(apiUrl.getText().toString()));
+        out.putString(KEY_TIMEOUT_DRAFT,bounded(timeout.getText().toString()));
+        ArrayList<String> kinds=new ArrayList<>(),addresses=new ArrayList<>(),expected=new ArrayList<>(),attempts=new ArrayList<>();
+        for(int i=0;i<Math.min(MAX_TARGETS,targets.getChildCount());i++){
+            View row=targets.getChildAt(i);
+            kinds.add(CheckKind.values()[((Spinner)row.findViewById(R.id.kind)).getSelectedItemPosition()].wireValue());
+            addresses.add(bounded(((EditText)row.findViewById(R.id.address)).getText().toString()));
+            expected.add(bounded(((EditText)row.findViewById(R.id.expected_status)).getText().toString()));
+            attempts.add(bounded(((EditText)row.findViewById(R.id.attempts)).getText().toString()));
+        }
+        out.putStringArrayList(KEY_KINDS,kinds);out.putStringArrayList(KEY_ADDRESSES,addresses);
+        out.putStringArrayList(KEY_EXPECTED,expected);out.putStringArrayList(KEY_ATTEMPTS,attempts);
+    }
     @Override public Object onRetainNonConfigurationInstance(){if(!hasActionAuthority())return retained;retainingSession=true;retained.bearer=bearer.getText().toString();retained.authEnabled=authEnabled.isChecked();return retained;}
     @Override protected void onDestroy(){
         for(int i=0;i<targets.getChildCount();i++)detachTargetRowListeners(targets.getChildAt(i));
