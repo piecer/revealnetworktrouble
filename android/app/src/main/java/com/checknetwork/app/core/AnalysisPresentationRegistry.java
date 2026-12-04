@@ -354,7 +354,7 @@ public final class AnalysisPresentationRegistry {
         };
     }
 
-    private static boolean isHealthyGreeting(Report.Result result) {
+    public static boolean isHealthyGreeting(Report.Result result) {
         if (result.status() != Report.Status.HEALTHY || !isServiceKind(result.kind())) return false;
         return "server_greeting".equals(result.details().get("verification_scope"));
     }

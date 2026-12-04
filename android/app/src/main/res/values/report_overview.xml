@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overview_source_local">Observation point: This Android device · no automatic analysis</string>
+    <string name="overview_source_remote">Observation point: API server execution environment</string>
+    <string name="overview_attention">Findings need a closer look</string>
+    <string name="overview_inconclusive">The analysis is inconclusive</string>
+    <string name="overview_no_finding">No known finding in these checks</string>
+    <string name="overview_empty">No check results returned</string>
+    <string name="overview_no_analysis">Check results only · no automatic analysis</string>
+    <string name="overview_untested">The device could not test the destinations</string>
+    <string name="overview_local_issue">One or more checks reported an issue</string>
+    <string name="overview_partial">Not all checks could be completed</string>
+    <string name="overview_pass">No issue reported by these checks</string>
+    <string name="overview_analysis_counts">Checks: %1$d · With issue status: %2$d · Findings: %3$d</string>
+    <string name="overview_counts">Checks: %1$d · With issue status: %2$d</string>
+    <string name="overview_partial_counts">Checks: %1$d · With issue status: %2$d\nOf those: %3$d not tested · %4$d with incomplete traces</string>
+    <string name="overview_check_unavailable">Probe unavailable; destination not tested</string>
+    <string name="overview_trace_unavailable">Traceroute capability unavailable; destination not tested</string>
+    <string name="overview_check_partial">Not all trace attempts completed</string>
+    <string name="overview_trace_attempts">Trace attempts: %1$d completed (%2$d reached the destination); %3$d interrupted</string>
+    <string name="overview_check_greeting">Expected server greeting received</string>
+    <string name="overview_check_http">HTTP status did not match the expected status</string>
+    <string name="overview_check_timeout">No result within the time limit</string>
+    <string name="overview_check_pass">Passed within the scope of this check</string>
+    <string name="overview_check_degraded">Degraded result</string>
+    <string name="overview_check_failed">Check did not succeed</string>
+    <string name="overview_http_codes">Received HTTP %1$d; expected %2$d</string>
+    <string name="overview_observation">Check %1$d · %2$s: %3$s</string>
+    <string name="overview_check_row">%1$d. %2$s · %3$s · %4$d ms</string>
+    <string name="overview_next_label">Next check</string>
+    <string name="overview_next_empty">Select a target and run the check again.</string>
+    <string name="overview_next_untested">Check that the device can run the probe, then retry.</string>
+    <string name="overview_next_trace">Retry the trace from the same observation point.</string>
+    <string name="overview_next_http">Check the expected status and the URL path, then repeat the request.</string>
+    <string name="overview_next_issue">Review the affected check and repeat it from the same observation point.</string>
+    <string name="overview_next_greeting">Test sign-in or application commands separately if needed.</string>
+    <string name="overview_next_ok">If symptoms persist, test the affected service directly.</string>
+    <string name="overview_greeting_scope">A greeting check does not test sign-in or commands.</string>
+    <string name="overview_http_scope">On-device HTTP checks cover status and headers, not the response body.</string>
+    <string name="overview_trace_scope">An unanswered hop does not prove packet loss or router failure.</string>
+    <string name="overview_coverage">Some observations are missing or have limited scope.</string>
+    <string name="overview_enrichment">Some supplementary lookups did not return data.</string>
+</resources>

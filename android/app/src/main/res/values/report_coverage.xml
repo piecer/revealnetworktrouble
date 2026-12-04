@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="report_coverage_heading">Evidence limits</string>
+    <string name="report_coverage_missing">Not recorded: %1$s</string>
+    <string name="report_coverage_malformed">Unexpected format: %1$s</string>
+    <string name="report_coverage_unsupported">Not supported by this analysis: %1$s</string>
+    <string name="report_coverage_disabled">Disabled by configuration: %1$s</string>
+    <string name="report_coverage_certificate_expires_at">certificate expiry</string>
+    <string name="report_coverage_details">checker details</string>
+    <string name="report_coverage_dns_answers">DNS answer counts</string>
+    <string name="report_coverage_endpoint">endpoint observation</string>
+    <string name="report_coverage_error_code">result code</string>
+    <string name="report_coverage_geoip">location enrichment</string>
+    <string name="report_coverage_geoip_enrichment">location enrichment availability</string>
+    <string name="report_coverage_http_status">HTTP status</string>
+    <string name="report_coverage_kind">checker kind</string>
+    <string name="report_coverage_response_body">bounded response sample (HTTP body)</string>
+    <string name="report_coverage_result">result observation</string>
+    <string name="report_coverage_resolver_comparison">record comparison</string>
+    <string name="report_coverage_sample_stats">repeat sample aggregate</string>
+    <string name="report_coverage_service_verification_details">server-greeting verification details</string>
+    <string name="report_coverage_service_verification_scope">server-greeting verification scope</string>
+    <string name="report_coverage_stage_timing">observed phase timings</string>
+    <string name="report_coverage_status">result status</string>
+    <string name="report_coverage_tls">TLS verification</string>
+    <string name="report_coverage_tls_certificate">TLS certificate</string>
+    <string name="report_coverage_tls_failure_details">TLS verification details</string>
+    <string name="report_coverage_trace_attempts">traceroute attempt counts</string>
+    <string name="report_coverage_trace_error">traceroute error classification</string>
+    <string name="report_coverage_trace_paths">bounded traceroute paths</string>
+    <string name="report_coverage_trace_topology">bounded topology evidence</string>
+</resources>

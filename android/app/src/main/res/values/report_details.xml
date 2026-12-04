@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="report_details_show_checks">Show check outcomes</string>
+    <string name="report_details_hide_checks">Hide check outcomes</string>
+    <string name="report_details_show_analysis">Show analysis findings and evidence</string>
+    <string name="report_details_hide_analysis">Hide analysis findings and evidence</string>
+    <string name="report_details_show_scope">Show scope, timing and coverage</string>
+    <string name="report_details_hide_scope">Hide scope, timing and coverage</string>
+    <string name="report_details_previous">Previous item</string>
+    <string name="report_details_next">Next item</string>
+    <string name="report_details_position">Analysis item %1$d of %2$d</string>
+    <string name="report_details_finding_title">%1$s: %2$s</string>
+    <string name="report_details_empty_checks">No check results were recorded.</string>
+    <string name="report_details_summary">Result summary</string>
+    <string name="report_details_context">Report</string>
+    <string name="report_details_local_limits">Local scope and limits</string>
+    <string name="report_details_enrichment">Enrichment</string>
+    <string name="report_details_topology">Compact topology</string>
+    <string name="report_details_cause">Cause</string>
+    <string name="report_details_evidence">Supporting evidence</string>
+    <string name="report_details_expectation">Expectation</string>
+    <string name="report_details_directness">Evidence directness</string>
+    <string name="report_details_limitation">Coverage limitation</string>
+    <string name="report_details_action">Next action</string>
+</resources>

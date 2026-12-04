@@ -110,6 +110,9 @@ public final class LocalDiagnosticsLoopbackActivityTest {
             activity.findViewById(R.id.run).performClick();ready();http.verify();
             Report.Result result=session.state().report().orElseThrow().results().get(0);
             assertEquals(503,((Number)result.details().get("status_code")).intValue());
+            View overview=activity.findViewById(R.id.results).findViewWithTag("report_overview");assertNotNull(overview);
+            assertTrue(((TextView)overview.findViewWithTag("overview_observation")).getText().toString().contains("Received HTTP 503; expected 200"));
+            assertTrue(((TextView)overview.findViewWithTag("overview_next")).getText().toString().contains("URL path"));
             assertTrue(request.get(),request.get().startsWith("GET /probe HTTP/1.1"));
             assertFalse(request.get().contains("Authorization"));assertFalse(request.get().contains("SECRET"));
             String raw=session.state().rawJson().orElseThrow();
