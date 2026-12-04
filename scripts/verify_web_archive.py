@@ -51,28 +51,26 @@ WEB_ROOT = "usr/share/nginx/html"
 CONFIG_PATH = "etc/nginx/nginx.conf"
 ASSETS = ("app.js", "common-prefix.js", "index.html", "lexicon.js", "state.js", "styles.css", "topology-model.js", "topology-renderer.js", "geo-map.js", "topology-presentation.js", "topology-visualizer.js")
 IDENTITY = ".checknetwork-assets.sha256"
-PINNED_NGINX_CONFIG_DIGEST = "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea"
+PINNED_NGINX_CONFIG_DIGEST = "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b"
 PINNED_NGINX_LAYER_DIGESTS = (
-    "sha256:f18232174bc91741fdf3da96d85011092101a032a93a388b79e99e69c2d5c870",
-    "sha256:61ca4f733c802afd9e05a32f0de0361b6d713b8b53292dc15fb093229f648674",
-    "sha256:b464cfdf2a6319875aeb27359ec549790ce14d8214fcb16ef915e4530e5ed235",
-    "sha256:d7e5070240863957ebb0b5a44a5729963c3462666baa2947d00628cb5f2d5773",
-    "sha256:81bd8ed7ec6789b0cb7f1b47ee731c522f6dba83201ec73cd6bca1350f582948",
-    "sha256:197eb75867ef4fcecd4724f17b0972ab0489436860a594a9445f8eaff8155053",
-    "sha256:34a64644b756511a2e217f0508e11d1a572085d66cd6dc9a555a082ad49a3102",
-    "sha256:39c2ddfd6010082a4a646e7ca44e95aca9bf3eaebc00f17f7ccc2954004f2a7d",
+    "sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861",
+    "sha256:7863f34d5b1807b78ace418a4a5a7123ad0bdd2ccb2c7836dc3fcf33d8f2d69c",
+    "sha256:9c2c223cd4363caaf9bfdc994bdc81d943b024d24537b2711a541ea9280d01ba",
+    "sha256:0e963785aec68c5e5f5b0a75f59d71f602736d9609a9e2dc9a9f184981c6baad",
+    "sha256:cf84a1d9ec18581769b23e2a8541c7701bcfb653bb593d03ad3d09c8893caaab",
+    "sha256:2930fe57ac18da0d75b3dbffa3f7ed7a90f6ab7a8a397d00aca4d8decd0da219",
+    "sha256:96b93a1524c53e46e7fa18467a3ed31ba975dab008aa55bde9930f093a6d240b",
 )
 PINNED_NGINX_DIFF_IDS = (
-    "sha256:08000c18d16dadf9553d747a58cf44023423a9ab010aab96cf263d2216b8b350",
-    "sha256:d71eae0084c1aa823dd8fb2ecf8604d5c0f4911226c042bb1f8297e819f4b192",
-    "sha256:c56f134d380585340a68d0db2f2c170641a1c0ff72ccf2438cf2f693df756a85",
-    "sha256:e244aa659f612a80c40dd8645812301e3def6b15ec67b9e486ed2201172b51d1",
-    "sha256:b8d7d1d2263425d6044e059b2810017d062d659b9b755241f3747eda77726250",
-    "sha256:811a4dbbf4a5309e4390cf655c12db92e1a4304fb9d9731f83e7b02e95a617c6",
-    "sha256:947e805a4ac71f68e6703550c0b36c2aa2e554c4fa670ca2da6a25c6d7dccb66",
-    "sha256:0d853d50b128aa460b47e7121849463a14b18d4fd976caf5014744aae24d28aa",
+    "sha256:54ae9782e24f4abba5eebc5cc388f983b590abb011b69f20e0e592240bb7a698",
+    "sha256:bba238111cf415a3c9a27b9e463c6f28997f14b9b3c61023103366554a917c49",
+    "sha256:1750bf60b7b89a8fa8b8bb4109abecb65f4c7255303a1a62604fcc25b8a9784c",
+    "sha256:14f0f60f6c5f88654305c0ec47d4da93555f8706f7a44af0b56e08fcc83e30a9",
+    "sha256:83c1f92a0e9210afa99f00e187a2ebb7da882ddeaacd46670e93831c855e6afb",
+    "sha256:0a687f8b7674ec7830ac656f3a165bd5e79d706c9e434291d440f0163d5afb7d",
+    "sha256:7bd4abec7134e6c6e95f5c718524ed6ab802786e2290c9a68db715f7d24d5b53",
 )
-PINNED_NGINX_HISTORY_DIGEST = "sha256:68c8152f89b0ff00509214a85e3be7dac3451fd914c15f2ef15067024da9e5a2"
+PINNED_NGINX_HISTORY_DIGEST = "sha256:01c7dfe9b2bb6f936d31b4de498ab5755891a5c46cb95f13462a5bf9cf2d022c"
 DEFAULT_POLICY = Policy(
     base_config_digest=PINNED_NGINX_CONFIG_DIGEST,
     base_layer_digests=PINNED_NGINX_LAYER_DIGESTS,
@@ -206,7 +204,12 @@ def scan_layer(
             count += 1
             if count > limits.members:
                 raise ValidationError("layer member count exceeds limit")
-            name = safe_name(member.name.rstrip("/") if member.isdir() else member.name)
+            # The authenticated Debian base includes empty root-directory metadata.
+            # Do not normalize paths or admit this entry in outer/post-base layers.
+            if inherited_base and member.isdir() and member.name == "." and member.size == 0:
+                name = "."
+            else:
+                name = safe_name(member.name.rstrip("/") if member.isdir() else member.name)
             if name in seen:
                 raise ValidationError(f"duplicate layer path: {name}")
             seen.add(name)

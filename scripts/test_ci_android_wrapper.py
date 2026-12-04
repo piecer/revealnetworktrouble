@@ -30,7 +30,7 @@ class AndroidWrapperVerificationTests(unittest.TestCase):
     def test_checked_in_wrapper_matches_independently_pinned_release(self):
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Gradle wrapper verified: 9.9.2", result.stdout)
+        self.assertIn("Gradle wrapper verified: 9.9.3", result.stdout)
 
     def test_canonical_comments_and_blank_lines_are_accepted(self):
         properties = self.wrapper / "gradle-wrapper.properties"
@@ -77,10 +77,33 @@ class AndroidWrapperVerificationTests(unittest.TestCase):
 
     def test_other_distribution_url_is_rejected(self):
         properties = self.wrapper / "gradle-wrapper.properties"
-        properties.write_text(properties.read_text().replace("gradle-9.9.2-bin.zip", "gradle-9.9.3-bin.zip"))
+        original = properties.read_text()
+        pinned_url = "https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip"
+        self.assertIn(pinned_url, original)
+        for other_url in (
+            pinned_url.replace("9.9.3", "9.9.2"),
+            pinned_url.replace("9.9.3", "9.9.4"),
+            pinned_url.replace("services.gradle.org", "example.invalid"),
+        ):
+            with self.subTest(url=other_url):
+                properties.write_text(original.replace(pinned_url, other_url))
+                result = self.verify()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("unexpected Gradle distribution URL", result.stdout + result.stderr)
+
+    def test_previous_distribution_pins_are_rejected(self):
+        properties = self.wrapper / "gradle-wrapper.properties"
+        previous_pins = {
+            "distributionUrl": "https\\://services.gradle.org/distributions/gradle-9.9.2-bin.zip",
+            "distributionSha256Sum": "971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b",
+        }
+        properties.write_text("\n".join(
+            key + "=" + previous_pins[key] if key in previous_pins else line
+            for line in properties.read_text().splitlines()
+            for key in (line.split("=", 1)[0],)) + "\n")
         result = self.verify()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("unexpected Gradle distribution URL", result.stdout + result.stderr)
+        self.assertIn("Gradle distribution checksum mismatch", result.stdout + result.stderr)
 
     def test_nul_prefixed_pins_are_rejected(self):
         self.assert_nul_prefixed_pins_rejected(dict(os.environ))
