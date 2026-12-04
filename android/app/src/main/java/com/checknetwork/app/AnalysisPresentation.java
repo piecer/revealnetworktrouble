@@ -1,10 +1,13 @@
 package com.checknetwork.app;
 
+import android.content.Context;
 import com.checknetwork.app.core.AnalysisPresentationRegistry;
 import com.checknetwork.app.core.Report;
 import com.checknetwork.app.core.ReportMarkdownExporter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -30,11 +33,18 @@ public final class AnalysisPresentation {
     }
 
     private final List<Block> blocks;
+    final ReportOverview overview;
+    private final List<CoverageLabel> coverageLabels;
+    List<Report.FindingCode> findingCodes() { return overview.findings(); }
+    List<String> checkRows(Context context) { return overview.checkRows(context); }
     private final com.checknetwork.app.core.TopologyGraphModel topologyGraph;
     public com.checknetwork.app.core.TopologyGraphModel topologyGraph() { return topologyGraph; }
     private final com.checknetwork.app.core.GeoDetails geoDetails;
-    private AnalysisPresentation(List<Block> blocks, com.checknetwork.app.core.GeoDetails geoDetails, Report report) {
+    private AnalysisPresentation(List<Block> blocks, com.checknetwork.app.core.GeoDetails geoDetails, Report report, boolean local) {
         this.blocks = Collections.unmodifiableList(blocks);
+        this.overview = ReportOverview.from(report, local);
+        this.coverageLabels = local || report.analysis().isEmpty() ? List.of()
+                : coverageLabels(report.analysis().orElseThrow().coverage());
         this.geoDetails = geoDetails;
         this.topologyGraph = com.checknetwork.app.core.TopologyGraphModel.from(report);
     }
@@ -42,6 +52,75 @@ public final class AnalysisPresentation {
         return java.util.Optional.ofNullable(geoDetails);
     }
     public List<Block> blocks() { return blocks; }
+
+    private record CoverageLabel(int category, int format) {
+        String text(Context c) { return c.getString(format, c.getString(category)); }
+    }
+
+    // Keep only distinct closed category/code pairs, never a raw reason, path, or result identifier.
+    // The projection is bounded by the vocabulary, independently of issue count or finding links.
+    private static List<CoverageLabel> coverageLabels(Report.Coverage coverage) {
+        var labels = new LinkedHashSet<CoverageLabel>();
+        for (var issues : List.of(coverage.providerFailures(), coverage.limitations())) {
+            for (var issue : issues) {
+                int format = switch (issue.code()) {
+                    case MISSING_DETAILS -> R.string.report_coverage_missing;
+                    case MALFORMED_DETAILS -> R.string.report_coverage_malformed;
+                    case UNSUPPORTED_DETAILS -> R.string.report_coverage_unsupported;
+                    case CONFIGURATION_DISABLED -> R.string.report_coverage_disabled;
+                };
+                int category = switch (issue.signal()) {
+                    case "certificate_expires_at" -> R.string.report_coverage_certificate_expires_at;
+                    case "details" -> R.string.report_coverage_details;
+                    case "dns_answers" -> R.string.report_coverage_dns_answers;
+                    case "endpoint" -> R.string.report_coverage_endpoint;
+                    case "error_code" -> R.string.report_coverage_error_code;
+                    case "geoip" -> R.string.report_coverage_geoip;
+                    case "geoip_enrichment" -> R.string.report_coverage_geoip_enrichment;
+                    case "http_status" -> R.string.report_coverage_http_status;
+                    case "kind" -> R.string.report_coverage_kind;
+                    case "response_body" -> R.string.report_coverage_response_body;
+                    case "result" -> R.string.report_coverage_result;
+                    case "resolver_comparison" -> R.string.report_coverage_resolver_comparison;
+                    case "sample_stats" -> R.string.report_coverage_sample_stats;
+                    case "service_verification_details" -> R.string.report_coverage_service_verification_details;
+                    case "service_verification_scope" -> R.string.report_coverage_service_verification_scope;
+                    case "stage_timing" -> R.string.report_coverage_stage_timing;
+                    case "status" -> R.string.report_coverage_status;
+                    case "tls" -> R.string.report_coverage_tls;
+                    case "tls_certificate" -> R.string.report_coverage_tls_certificate;
+                    case "tls_failure_details" -> R.string.report_coverage_tls_failure_details;
+                    case "trace_attempts" -> R.string.report_coverage_trace_attempts;
+                    case "trace_error" -> R.string.report_coverage_trace_error;
+                    case "trace_paths" -> R.string.report_coverage_trace_paths;
+                    case "trace_topology" -> R.string.report_coverage_trace_topology;
+                    default -> throw new IllegalArgumentException("unknown coverage presentation signal");
+                };
+                labels.add(new CoverageLabel(category, format));
+            }
+        }
+        return List.copyOf(labels);
+    }
+
+    String firstCoverageLabel(Context c) {
+        // Prefer a specific measurement to a catch-all such as absent checker details.
+        for (CoverageLabel label : coverageLabels) {
+            if (label.category() != R.string.report_coverage_details && label.category() != R.string.report_coverage_result)
+                return label.text(c);
+        }
+        return coverageLabels.isEmpty() ? c.getString(R.string.overview_coverage) : coverageLabels.get(0).text(c);
+    }
+
+    List<String> coverageRows(Context c) {
+        if (coverageLabels.isEmpty()) return overview.limitedEvidence() ? List.of(c.getString(R.string.overview_coverage)) : List.of();
+        // One reader stop per reason (at most four), even when both input arrays are full.
+        var groups = new LinkedHashMap<Integer, List<String>>();
+        for (CoverageLabel label : coverageLabels)
+            groups.computeIfAbsent(label.format(), ignored -> new ArrayList<>()).add(c.getString(label.category()));
+        var rows = new ArrayList<String>();
+        groups.forEach((format, labels) -> rows.add(c.getString(format, String.join(", ", labels))));
+        return rows;
+    }
 
     /** Local provenance is owned by the session mode, not untrusted report metadata. */
     public static AnalysisPresentation from(Report report, boolean local) {
@@ -59,7 +138,7 @@ public final class AnalysisPresentation {
                 .append(result.latencyMs()).append(" ms");
         addSafe(out, budget, "result_summary", "Result summary", results.toString());
         out.add(new Block("raw_results", "Raw results", rawResults(report), true));
-        return new AnalysisPresentation(out, null, report);
+        return new AnalysisPresentation(out, null, report, true);
     }
 
     public static AnalysisPresentation from(Report report) {
@@ -103,7 +182,7 @@ public final class AnalysisPresentation {
                 "Nodes: " + topology.nodeCount() + "\nLinks: " + topology.linkCount() + "\nRoutes: "
                         + topology.routeCount() + "\nTruncated: " + (topology.truncated() ? "yes" : "no")));
         out.add(new Block("raw_results", "Raw results", rawResults(report), true));
-        return new AnalysisPresentation(out, report.geoDetails().orElse(null), report);
+        return new AnalysisPresentation(out, report.geoDetails().orElse(null), report, false);
     }
 
     private static void addSafe(List<Block> out, SafeBudget budget, String key, String heading, String body) {

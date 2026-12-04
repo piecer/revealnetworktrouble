@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="report_details_show_checks">검사 결과 보기</string>
+    <string name="report_details_hide_checks">검사 결과 접기</string>
+    <string name="report_details_show_analysis">분석 결과 및 근거 보기</string>
+    <string name="report_details_hide_analysis">분석 결과 및 근거 접기</string>
+    <string name="report_details_show_scope">검사 범위, 시간 및 한계 보기</string>
+    <string name="report_details_hide_scope">검사 범위, 시간 및 한계 접기</string>
+    <string name="report_details_previous">이전 항목</string>
+    <string name="report_details_next">다음 항목</string>
+    <string name="report_details_position">분석 항목 %2$d개 중 %1$d번째</string>
+    <string name="report_details_finding_title">%1$s: %2$s</string>
+    <string name="report_details_empty_checks">기록된 검사 결과가 없습니다.</string>
+    <string name="report_details_summary">검사 결과 요약</string>
+    <string name="report_details_context">보고서</string>
+    <string name="report_details_local_limits">기기 내 검사의 범위와 한계</string>
+    <string name="report_details_enrichment">보충 정보</string>
+    <string name="report_details_topology">네트워크 경로 요약</string>
+    <string name="report_details_cause">원인</string>
+    <string name="report_details_evidence">판단 근거</string>
+    <string name="report_details_expectation">기대 결과</string>
+    <string name="report_details_directness">근거의 직접성</string>
+    <string name="report_details_limitation">측정 범위의 한계</string>
+    <string name="report_details_action">다음 조치</string>
+</resources>

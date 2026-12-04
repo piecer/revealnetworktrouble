@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="report_finding_checker_capacity_unavailable">The checker was at capacity and could not start this check.</string>
+    <string name="report_action_checker_capacity_unavailable">Retry after another check finishes.</string>
+
+    <string name="report_finding_checker_panic">The checker stopped unexpectedly before it could verify the service.</string>
+    <string name="report_action_checker_panic">Retry. If the checker stops again, contact its operator.</string>
+
+    <string name="report_finding_dns_resolution_failed">The DNS check could not resolve the host name.</string>
+    <string name="report_action_dns_resolution_failed">Look up the same name with an approved DNS resolver.</string>
+
+    <string name="report_finding_endpoint_connect_failed">The check could not connect to the target port.</string>
+    <string name="report_action_endpoint_connect_failed">Check that the service accepts connections on that port and that access is allowed.</string>
+
+    <string name="report_finding_execution_cancelled">The check was cancelled before it finished.</string>
+    <string name="report_action_execution_cancelled">Run the check again and let it finish.</string>
+
+    <string name="report_finding_execution_timeout">The check did not finish within the time limit.</string>
+    <string name="report_action_execution_timeout">Retry once with the same limit and check the target separately.</string>
+
+    <string name="report_finding_http_slow_server_response">Waiting for the HTTP response took longer than any earlier measured phase.</string>
+    <string name="report_action_http_slow_server_response">Compare this request with processing times on the server and its upstream services.</string>
+
+    <string name="report_finding_http_unexpected_status">The HTTP status code differed from the expected code.</string>
+    <string name="report_action_http_unexpected_status">Check the requested path and the expected HTTP status code.</string>
+
+    <string name="report_finding_intermittent_connectivity">Repeated checks of the same target gave different results.</string>
+    <string name="report_action_intermittent_connectivity">Repeat over a longer period and compare how often checks fail.</string>
+
+    <string name="report_finding_invalid_target">The check rejected the target before testing the network.</string>
+    <string name="report_action_invalid_target">Check the target address format and try again.</string>
+
+    <string name="report_finding_local_resolver_divergence">Local and reference DNS servers returned different records for the same name.</string>
+    <string name="report_action_local_resolver_divergence">Confirm which DNS server the client uses, then compare the same record type again.</string>
+
+    <string name="report_finding_service_greeting_unverified">The connection opened, but the expected server greeting was not verified.</string>
+    <string name="report_action_service_greeting_unverified">Check the service port and the greeting the server sends first.</string>
+
+    <string name="report_finding_target_policy_blocked">Policy blocked the target before a connection was attempted.</string>
+    <string name="report_action_target_policy_blocked">Choose a target allowed by the deployment policy.</string>
+
+    <string name="report_finding_tls_certificate_expired">The certificate had expired when it was checked.</string>
+    <string name="report_action_tls_certificate_expired">Renew and deploy the intended certificate chain, then check again.</string>
+
+    <string name="report_finding_tls_certificate_expiring">The certificate was within its renewal window when checked.</string>
+    <string name="report_action_tls_certificate_expiring">Confirm the renewed certificate will be deployed before expiry.</string>
+
+    <string name="report_finding_tls_certificate_not_yet_valid">The certificate was not yet valid when it was checked.</string>
+    <string name="report_action_tls_certificate_not_yet_valid">Check the deployed certificate and the system clocks.</string>
+
+    <string name="report_finding_tls_downgrade">The HTTP request did not stay protected by TLS along the observed path.</string>
+    <string name="report_action_tls_downgrade">Check whether each redirect and the final address use HTTPS.</string>
+
+    <string name="report_finding_tls_handshake_failed">The connection opened, but the TLS handshake did not finish.</string>
+    <string name="report_action_tls_handshake_failed">Check the certificate chain, server name, TLS versions and supported ciphers.</string>
+
+    <string name="report_finding_tls_hostname_mismatch">The certificate did not match the requested server name.</string>
+    <string name="report_action_tls_hostname_mismatch">Check which server handles that name and which certificate it presents.</string>
+
+    <string name="report_finding_tls_untrusted">The checker could not verify the certificate chain against a trusted authority.</string>
+    <string name="report_action_tls_untrusted">Check for a complete certificate chain ending at a trusted authority.</string>
+
+    <string name="report_finding_traceroute_execution_failed">At least one trace stopped before it produced a complete route observation.</string>
+    <string name="report_action_traceroute_execution_failed">Check that the trace tool can run and has the required permissions, then retry.</string>
+
+    <string name="report_finding_traceroute_partial_reachability">Only some completed traces reached the destination.</string>
+    <string name="report_action_traceroute_partial_reachability">Compare traces from the same starting point that did and did not reach the destination.</string>
+
+    <string name="report_finding_traceroute_path_degraded">A completed trace flagged a route segment as degraded.</string>
+    <string name="report_action_traceroute_path_degraded">Repeat from an approved starting point and compare the same segment.</string>
+
+    <string name="report_finding_traceroute_path_unstable">Traces that reached the destination showed different paths.</string>
+    <string name="report_action_traceroute_path_unstable">Trace again and compare where the completed paths first differ.</string>
+
+    <string name="report_finding_traceroute_unavailable">The trace tool was unavailable, so no route was observed.</string>
+    <string name="report_action_traceroute_unavailable">Check that a supported trace tool is available, then retry.</string>
+
+    <string name="report_finding_traceroute_unreachable">None of the completed traces reached the destination.</string>
+    <string name="report_action_traceroute_unreachable">Repeat from the same starting point and compare the last responding hops.</string>
+</resources>

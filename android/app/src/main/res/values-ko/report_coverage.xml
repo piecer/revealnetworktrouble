@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="report_coverage_heading">근거의 한계</string>
+    <string name="report_coverage_missing">기록되지 않음: %1$s</string>
+    <string name="report_coverage_malformed">예상 형식과 다름: %1$s</string>
+    <string name="report_coverage_unsupported">이 분석에서 지원하지 않음: %1$s</string>
+    <string name="report_coverage_disabled">설정에서 사용 중지됨: %1$s</string>
+    <string name="report_coverage_certificate_expires_at">인증서 만료 시점</string>
+    <string name="report_coverage_details">검사 세부 정보</string>
+    <string name="report_coverage_dns_answers">DNS 응답 수</string>
+    <string name="report_coverage_endpoint">연결 지점 관측</string>
+    <string name="report_coverage_error_code">검사 결과 코드</string>
+    <string name="report_coverage_geoip">위치 보충 정보</string>
+    <string name="report_coverage_geoip_enrichment">위치 보충 정보 조회 가능 여부</string>
+    <string name="report_coverage_http_status">HTTP 상태 코드</string>
+    <string name="report_coverage_kind">검사 종류</string>
+    <string name="report_coverage_response_body">HTTP 응답 본문 일부</string>
+    <string name="report_coverage_result">검사 결과 관측</string>
+    <string name="report_coverage_resolver_comparison">DNS 레코드 비교</string>
+    <string name="report_coverage_sample_stats">반복 측정 통계</string>
+    <string name="report_coverage_service_verification_details">서버 인사 응답 검증 정보</string>
+    <string name="report_coverage_service_verification_scope">서버 인사 응답 검증 범위</string>
+    <string name="report_coverage_stage_timing">관측된 단계별 소요 시간</string>
+    <string name="report_coverage_status">검사 결과 상태</string>
+    <string name="report_coverage_tls">TLS 검증</string>
+    <string name="report_coverage_tls_certificate">TLS 인증서</string>
+    <string name="report_coverage_tls_failure_details">TLS 검증 세부 정보</string>
+    <string name="report_coverage_trace_attempts">경로 추적 시도 횟수</string>
+    <string name="report_coverage_trace_error">경로 추적 오류 분류</string>
+    <string name="report_coverage_trace_paths">측정 범위 내의 추적 경로</string>
+    <string name="report_coverage_trace_topology">측정 범위 내의 경로 구성 정보</string>
+</resources>

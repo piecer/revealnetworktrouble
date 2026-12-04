@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overview_source_local">측정 위치: 이 Android 기기 · 자동 분석 없음</string>
+    <string name="overview_source_remote">측정 위치: 원격 API 서버</string>
+    <string name="overview_attention">추가 확인이 필요합니다</string>
+    <string name="overview_inconclusive">현재 자료로는 판단하기 어렵습니다</string>
+    <string name="overview_no_finding">이번 분석에서 발견된 문제는 없습니다</string>
+    <string name="overview_empty">반환된 검사 결과가 없습니다</string>
+    <string name="overview_no_analysis">검사 결과만 있습니다 · 자동 분석 없음</string>
+    <string name="overview_untested">기기에서 대상을 검사하지 못했습니다</string>
+    <string name="overview_local_issue">이상이 보고된 검사가 있습니다</string>
+    <string name="overview_partial">일부 검사를 끝내지 못했습니다</string>
+    <string name="overview_pass">이번 검사 범위에서는 이상이 없습니다</string>
+    <string name="overview_analysis_counts">검사 %1$d건 · 이상 상태 %2$d건 · 분석 소견 %3$d건</string>
+    <string name="overview_counts">검사 %1$d건 · 이상 상태 %2$d건</string>
+    <string name="overview_partial_counts">검사 %1$d건 · 보고된 이상 상태 %2$d건\n이 중 미실시 %3$d건 · 경로 추적 미완료 %4$d건</string>
+    <string name="overview_check_unavailable">기기에서 검사를 실행하지 못해 대상을 확인하지 못했습니다</string>
+    <string name="overview_trace_unavailable">기기에서 경로 추적을 실행할 수 없어 대상을 확인하지 못했습니다</string>
+    <string name="overview_check_partial">끝까지 측정하지 못한 경로 추적 시도가 있습니다</string>
+    <string name="overview_trace_attempts">경로 추적 시도: 완료 %1$d회(목적지 도달 %2$d회) · 중단 %3$d회</string>
+    <string name="overview_check_greeting">예상한 서버 인사 응답을 받았습니다</string>
+    <string name="overview_check_http">받은 HTTP 상태 코드가 예상과 다릅니다</string>
+    <string name="overview_check_timeout">제한 시간 내에 결과를 받지 못했습니다</string>
+    <string name="overview_check_pass">검사 범위 내 이상 없음</string>
+    <string name="overview_check_degraded">일부 이상이 관측됐습니다</string>
+    <string name="overview_check_failed">검사가 성공하지 못했습니다</string>
+    <string name="overview_http_codes">HTTP %1$d 응답 (예상 %2$d)</string>
+    <string name="overview_observation">검사 %1$d · %2$s: %3$s</string>
+    <string name="overview_check_row">%1$d. %2$s · %3$s · %4$d ms</string>
+    <string name="overview_next_label">다음 확인</string>
+    <string name="overview_next_empty">대상을 선택한 뒤 검사를 다시 실행하세요.</string>
+    <string name="overview_next_untested">기기에서 검사 기능을 사용할 수 있는지 확인한 뒤 다시 시도하세요.</string>
+    <string name="overview_next_trace">같은 측정 위치에서 경로 추적을 다시 시도하세요.</string>
+    <string name="overview_next_http">예상 상태 코드와 요청한 URL 경로를 확인한 뒤 다시 검사하세요.</string>
+    <string name="overview_next_issue">해당 검사 결과를 확인하고 같은 위치에서 다시 검사하세요.</string>
+    <string name="overview_next_greeting">로그인이나 서비스 명령이 동작하는지는 별도로 확인하세요.</string>
+    <string name="overview_next_ok">증상이 계속되면 문제가 발생한 서비스 자체를 검사하세요.</string>
+    <string name="overview_greeting_scope">서버 인사 응답 검사로는 로그인이나 명령 실행을 확인할 수 없습니다.</string>
+    <string name="overview_http_scope">기기의 HTTP 검사는 상태와 헤더만 확인하며 응답 본문은 검사하지 않습니다.</string>
+    <string name="overview_trace_scope">응답하지 않은 홉이 있어도 패킷 손실이나 라우터 장애라고 단정할 수 없습니다.</string>
+    <string name="overview_coverage">일부 관측 자료가 없거나 확인 범위가 제한됐습니다.</string>
+    <string name="overview_enrichment">일부 보조 조회에서 정보를 얻지 못했습니다.</string>
+</resources>

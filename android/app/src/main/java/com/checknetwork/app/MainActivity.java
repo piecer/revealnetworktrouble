@@ -349,7 +349,7 @@ public final class MainActivity extends Activity {
         try{
             publishStep(generation,expected,CommitPoint.REPORT_VISIBILITY,()->report.setVisibility(View.VISIBLE));
             publishStep(generation,expected,CommitPoint.READY_STATUS,()->status.setText(R.string.state_ready));
-            publishStep(generation,expected,CommitPoint.FOCUS,()->report.requestFocus());
+            publishStep(generation,expected,CommitPoint.FOCUS,()->focusReadyOverview(candidate, generation, expected));
             publishStep(generation,expected,CommitPoint.LIVE_ANNOUNCEMENT,()->status.announceForAccessibility(getString(R.string.state_ready)));
             publishStep(generation,expected,CommitPoint.SHARE_ELIGIBILITY,()->{
                 readyReport=expected.report();readyLocal=expected.local();
@@ -362,26 +362,43 @@ public final class MainActivity extends Activity {
         }catch(StalePresentationException stale){discardCandidate(candidate);recoverCurrentInstalledHierarchy();}
         catch(RuntimeException failure){rollbackCandidateIfCurrent(generation,expected,candidate,true);}
     }
+    private void focusReadyOverview(View candidate, long generation, PresentationOwner expected) {
+        report.setFocusableInTouchMode(true);
+        report.requestFocus();
+        View overview = candidate.findViewWithTag("report_overview");
+        if (overview == null) return;
+        // A whole-report focus rectangle can exceed the ScrollView by many screens.
+        // Scroll only after layout and only for the report that still owns focus.
+        Runnable reveal = () -> {
+            if (!report.isFocused() || !isCurrentReady(generation, expected) || !isExactInstalledHierarchy(candidate)) return;
+            android.widget.ScrollView scroll = findViewById(R.id.scroll);
+            android.graphics.Rect anchor = new android.graphics.Rect();
+            scroll.offsetDescendantRectToMyCoords(overview, anchor);
+            scroll.scrollTo(0, Math.max(0, anchor.top - report.getPaddingTop()));
+        };
+        if (overview.isLaidOut()) overview.post(reveal);
+        else overview.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View view, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                view.removeOnLayoutChangeListener(this);
+                view.post(reveal);
+            }
+        });
+    }
+
     private static View buildDetachedPresentation(MainActivity activity,AnalysisPresentation value,RenderCheckpoint checkpoint){
         checkpoint.at(RenderPoint.BEFORE_FIRST_VIEW);
         LinearLayout candidate=new LinearLayout(activity);candidate.setOrientation(LinearLayout.VERTICAL);
-        int index=0;
-        for(AnalysisPresentation.Block block:value.blocks()){
-            if(index++==1)checkpoint.at(RenderPoint.MID_BUILD);
-            if(block.folded()){
-                final long generation = activity.presentationGeneration;
-                if (!value.topologyGraph().routes().isEmpty()) candidate.addView(new TopologyGraphView(activity, value.topologyGraph(),
-                        () -> activity.hasActionAuthority() && generation == activity.presentationGeneration && candidate.getParent() == activity.results));
-                value.geoDetails().ifPresent(details -> candidate.addView(new GeoDetailsView(activity, details,
-                        () -> activity.hasActionAuthority() && generation == activity.presentationGeneration && candidate.getParent() == activity.results)));
-                activity.addFoldedBlock(candidate,block);continue;
-            }
-            TextView heading=new TextView(activity);heading.setText(block.heading());heading.setTextColor(activity.getColor(R.color.lime));heading.setTextSize(18);heading.setTypeface(null,android.graphics.Typeface.BOLD);ViewCompat.setAccessibilityHeading(heading,true);heading.setPadding(0,12,0,4);candidate.addView(heading);
-            TextView body=new TextView(activity);body.setText(block.body());body.setTextColor(activity.getColor(R.color.ink));body.setTextSize(15);body.setPadding(0,0,0,12);candidate.addView(body);
-        }
+        final long generation = activity.presentationGeneration;
+        java.util.function.BooleanSupplier current = () -> activity.hasActionAuthority()
+                && generation == activity.presentationGeneration && candidate.getParent() == activity.results;
+        candidate.addView(new ReportOverviewView(activity, value));
+        checkpoint.at(RenderPoint.MID_BUILD);
+        candidate.addView(new ReportDetailsView(activity, value, current));
+        if (!value.topologyGraph().routes().isEmpty()) candidate.addView(new TopologyGraphView(activity, value.topologyGraph(), current::getAsBoolean));
+        value.geoDetails().ifPresent(details -> candidate.addView(new GeoDetailsView(activity, details, current::getAsBoolean)));
+        for (AnalysisPresentation.Block block : value.blocks()) if (block.folded()) activity.addFoldedBlock(candidate, block);
         Report contextReport = activity.session.state().report().orElse(null);
         if (contextReport != null && !activity.session.isLocalExecution(activity.session.state())) {
-            final long generation = activity.presentationGeneration;
             candidate.addView(new IPContextView(activity, contextReport, activity.retained.context,
                     () -> activity.hasActionAuthority() && generation == activity.presentationGeneration && candidate.getParent() == activity.results
                             && !activity.isDestroyed() && !activity.isFinishing()));

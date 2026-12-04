@@ -32,7 +32,7 @@ public final class ReportMarkdownExporter {
         return AnalysisPresentationRegistry.resultOutcome(result);
     }
 
-    private static boolean localProbeUnavailable(Report.Result result) {
+    public static boolean localProbeUnavailable(Report.Result result) {
         return "checker_capacity_unavailable".equals(result.errorCode())
                 || "checker_panic".equals(result.errorCode())
                 || result.kind() == CheckKind.TRACEROUTE && "traceroute_unavailable".equals(result.errorCode());
@@ -56,7 +56,7 @@ public final class ReportMarkdownExporter {
                     : unavailable ? " (includes unavailable traceroute; that destination was not tested)" : "");
     }
 
-    private static boolean localTraceIncomplete(Report.Result result) {
+    public static boolean localTraceIncomplete(Report.Result result) {
         return result.kind() == CheckKind.TRACEROUTE && (interruption(result.errorCode()) != null
                 || count(result.details().get("attempts_execution_failed"), 10) > 0);
     }
