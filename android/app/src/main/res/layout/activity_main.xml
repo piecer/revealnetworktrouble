@@ -7,15 +7,15 @@
     <CheckBox android:id="@+id/use_remote" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:checked="false" android:text="@string/use_remote" android:textColor="@color/ink"/>
     <TextView android:id="@+id/mode_explanation" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/local_mode_explanation" android:textColor="@color/muted"/>
     <TextView android:id="@+id/api_url_label" style="@style/SectionLabel" android:layout_marginTop="24dp" android:labelFor="@id/api_url" android:text="@string/api_base_label"/>
-    <EditText android:id="@+id/api_url" style="@style/Input" android:hint="@string/api_base_hint" android:inputType="textUri" android:maxLines="1" android:minHeight="48dp"/>
+    <EditText android:id="@+id/api_url" style="@style/Input" android:hint="@string/api_base_hint" android:inputType="textUri" android:maxLines="1" android:singleLine="true" android:minHeight="48dp"/>
     <CheckBox android:id="@+id/auth_enabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/auth_enabled" android:textColor="@color/ink"/>
     <TextView android:id="@+id/bearer_label" style="@style/SectionLabel" android:labelFor="@id/bearer" android:text="@string/bearer_label" android:visibility="gone"/>
-    <EditText android:id="@+id/bearer" style="@style/Input" android:hint="@string/bearer_hint" android:inputType="textPassword" android:maxLines="1" android:minHeight="48dp" android:visibility="gone"/>
+    <EditText android:id="@+id/bearer" style="@style/Input" android:hint="@string/bearer_hint" android:inputType="textPassword" android:maxLines="1" android:singleLine="true" android:minHeight="48dp" android:visibility="gone"/>
     <TextView android:id="@+id/targets_heading" style="@style/SectionLabel" android:layout_marginTop="22dp" android:text="@string/targets_label"/>
     <LinearLayout android:id="@+id/targets" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
     <Button android:id="@+id/add_target" style="@style/SecondaryButton" android:layout_marginTop="8dp" android:minHeight="48dp" android:text="@string/add_target"/>
     <TextView android:id="@+id/timeout_label" style="@style/SectionLabel" android:layout_marginTop="20dp" android:labelFor="@id/timeout" android:text="@string/timeout_label"/>
-    <EditText android:id="@+id/timeout" style="@style/Input" android:hint="@string/timeout_hint" android:inputType="number" android:maxLines="1" android:minHeight="48dp" android:text="5000"/>
+    <EditText android:id="@+id/timeout" style="@style/Input" android:hint="@string/timeout_hint" android:inputType="number" android:maxLines="1" android:singleLine="true" android:minHeight="48dp" android:text="5000"/>
     <Button android:id="@+id/run" style="@style/PrimaryButton" android:layout_marginTop="16dp" android:minHeight="48dp" android:text="@string/run"/>
     <Button android:id="@+id/cancel" style="@style/SecondaryButton" android:minHeight="48dp" android:text="@string/cancel" android:visibility="gone"/>
     <Button android:id="@+id/retry" style="@style/SecondaryButton" android:minHeight="48dp" android:text="@string/retry" android:visibility="gone"/>

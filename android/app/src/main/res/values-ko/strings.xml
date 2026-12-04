@@ -54,7 +54,7 @@
     <string name="attempts_hint">1~10</string>
     <string name="remove_target_with_address">대상 %1$d, %2$s, %3$s 삭제</string>
     <string name="remove_target_without_address">대상 %1$d, %2$s 삭제</string>
-    <string name="remove_symbol">×</string>
+    <string name="remove_symbol">대상 삭제</string>
     <string name="error_api_base">허용된 API 출처를 입력하세요. 릴리스 빌드에는 HTTPS가 필요합니다.</string>
     <string name="error_timeout">제한 시간은 100~30000 밀리초여야 합니다.</string>
     <string name="error_target">대상 %1$d 확인: %2$s</string>
