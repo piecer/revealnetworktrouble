@@ -89,7 +89,7 @@ test('nginx uses a fixed small worker pool and serves the unchanged HTML root', 
 
 test('frontend release image is pinned, provenance-labelled, validated, and timestamp-normalized', async () => {
   const dockerfile = await readFile(new URL('./Dockerfile', import.meta.url), 'utf8');
-  assert.match(dockerfile, /^FROM nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10$/m);
+  assert.match(dockerfile, /^FROM nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3$/m);
   assert.doesNotMatch(dockerfile, /^FROM\s+[^\s@]+:[^\s]+$/m, 'mutable bases are forbidden');
   for (const name of ['VERSION', 'REVISION', 'SOURCE_DATE_EPOCH']) {
     assert.match(dockerfile, new RegExp(`^ARG ${name}$`, 'm'));
@@ -124,7 +124,7 @@ test('release verifier exports two tagless Web archives and validates them offli
   assert.match(script, /--build-arg "SOURCE_DATE_EPOCH=\$source_date_epoch"/);
   assert.match(script, /--output=type=docker,dest="\$web_archive",rewrite-timestamp=true/);
   assert.match(script, /scripts\/verify_web_archive\.py/);
-  assert.match(script, /nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10/);
+  assert.match(script, /nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3/);
   for (const forbidden of ['docker load', 'docker import', 'docker tag']) {
     assert.equal(script.includes(forbidden), false, `${forbidden} must never be used for a derived Web archive`);
   }

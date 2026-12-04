@@ -14,7 +14,7 @@
 
 canonical Gradle 실행기는 Linux procfs와 subreaper/waitid 기능으로 자신이 시작한 빌드 프로세스와 자손의 종료를 확인한 뒤 잠금을 해제합니다. TERM/HUP/INT는 이 정리 경로를 사용하지만 SIGKILL·프로세스 crash·호스트 종료 안전성은 보장하지 않습니다. 자식 종료 확인을 잃으면 겹치는 빌드를 허용하지 않도록 잠금을 유지하므로, 관련 빌드 프로세스의 종료 여부를 확인하기 전 실행기 강제 종료나 잠금 파일 삭제로 우회하지 마세요.
 
-저장소 루트에서 환경과 체크인된 Gradle 9.9.2 wrapper의 출처/해시를 각각 확인할 수 있습니다.
+저장소 루트에서 환경과 체크인된 Gradle 9.9.3 wrapper의 출처/해시를 각각 확인할 수 있습니다.
 
 ```sh
 make android-wrapper-verify

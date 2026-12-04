@@ -21,12 +21,11 @@ BASE_RUNTIME = {
     "ExposedPorts": {"80/tcp": {}},
     "Env": [
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "NGINX_VERSION=1.27.5", "PKG_RELEASE=1", "DYNPKG_RELEASE=1",
-        "NJS_VERSION=0.8.10", "NJS_RELEASE=1",
+        "NGINX_VERSION=1.31.10", "NJS_VERSION=1.0.2", "NJS_RELEASE=1~trixie",
+        "ACME_VERSION=0.4.2", "PKG_RELEASE=1~trixie", "DYNPKG_RELEASE=1~trixie",
     ],
     "Entrypoint": ["/docker-entrypoint.sh"],
     "Cmd": ["nginx", "-g", "daemon off;"],
-    "WorkingDir": "/",
     "Labels": {"maintainer": "NGINX Docker Maintainers <docker-maint@nginx.com>"},
     "StopSignal": "SIGQUIT",
 }
@@ -324,7 +323,7 @@ class ArchiveSafetyTest(unittest.TestCase):
             "Entrypoint": [["/does-not-exist"], [], None, "/docker-entrypoint.sh", {}, [None]],
             "Cmd": [["--cannot-start"], ["nginx", "-v"], [], None, "nginx", {}, False],
             "User": ["65532:65532", "nginx", None, 0, [], {}],
-            "WorkingDir": ["/does-not-exist", "", None, [], {}],
+            "WorkingDir": ["/", "/does-not-exist", "", None, [], {}],
             "StopSignal": ["SIGSTOP", None, 9, []],
             "ExposedPorts": [{"8080/tcp": {}}, {"80/tcp": []}, None, []],
             "Healthcheck": [{"Test": ["CMD", "/does-not-exist"]}, None, []],
@@ -346,7 +345,7 @@ class ArchiveSafetyTest(unittest.TestCase):
                     fx.replace_runtime(runtime)
                     with self.assertRaisesRegex(validator.ValidationError, "runtime"):
                         fx.validate()
-        for field in ("Entrypoint", "Cmd", "WorkingDir", "Env", "StopSignal", "ExposedPorts"):
+        for field in ("Entrypoint", "Cmd", "Env", "StopSignal", "ExposedPorts"):
             with self.subTest(missing=field):
                 runtime = json.loads(fx.config)["config"]
                 del runtime[field]
@@ -433,6 +432,53 @@ class ArchiveSafetyTest(unittest.TestCase):
         result = fx.validate()
         self.assertEqual(set(result), {"archive", "config", "manifest", "rootfs", "layers", "asset_manifest"})
         self.assert_production_asset_contract(fx, result)
+
+    def test_authenticated_base_empty_root_directory_metadata_is_accepted(self):
+        # The digest-pinned Debian base records the filesystem root as a directory.
+        fx = Fixture(base_extra=((".", "dir"),))
+        self.addCleanup(fx.close)
+        self.assert_production_asset_contract(fx, fx.validate())
+
+    def test_root_directory_exception_does_not_admit_other_paths_types_or_layers(self):
+        cases = [("derived", ".", "dir"), ("base", "a/..", "dir")]
+        cases.extend(("base", ".", kind) for kind in
+                     ("file", "symlink", "hardlink", "char", "block", "fifo", "socket"))
+        for layer, name, kind in cases:
+            extra = (name, kind, b"" if kind == "file" else "target")
+            kwargs = {"base_extra" if layer == "base" else "derived_extra": (extra,)}
+            fx = Fixture(**kwargs)
+            try:
+                with self.subTest(layer=layer, name=name, kind=kind), self.assertRaises(
+                    validator.ValidationError
+                ):
+                    fx.validate()
+            finally:
+                fx.close()
+
+    def test_authenticated_base_root_metadata_still_obeys_count_duplicate_and_size_guards(self):
+        for members, limits, message in (
+            ([(".", "dir"), (".", "dir")], validator.Limits(), "duplicate layer path"),
+            ([(".", "dir"), ("etc", "dir")], validator.Limits(members=1), "member count"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(validator.ValidationError, message):
+                validator.scan_layer(layer_bytes(members), limits, {}, inherited_base=True)
+        payload = io.BytesIO()
+        with tarfile.open(fileobj=payload, mode="w") as archive:
+            root = tarfile.TarInfo(".")
+            root.type = tarfile.DIRTYPE
+            root.size = 1
+            archive.addfile(root, io.BytesIO(b"x"))
+        with self.assertRaises(validator.ValidationError):
+            validator.scan_layer(payload.getvalue(), validator.Limits(), {}, inherited_base=True)
+
+    def test_root_directory_is_still_forbidden_in_the_outer_archive(self):
+        payload = layer_bytes([(".", "dir")])
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "outer.tar")
+            with open(path, "wb") as output:
+                output.write(payload)
+            with self.assertRaisesRegex(validator.ValidationError, "noncanonical archive path"):
+                validator._read_outer(path, validator.Limits())
 
     def test_full_validate_rejects_every_unselected_post_base_special(self):
         for kind in ("symlink", "hardlink", "char", "block", "fifo", "socket"):

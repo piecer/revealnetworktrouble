@@ -90,7 +90,7 @@ inventory_started=true
 base_context=$tmp/web-base-context
 mkdir -m 0700 "$base_context"
 chmod 0700 "$base_context"
-printf '%s\n' 'FROM nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10' >"$base_context/Dockerfile"
+printf '%s\n' 'FROM nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3' >"$base_context/Dockerfile"
 chmod 0600 "$base_context/Dockerfile"
 base_archive_one=$tmp/nginx-base-one.tar
 base_archive_two=$tmp/nginx-base-two.tar

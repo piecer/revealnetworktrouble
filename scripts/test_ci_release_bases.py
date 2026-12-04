@@ -7,6 +7,8 @@ import subprocess
 import unittest
 from unittest.mock import Mock
 
+import verify_web_archive
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -23,12 +25,27 @@ def image(ref):
 
 
 class ReleaseBaseTests(unittest.TestCase):
+    def test_nginx_build_and_release_consumers_share_the_pinned_base(self):
+        mod = module()
+        reference = mod.BASES[1]
+        for name in ("frontend/Dockerfile", "scripts/verify_web_archive_real_test.sh",
+                     "scripts/verify-release.sh"):
+            with self.subTest(path=name):
+                self.assertIn("FROM " + reference, (ROOT / name).read_text())
+        self.assertIn("web_base=" + reference, (ROOT / "scripts/verify-release.sh").read_text())
+        inspected = image(reference)
+        inspected["Id"] = verify_web_archive.PINNED_NGINX_CONFIG_DIGEST
+        receipts = mod.prepare(Mock(side_effect=[
+            "", json.dumps([image(mod.BASES[0])]), "", json.dumps([inspected]),
+        ]))
+        self.assertEqual(receipts[1]["id"], verify_web_archive.PINNED_NGINX_CONFIG_DIGEST)
+
     def test_classic_config_ids_are_accepted_without_reinterpreting_the_index_pin(self):
         mod = module()
         # These config IDs are the linux/amd64 descriptors of the pinned indexes.
         config_ids = (
             "sha256:3ea06e4cb95e726ea6c6cc4377570ac4c4050d78710004cbd631ca809daf7e8e",
-            "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+            "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b",
         )
         values = []
         for ref, config_id in zip(mod.BASES, config_ids):
@@ -78,7 +95,7 @@ class ReleaseBaseTests(unittest.TestCase):
         mod = module()
         config_ids = (
             "sha256:3ea06e4cb95e726ea6c6cc4377570ac4c4050d78710004cbd631ca809daf7e8e",
-            "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+            "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b",
         )
         for index, ref in enumerate(mod.BASES):
             for field, value in (
