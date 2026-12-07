@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"os"
@@ -55,14 +56,15 @@ func (transport httpStageTimingTransport) RoundTrip(request *http.Request) (*htt
 			trace.DNSStart(httptrace.DNSStartInfo{Host: request.URL.Hostname()})
 			advance(12)
 			trace.DNSDone(httptrace.DNSDoneInfo{})
-			trace.ConnectStart("tcp", request.URL.Host)
+			trace.ConnectStart("tcp", "192.0.2.1:443")
 			advance(34)
-			trace.ConnectDone("tcp", request.URL.Host, nil)
+			trace.ConnectDone("tcp", "192.0.2.1:443", nil)
 			if request.URL.Scheme == "https" {
 				trace.TLSHandshakeStart()
 				advance(56)
 				trace.TLSHandshakeDone(tls.ConnectionState{}, nil)
 			}
+			trace.GotConn(httptrace.GotConnInfo{Conn: api01Conn{remote: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 443}}})
 		}
 		trace.WroteRequest(httptrace.WroteRequestInfo{})
 		if transport.mode == "cap" {
