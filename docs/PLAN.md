@@ -255,3 +255,7 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
 | F — 선택 기능 / 추가 측정 | 보류 | 별도 필요성·범위 승인 전 구현하지 않음 |
+
+### A / REL-01 — 수정 및 선행 검증
+
+2026-12-07: 실제 pinned nginx의 기존 Compose health 실행에서 wget 부재로 exit 127을 재현했다. Web Compose/release health와 asset fetch만 bounded curl로 수정하고 API Alpine의 wget은 유지했다. 실제 image에서 health 성공, HTTP 오류 거부, served-byte freshness와 exact-ID cleanup/absence를 확인했다. 필수 Go/Web 회귀·독립 검토 후 커밋하며 exact committed SHA의 production release verifier 성공 전까지 릴리스 수용은 미완료로 유지한다. 이 기록은 실행 중인 기존 배포의 변경이나 재배포를 뜻하지 않는다.

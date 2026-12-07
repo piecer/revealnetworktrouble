@@ -128,6 +128,21 @@ def interrupted(signum, _frame):
     raise SystemExit(128 + signum)
 
 
+def web_health_command():
+    # Use the actual Compose resolver, without caller .env or product overrides.
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(('COMPOSE_', 'CHECKNETWORK_'))}
+    resolved = subprocess.run(
+        ['docker', 'compose', '--env-file', '/dev/null', '--file', str(ROOT / 'compose.yaml'),
+         '--profile', 'standalone-web', 'config', '--format', 'json'],
+        capture_output=True, text=True, timeout=60, check=True, env=environment)
+    command = json.loads(resolved.stdout)['services']['web']['healthcheck']['test']
+    assert isinstance(command, list) and command[0] == 'CMD'
+    assert all(isinstance(part, str) for part in command)
+    assert command[-1] == 'http://127.0.0.1/'
+    return command[1:]
+
+
 def run(receipts):
     receipts.mkdir(parents=True, exist_ok=False)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -135,8 +150,11 @@ def run(receipts):
     base = re.search(r'^FROM (\S+)', (ROOT / 'frontend/Dockerfile').read_text(), re.MULTILINE)
     assert base, 'Dockerfile must declare its pinned base'
     image = base.group(1)
+    health_command = web_health_command()
     html = receipts / 'html'
     html.mkdir(mode=0o755)
+    # A real directory without an index is forbidden by the unchanged nginx config.
+    (html / 'health-rejection').mkdir(mode=0o755)
     for name in ASSETS:
         shutil.copyfile(ROOT / 'frontend' / name, html / name)
     paths = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/lexicon.js': 'lexicon.js',
@@ -154,6 +172,17 @@ def run(receipts):
     shutil.copyfile(ROOT / 'frontend/nginx.conf', config)
     result = {'config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(), 'responses': []}
     with OwnedContainer(receipts, image, [(html, '/usr/share/nginx/html'), (config, '/etc/nginx/nginx.conf')]) as nginx:
+        health = docker('exec', nginx.state['id'], *health_command, check=False)
+        health_receipt = {'command': health_command, 'exit_code': health.returncode,
+                          'stdout': health.stdout, 'stderr': health.stderr}
+        (receipts / 'healthcheck.json').write_text(json.dumps(health_receipt, indent=2) + '\n')
+        assert health.returncode == 0, 'actual Compose health command failed in the pinned nginx image'
+        assert nginx.get('/health-rejection/')[0] == 403
+        rejected = docker('exec', nginx.state['id'], *health_command[:-1],
+                          'http://127.0.0.1/health-rejection/', check=False)
+        health_receipt['http_error_exit_code'] = rejected.returncode
+        (receipts / 'healthcheck.json').write_text(json.dumps(health_receipt, indent=2) + '\n')
+        assert rejected.returncode == 22, 'Web health must fail on an actual HTTP error'
         initial = {path: nginx.get(path) for path in paths}
         for path, name in paths.items():
             assert initial[path][0] == 200 and initial[path][2] == before[name]

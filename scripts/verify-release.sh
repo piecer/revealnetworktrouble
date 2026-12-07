@@ -493,7 +493,7 @@ if [ -f "$source_dir/frontend/Dockerfile" ]; then
     attempt=0
     web_healthy=false
     while [ "$attempt" -lt 30 ]; do
-        if docker exec "$web_container_id" wget --no-verbose --tries=1 --spider http://127.0.0.1/ >/dev/null 2>&1; then
+        if docker exec "$web_container_id" curl --fail --silent --show-error --connect-timeout 1 --max-time 2 --output /dev/null http://127.0.0.1/ >/dev/null 2>&1; then
             web_healthy=true
             break
         fi
@@ -505,7 +505,7 @@ if [ -f "$source_dir/frontend/Dockerfile" ]; then
     docker exec "$web_container_id" sh -c 'for f in app.js common-prefix.js index.html lexicon.js state.js styles.css topology-model.js topology-renderer.js geo-map.js topology-presentation.js topology-visualizer.js; do test -f "/usr/share/nginx/html/$f" || exit 1; done'
     release_hook web_enumerate
     for asset in app.js common-prefix.js index.html lexicon.js state.js styles.css topology-model.js topology-renderer.js geo-map.js topology-presentation.js topology-visualizer.js; do
-        docker exec "$web_container_id" wget -qO- "http://127.0.0.1/$asset" > "$tmp/fetched-$asset"
+        docker exec "$web_container_id" curl --fail --silent --show-error --connect-timeout 2 --max-time 5 "http://127.0.0.1/$asset" > "$tmp/fetched-$asset"
         cmp -s "$tmp/fetched-$asset" "$source_dir/frontend/$asset" || fail "borrowed-base Web byte smoke mismatch: $asset"
         release_hook "web_fetch_$asset"
     done
