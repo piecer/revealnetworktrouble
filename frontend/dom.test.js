@@ -54,8 +54,8 @@ const response = (body, status = 200, headers = {}) => ({ ok: status >= 200 && s
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 
 function setup(fetchImpl = async () => response(JSON.stringify(report('one'))), options = {}) {
-  const { url = 'https://ui.example.test/#diagnostics', configureWindow, ...appOptions } = options;
-  const dom = new JSDOM(markup, { url });
+  const { url = 'https://ui.example.test/#diagnostics', storageQuota, configureWindow, ...appOptions } = options;
+  const dom = new JSDOM(markup, { url, ...(storageQuota === undefined ? {} : { storageQuota }) });
   configureWindow?.(dom.window);
   const app = createApp({ document: dom.window.document, window: dom.window, fetchImpl, ...appOptions });
   return { dom, app, document: dom.window.document };
@@ -1081,7 +1081,7 @@ test('maximum report navigation and budgeted label import stay within the docume
 
   await app.start('diagnostics'); observe();
   const initialElements = document.querySelectorAll('*').length;
-  assert.equal(initialElements, 1014, 'maximum valid report baseline including the static Geo target-selector root, the symptom-preset group, per-card visible next-action checklists shown once, the status one-liner, and the folded interpretation guide');
+  assert.equal(initialElements, 1016, 'maximum valid report baseline including the static Geo target-selector root, the symptom-preset group, per-card visible next-action checklists shown once, the status one-liner, the folded interpretation guide, and both native label retry buttons');
   document.querySelector('[data-view-link="ip-labels"]').click();
   const imported = JSON.stringify(labelRows(500));
   const input = document.querySelector('#ip-label-import');
@@ -2497,6 +2497,91 @@ test('active topology and Geo views render lazily, unmount each other, and filte
   document.querySelector('[data-view-link="topology"]').click(); await flush(); runAll();
   assert.equal(document.querySelector('#geo-map-result').childElementCount, 0);
   assert.match(document.querySelector('#topology-result [data-label-address="192.0.2.10"]').textContent, /^Seoul edge\b/);
+});
+
+test('graph label form reports native Storage quota failure without publishing its draft', async t => {
+  for (const mode of ['create', 'update']) await t.test(mode, async () => {
+    const key = 'checknetwork.ip-labels.v1'; const pressureKey = 'quota-pressure'; const queue = [];
+    const before = mode === 'create' ? [] : [{ ip: '192.0.2.1', label: 'Old alias', note: 'Old note' }];
+    const original = JSON.stringify(before);
+    const topologyReport = report('quota-labels', { results: [compactTraceResult('quota.example')], compact_topology: compactTopology() });
+    const { dom, app, document } = setup(async () => response(JSON.stringify(topologyReport)), {
+      url: 'https://labels.example/#topology', storageQuota: key.length + original.length + pressureKey.length + 4096,
+      scheduler: { schedule(callback) { queue.push(callback); return callback; }, cancel() {} },
+      configureWindow(win) {
+        win.localStorage.setItem(key, original); win.localStorage.setItem(pressureKey, 'x'.repeat(4096));
+        win.HTMLCanvasElement.prototype.getContext = () => null;
+      }
+    });
+    try {
+      await app.start('topology'); drain(queue);
+      const node = document.querySelector('#topology-result [data-label-address="192.0.2.1"]'); node.click();
+      const graph = document.querySelector('#topology-result').innerHTML;
+      const ownedBefore = structuredClone(app.getOwnedReport('topology'));
+      const name = document.querySelector('#topology-label-name'); const note = document.querySelector('#topology-label-note');
+      const remove = document.querySelector('#topology-label-delete');
+      const draft = { ip: '192.0.2.1', label: 'New larger graph alias', note: 'New larger graph note' };
+      name.value = draft.label; note.value = draft.note;
+      document.querySelector('#topology-label-form').requestSubmit(); drain(queue);
+      assert.equal(dom.window.localStorage.getItem(key), original);
+      assert.match(document.querySelector('#topology-label-message').textContent, /저장.*실패/);
+      assert.equal(document.querySelector('#topology-label-message').classList.contains('failure'), true);
+      assert.equal(name.value, draft.label); assert.equal(note.value, draft.note);
+      assert.equal(remove.hidden, mode === 'create');
+      assert.equal(node.isConnected, true); assert.equal(document.querySelector('#topology-result').innerHTML, graph);
+      assert.deepEqual(app.getOwnedReport('topology'), ownedBefore);
+      dom.window.localStorage.removeItem(pressureKey);
+      document.querySelector('#topology-label-form').requestSubmit(); drain(queue);
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), [draft]);
+      assert.match(document.querySelector('#topology-label-message').textContent, /저장하고/);
+      assert.equal(remove.hidden, false);
+      assert.match(document.querySelector('#topology-result [data-label-address="192.0.2.1"]').textContent, /New larger graph alias/);
+      assert.deepEqual(app.getOwnedReport('topology'), ownedBefore);
+    } finally { app.destroy(); dom.window.close(); }
+  });
+});
+
+test('graph label delete retains its editor and rendered alias after native Storage quota failure', async () => {
+  const key = 'checknetwork.ip-labels.v1'; const pressureKey = 'quota-pressure'; const queue = [];
+  const before = [...labelRows(12).map(({ ip }) => ({ ip, label: 'x' })), { ip: '192.0.2.1', label: 'Old alias' }];
+  const original = JSON.stringify(before); const expected = before.slice(0, -1).map(row => ({ ...row, note: '' }));
+  assert.ok(JSON.stringify(expected).length > original.length);
+  const topologyReport = report('quota-delete', { results: [compactTraceResult('quota.example')], compact_topology: compactTopology() });
+  const { dom, app, document } = setup(async () => response(JSON.stringify(topologyReport)), {
+    url: 'https://labels.example/#topology', storageQuota: key.length + original.length + pressureKey.length + 4096,
+    scheduler: { schedule(callback) { queue.push(callback); return callback; }, cancel() {} },
+    configureWindow(win) {
+      win.localStorage.setItem(key, original); win.localStorage.setItem(pressureKey, 'x'.repeat(4096));
+      win.HTMLCanvasElement.prototype.getContext = () => null;
+    }
+  });
+  let reloaded;
+  try {
+    await app.start('topology'); drain(queue);
+    const node = document.querySelector('#topology-result [data-label-address="192.0.2.1"]'); node.click();
+    const graph = document.querySelector('#topology-result').innerHTML;
+    const name = document.querySelector('#topology-label-name'); const note = document.querySelector('#topology-label-note');
+    const remove = document.querySelector('#topology-label-delete'); note.value = 'unsaved note';
+    remove.click(); drain(queue);
+    assert.equal(dom.window.localStorage.getItem(key), original);
+    assert.match(document.querySelector('#topology-label-message').textContent, /저장.*실패/);
+    assert.equal(name.value, 'Old alias'); assert.equal(note.value, 'unsaved note'); assert.equal(remove.hidden, false);
+    assert.equal(node.isConnected, true); assert.equal(document.querySelector('#topology-result').innerHTML, graph);
+    // Reselecting reads authoritative memory, which must still retain the alias.
+    node.click(); assert.equal(name.value, 'Old alias'); assert.equal(remove.hidden, false);
+    dom.window.localStorage.removeItem(pressureKey);
+    remove.click(); drain(queue);
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), expected);
+    assert.match(document.querySelector('#topology-label-message').textContent, /삭제했습니다/);
+    assert.equal(name.value, ''); assert.equal(note.value, ''); assert.equal(remove.hidden, true);
+    assert.doesNotMatch(document.querySelector('#topology-result [data-label-address="192.0.2.1"]').textContent, /Old alias/);
+    app.destroy();
+    reloaded = createApp({ document, window: dom.window, fetchImpl: async () => response(JSON.stringify(topologyReport)),
+      scheduler: { schedule(callback) { queue.push(callback); return callback; }, cancel() {} } });
+    await reloaded.start('topology'); drain(queue);
+    document.querySelector('#topology-result [data-label-address="192.0.2.1"]').click();
+    assert.equal(name.value, ''); assert.equal(remove.hidden, true);
+  } finally { app.destroy(); reloaded?.destroy(); dom.window.close(); }
 });
 
 test('expanded and mapped label aliases rerender active topology with notes and rich semantics intact', async () => {

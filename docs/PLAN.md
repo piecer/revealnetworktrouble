@@ -249,8 +249,8 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 
 | 단계 | 실행 상태 | 커밋/검증 기록 |
 |---|---|---|
-| A — REL-01 / WEB-01 | 진행 중 | 회귀 RED, 수정, 실제 실행 검증 및 독립 검토 후 항목별 커밋 |
-| B — API-01 / API-02 / PROTO-01 | 대기 | 생산자와 양 client 계약 유지 |
+| A — REL-01 / WEB-01 | 항목별 구현·독립 검토 완료 | REL-01 exact-commit 릴리스 검증 통과; WEB-01 통합 gate 통과 후 항목 커밋 |
+| B — API-01 / API-02 / PROTO-01 | 독립 후보 진행 중 | 생산자와 양 client 계약 유지; A 이후 순서대로 통합 |
 | C — Web 입력/표시/focus / Android inset | 대기 | host/browser 검증과 device 검증을 분리 |
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
@@ -259,3 +259,15 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 ### A / REL-01 — 수정 및 선행 검증
 
 2026-12-07: 실제 pinned nginx의 기존 Compose health 실행에서 wget 부재로 exit 127을 재현했다. Web Compose/release health와 asset fetch만 bounded curl로 수정하고 API Alpine의 wget은 유지했다. 실제 image에서 health 성공, HTTP 오류 거부, served-byte freshness와 exact-ID cleanup/absence를 확인했다. 필수 Go/Web 회귀·독립 검토 후 커밋하며 exact committed SHA의 production release verifier 성공 전까지 릴리스 수용은 미완료로 유지한다. 이 기록은 실행 중인 기존 배포의 변경이나 재배포를 뜻하지 않는다.
+
+2026-12-08 갱신: REL-01은 `c1cb8cff9de537427ed46d5ac470fe64cb53b8b2`로 통합했다. 해당 SHA의 `make verify-release-real`이 API와 Web 검증을 모두 통과했고, 독립 검토에서 커밋의 경로·blob·diff가 검토 후보와 일치함을 확인했다. 실제 실행은 부모가 수행했으며 독립 검토자의 실행으로 표기하지 않는다.
+
+### A / WEB-01 — 저장 성공 경계와 실패 후 재시도
+
+2026-12-08: 기존 저장값을 읽은 뒤 정규화 쓰기만 실패한 경우 원본을 유지하도록 분리했다. 모든 라벨 변경은 격리 후보를 Storage에 저장한 후에만 authoritative memory에 반영한다. 쓰기 실패를 성공으로 안내하거나 입력을 초기화하지 않으며, 저장 완료 후 화면 갱신 실패는 별도로 안내한다.
+
+실제 브라우저 검증에서 같은 파일 재선택과 변경 없는 blur는 재시도가 되지 않는다는 점을 확인해 파일·표 편집의 명시적 재시도 버튼을 추가했다. 제한된 owner별 초안은 페이지 이동·view 재구성·무관한 저장 이후에도 보존하고, 성공한 삭제·교체·owner 종료에서는 해당 초안을 폐기한다. 가져오기 완료는 generation으로 보호한다. 추가 검토에서 발견한 UTF-16 길이와 기존 Unicode code-point 계약의 불일치도 실제 import → Backspace → Tab으로 재현한 뒤 수정했다. 문자·레코드·파일·문서 DOM 한도는 확대하지 않았다.
+
+격리 후보의 전체 Web 회귀·구문 검사, native Chromium Storage quota·재시도·reload·초안 수명·유니코드 검증과 최종 독립 소스 검토가 통과했다. 통합 checkout의 `make test`, `make test-race`, `make vet`, `make build`, `make web-test-syntax`와 브라우저 재검증을 통과한 경우에만 단계 커밋을 생성한다. 이는 기존 배포의 재배포, hosted CI 또는 Android 실기기 수용을 뜻하지 않는다.
+
+실행 증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/web01-evidence/`의 원래 RED·후속 GREEN·source manifest·통합 receipt에 보존한다. 재시도와 유니코드 회귀는 저장소 테스트로 유지하며, 초기 jsdom 성공을 후속 native browser 실패의 해결 증거로 대체하지 않는다. scratch의 자동 정리 가능성은 위 보존 범위와 동일하다.
