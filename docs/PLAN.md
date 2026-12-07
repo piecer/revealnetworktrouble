@@ -249,8 +249,8 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 
 | 단계 | 실행 상태 | 커밋/검증 기록 |
 |---|---|---|
-| A — REL-01 / WEB-01 | 항목별 구현·독립 검토 완료 | REL-01 exact-commit 릴리스 검증 통과; WEB-01 통합 gate 통과 후 항목 커밋 |
-| B — API-01 / API-02 / PROTO-01 | 독립 후보 진행 중 | 생산자와 양 client 계약 유지; A 이후 순서대로 통합 |
+| A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
+| B — API-01 / API-02 / PROTO-01 | 항목별 통합 진행 중 | API-01 통합 gate 대기; API-02 독립 후보 검증 완료; PROTO-01 진행 중 |
 | C — Web 입력/표시/focus / Android inset | 대기 | host/browser 검증과 device 검증을 분리 |
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
@@ -271,3 +271,15 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 격리 후보의 전체 Web 회귀·구문 검사, native Chromium Storage quota·재시도·reload·초안 수명·유니코드 검증과 최종 독립 소스 검토가 통과했다. 통합 checkout의 `make test`, `make test-race`, `make vet`, `make build`, `make web-test-syntax`와 브라우저 재검증을 통과한 경우에만 단계 커밋을 생성한다. 이는 기존 배포의 재배포, hosted CI 또는 Android 실기기 수용을 뜻하지 않는다.
 
 실행 증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/web01-evidence/`의 원래 RED·후속 GREEN·source manifest·통합 receipt에 보존한다. 재시도와 유니코드 회귀는 저장소 테스트로 유지하며, 초기 jsdom 성공을 후속 native browser 실패의 해결 증거로 대체하지 않는다. scratch의 자동 정리 가능성은 위 보존 범위와 동일하다.
+
+2026-12-08 통합 결과: `2a781850827efa3f41191d010af416553fa1e0a8`로 커밋했다. 위 통합 gate와 실제 Chromium 재검증을 통과했고, 커밋 경로 및 blob hash가 검토 후보와 일치함을 확인했다. 푸시·기존 서비스 재배포는 수행하지 않았다.
+
+### B / API-01 — 최종 HTTP 응답 exchange의 단계 시간
+
+2026-12-08: HTTP 단계 observer를 각 RoundTrip에 두고 응답 반환 전에 snapshot한다. redirect body drain·정책 처리·앞선 응답의 늦은 callback을 최종 TTFB에 합산하지 않는다. 연결 후보는 endpoint·network와 GotConn을 대조하되, 같은 endpoint의 중복 성공·서로 대응하는 network 표기의 모호성은 관측값 없음으로 남긴다. 재사용 연결에서 관측하지 않은 setup 시간을 만들지 않는다.
+
+독립 검토에서 발견한 configured transport의 legacy CancelRequest 전달 누락은 헤더 대기와 본문 읽기에서 실제 timeout으로 재현했다. 추적용 clone의 정확한 요청 identity로 취소를 전달하고, 사전 취소·본문 종료·늦은 이전 요청의 callback을 제한된 exchange 상태로 처리한다. 이 wrapper는 checkHTTP가 소유하는 단일 Client.Do 전용이며 caller의 client·transport를 변경하거나 닫지 않는다. 기존 TLS·network policy는 유지한다.
+
+실제 handler → runner → checker → analysis → serializer 회귀와 공통 fixture freshness를 확인했다. fixture는 원래 redirect-limit TTFB 변경만 반영하며 스키마를 완화하지 않았다. 실제 응답 bytes를 base64로 보존해 Web 및 Android debug/release의 strict parser로 재생했고, 누락된 단계가 0으로 생성되지 않는지도 확인했다. Android 증거는 invocation-owned corpus를 사용하는 Robolectric 검사이지 실기기 네트워크 수용이 아니다.
+
+격리 후보의 `make test test-race vet build`, focused race, 양 client parity와 새 독립 소스 검토가 통과했다. 통합 checkout에서도 필수 gate를 다시 통과한 뒤에만 API-01 단계 커밋을 생성한다. 증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/api01-evidence/`에 원래 RED와 구분해 보존한다. API-02 및 PROTO-01 수정은 이 항목에 섞지 않는다.
