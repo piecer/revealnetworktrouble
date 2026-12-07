@@ -1391,7 +1391,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         selectedNodeId = model.nodes.find(n => canonicalIP(n.address) === address)?.id || null;
         // Use the existing Geo selected-node callback/detail path. No network,
         // no changes to immutable detailCache or the Canvas pointer gestures.
-        if (geo) startActiveTopologyRender();
+        if (geo) startActiveTopologyRender(contextView);
       },
       onQuery: address => { if (address === selectedContextIP) { contextController.setOwner(contextOwner()); void contextController.query(); } },
       onCancel: () => contextController.cancel(),
@@ -1491,9 +1491,13 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         pagePrevious: doc.querySelector('#geo-page-previous'), pageNext: doc.querySelector('#geo-page-next'), pageStatus: doc.querySelector('#geo-page-status'),
         message: doc.querySelector('#geo-map-message'), zoomIn: doc.querySelector('#geo-zoom-in'), zoomOut: doc.querySelector('#geo-zoom-out'), fit: doc.querySelector('#geo-fit') } });
   }
-  function startActiveTopologyRender() {
+  function startActiveTopologyRender(retainedContextView = null) {
     if (TARGET_FILTER_OWNERS.get(doc.querySelector(activeView === 'geo-map' ? '#geo-target-filter' : '#topology-target-filter')) !== targetFilterInstance) return;
-    unmountContext();
+    // A selection-only redraw keeps its exact current control/catalog alive.
+    // Other callers still retire it; no deferred focus restoration can steal
+    // focus from a later user action or successor view.
+    const keepContext = activeView === 'geo-map' && retainedContextView !== null && retainedContextView === contextView;
+    if (!keepContext) unmountContext();
     unmountDiagnosticsPresentation();
     unmountIPLabelTable();
     renderCoordinator.cancel('view-change');
@@ -1501,6 +1505,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     doc.querySelector(activeView === 'geo-map' ? '#topology-result' : '#geo-map-result').replaceChildren();
     doc.querySelector(activeView === 'geo-map' ? '#topology-render-status' : '#geo-render-status').textContent = '';
     if (!currentTopologyReport || !currentTopologyModel || !renderSource || !['topology', 'geo-map'].includes(activeView)) {
+      if (keepContext) unmountContext();
       renderPhase = 'idle';
       renderState('topology');
       return;
@@ -1514,6 +1519,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     renderPhase = 'rendering';
     finalTopologyPlan = undefined;
     if (!renderTopologyTargetFilter(currentTopologyReport.results || [])) {
+      if (keepContext) unmountContext();
       root.replaceChildren();
       root.setAttribute('aria-busy', 'false');
       status.textContent = doc.querySelector(geo ? '#geo-target-filter' : '#topology-target-filter').textContent;
@@ -1524,7 +1530,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     if (!geo) renderTopologySummary();
     const model = filteredTopologyModel();
     if (!model.nodes.some(node => node.id === selectedNodeId)) selectedNodeId = null;
-    mountContext(model);
+    if (!keepContext) mountContext(model);
     renderCoordinator.start({
       ownerId: renderSource.renderOwnerId, inputSignature: renderSource.signature,
       view: geo ? 'geo' : 'topology', model, root, status,

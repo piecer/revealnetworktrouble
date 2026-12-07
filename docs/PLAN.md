@@ -251,7 +251,7 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 |---|---|---|
 | A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
 | B — API-01 / API-02 / PROTO-01 | 완료 | API-01 `8fae347`, API-02 `8b1e843`, PROTO-01 `5d06f24`; 통합 gate·커밋 bytes 확인 |
-| C — Web 입력/표시/focus / Android inset | 항목별 통합 진행 중 | WEB-03 `40a37bd`, AND-01 `aff0b0a`; WEB-02 통합 검증 중, WEB-04 회귀 준비; device 판정 별도 |
+| C — Web 입력/표시/focus / Android inset | 항목별 통합 진행 중 | WEB-03 `40a37bd`, WEB-02 `d795c02`, AND-01 `aff0b0a`; WEB-04 통합 검증 중, device 판정 별도 |
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
 | F — 선택 기능 / 추가 측정 | 보류 | 별도 필요성·범위 승인 전 구현하지 않음 |
@@ -351,3 +351,17 @@ native jsdom `requestSubmit()` 및 실제 Chromium의 버튼·Enter·편집 완�
 격리 후보의 `make test test-race vet build web-test-syntax`, 새 browser script의 개별 syntax 검사와 실제 Chromium 검증, 제품 코드 및 회귀/증거의 독립 검토가 통과했다. 실행은 부모가 수행했고 reviewer는 source/Git/hash와 보존된 기록만 검토했다. Chromium은 실제 앱에 producer fixture bytes를 interception한 검증이며 live backend·외부 진단·screen reader 수용은 아니다. 통합 checkout에서 필수 gate를 새로 통과한 뒤 별도 커밋한다.
 
 증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/web02-evidence/`에 보존한다. download 관측기가 navigation anchor까지 가로챈 최초 실패와 잘못된 workspace selector 관측 실패도 지우지 않았다. 제품 동작 대신 해당 관측기만 정정하고 원래 navigation/상태 단언을 유지했다. `frontend/report-budget.browser.cjs`의 상시 browser/syntax inventory 등록은 D/GATE-02에서 처리하며, 현재 standalone 실행 증거와 구분한다.
+
+2026-12-08 통합 결과: `d795c0268d9713e0319c6088ec25fa9c8799a248`로 커밋했다. 통합 canonical gate와 Chromium 전체 finding 순회·export·lifecycle 검증이 통과했고 커밋 경로·blob이 검토 후보와 일치한다. 최초 통합 gate의 문서 개수 검사 오인은 작업 ID 뒤의 표현만 고쳐 전체 재실행으로 닫았으며 검사 규칙과 실패 로그는 보존했다. 푸시는 수행하지 않았다.
+
+### C / WEB-04 — Geo 선택 control의 focus 수명
+
+2026-12-08: WEB-02 커밋을 기준으로 새 격리 checkout을 만들고 준비된 회귀만 옮겼다. 이전 worktree의 `app.js`를 덮어쓰지 않았다. 실제 앱의 Geo 보충 IP SELECT에서 IPv4/IPv6를 선택하면 값·Canvas 선택 node·detail은 갱신되지만 focused control이 제거되어 BODY로 focus가 떨어지는 RED를 Node와 native Chromium에서 확인했다. 늦은 렌더링과 retired control이 새 query focus를 빼앗지 않는 대조군은 유지했다.
+
+Geo 선택만 바뀌는 redraw에는 정확히 현재 소유한 context view를 유지한다. 지연 callback으로 focus를 강제로 복구하지 않으며, 일반 report/filter/navigation redraw는 원래 view 정리·재생성을 유지한다. invalid source 또는 target catalog 예산 거부의 조기 종료도 유지 중인 context를 정리한다. immutable report/detail, Canvas 선택 전달, 명시적 query 경계와 기존 renderer generation 검사를 바꾸지 않았다.
+
+같은 회귀의 GREEN과 native Home/End/ArrowUp 선택, 인접 query까지 Tab·Shift+Tab 복귀를 넓은 viewport와 좁은 viewport에서 검사했다. 선택된 값·표시 주소·node/detail은 일치하고 화면당 보고서 fixture 요청 외의 IP-context 요청은 없었다. 앱 source bytes·fixture·harness hash 및 소유 browser/server 정리를 확인했다. 이 증거는 실제 앱의 fixture interception이며 live backend·외부 provider·실기기·screen reader 수용은 아니다.
+
+격리 후보의 `make test test-race vet build web-test-syntax`, 새 browser script의 개별 syntax와 Chromium 검증, 독립 소스/회귀 검토가 통과했다. 실행은 부모가 수행했고 reviewer는 source와 보존된 증거만 검토했다. 통합 checkout에서도 전체 필수 gate를 새로 통과한 경우에만 단계 커밋한다. `frontend/geo-focus.browser.cjs`의 상시 browser/syntax inventory 편입은 D/GATE-02에 남겨 둔다.
+
+원래 RED·후속 GREEN·source 및 통합 receipt는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/web04-evidence/`에 보존한다. 좁은 viewport는 Chromium viewport 변경이지 실제 모바일 IME나 접근성 도구 검증이 아니다.
