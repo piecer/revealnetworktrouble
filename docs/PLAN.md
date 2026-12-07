@@ -1,0 +1,257 @@
+# 현재 프로젝트 검토 및 개선 계획
+
+> 상태: 2026-12-07 사용자 승인으로 단계별 구현·검증·커밋 시작. 푸시·관리자 설정·배포·실기기/시험망 작업 및 선택 기능 확대는 별도 승인 범위다.
+> 실행 원칙: 항목별 RED → 최소 수정 → GREEN → 독립 검토. 서로 다른 제품 결함을 한 번의 대규모 리팩터링으로 묶지 않는다.
+
+## 1. 목표와 기준점
+
+**목표:** 현재 구현에서 재현한 데이터 손실·잘못된 진단·사용성 문제를 우선 수정하고, CI 성공과 실제 배포/기기 수용 검증 사이의 공백을 구분해 닫는다.
+
+**구조:** 기존 Go API/진단 생산자, Web ESM/Canvas, Android Java/JNI 구조와 폐쇄형 보고서 계약을 유지한다. 새로운 플랫폼이나 화면 대체물을 만들지 않고 실제 입력 → 생산자 → 응답 → 화면/내보내기 경로를 수리한다.
+
+**검토 기준:** 2026-12-07, `main`, commit `1e4376281caadd5cddba9a07274d0776fb5c10ff`, tree `4736110097bfe161d8a37bbca59933afd9fef5d6`. 감사 시작과 최종 소스 확인 시 tracked 작업 트리는 clean이었다. 아래 코드 위치는 이 기준점의 줄 번호다.
+
+- 저장소의 루트 Markdown 진입 문서 한도는 `backend/diagnostic/documentation_contract_test.go:34-40`에 있다. 이를 완화하거나 기존 문서를 이동하지 않고 요청한 `PLAN.md`를 `docs/PLAN.md`에 둔다.
+- 현재 소스에서 P0 결함은 확인하지 못했다. 이는 전체 보안·운영 환경의 무결함 보증이 아니다.
+- 현재 CI가 실패 중인 것은 아니다. 동일 SHA의 GitHub CI run `47825175394`에서 Quick, Full, Security, Minimum Go, CI required가 모두 success임을 조회했다. 이 결과는 아래 신규 경계 사례나 production release gate의 성공을 뜻하지 않는다.
+- 기존 구현을 재구현 과제로 잡지 않는다: 내장 Web, strict full/compact 계약, SSRF 재검증, admission/응답 상한, Android 로컬 진단·native traceroute, 폼 안내·draft 보존, route 비교, rich 2D/3D 그래프, Unknown 접기, 오프라인 Geo 지도는 이미 있다. 이전 Android 숫자 주소의 DNS fallback 및 CI NDK 선택 문제도 현재 코드에서 다시 미해결로 분류하지 않는다.
+
+### 근거 등급
+
+| 등급 | 의미 | 이번 검토의 예 |
+|---|---|---|
+| 실행 재현 | 실제 제품 함수/handler를 주입 의존성으로 실행 | Go handler→checker→analysis→JSON, Web `createApp`/native jsdom Storage |
+| 소스 추출 재현 | 원문 메서드를 별도 harness에서 실행 | Android greeting/line/deadline 메서드; Android 런타임 검증은 아님 |
+| 정적·artifact 확인 | 실행 경로와 고정 artifact/공식 규약을 대조 | nginx 실행 파일 inventory, Android inset 처리 부재 |
+| 수용 공백 | 구현 부재나 재현 결함이 아니라 아직 증명하지 않은 환경 | 실기기, 서명 APK 배포, 브라우저 pixels, hosted release |
+
+## 2. 우선순위와 작업 목록
+
+P1은 데이터 보존 또는 릴리스/병합 통제에 우선 대응할 항목, P2는 도달 가능한 진단·요청·표시 오류 또는 중요한 검증 공백, P3는 국소 접근성·문서 정합성이다. 관리자·실기기 작업은 제품 결함과 별도 완료 상태를 갖는다.
+
+| ID | 우선순위 | 분류 | 개선 내용 | 상태 |
+|---|---|---|---|---|
+| REL-01 | P1 | artifact 확인 | nginx에 없는 `wget`을 호출하는 Web health/release smoke | 미착수 |
+| WEB-01 | P1 | 실행 재현 | 저장 실패가 기존 IP 라벨을 삭제하거나 저장 성공으로 표시 | 미착수 |
+| GATE-01 | P1 | 운영 설정 공백 | `main`의 CI 필수 상태가 실제 병합 보호로 강제되지 않음 | 관리자 승인 필요 |
+| API-01 | P2 | 실행 재현 | redirect 중간 body 시간을 TTFB로 합산해 느린 서버 오판 | 미착수 |
+| API-02 | P2 | 실행 재현 | 느린 샘플이 전체 window를 소모하고 이전 관측까지 소거 | 미착수 |
+| WEB-02 | P2 | 실행 재현 | 최대 대상 입력폼과 최대 보고서 조합에서 유효 보고서 소실 | 미착수 |
+| WEB-03 | P2 | 실행 재현 | 숨긴 HTTP 상태 입력의 native validation이 DNS/TCP 제출 차단 | 미착수 |
+| PROTO-01 | P2 | Go 실행/Android 소스 추출 재현 | Go와 Android 모두 정상 서비스 인사말 일부를 오판 | 미착수 |
+| AND-01 | P2 | 소스·플랫폼 규약 확인 | target API 35 화면의 system bar/cutout inset 처리 누락 | 미착수; 기기 확인 필요 |
+| GATE-02 | P2 | 자동 수용 공백 | PR Android gate 및 필수 real-browser 경로 부족 | 미착수 |
+| WEB-04 | P3 | 실행 재현 | Geo 보충 IP 선택 시 키보드 focus가 BODY로 이동 | 미착수 |
+| DOC-01 | P3 | 문서·소스 대조 | 과거 pending 기록과 현재 CI/Gradle 결과 구조 설명 혼재 | 미착수 |
+
+## 3. 확인된 제품 결함과 수정 계약
+
+### REL-01 — Web 실행 이미지와 health/release 명령 일치
+
+- 근거: `frontend/Dockerfile:2-34`, `compose.yaml:53-54`, `scripts/verify-release.sh:491-509`, `cmd/checknetwork-api/operations_contract_test.go:336-343`.
+- 확인: 고정 nginx의 index → linux/amd64 manifest → config → 전체 layer digest/diffID를 검증했다. 저장소 `scripts/verify_web_archive.py`의 pin과 일치한다. layer에 `wget` 실행 파일이 없고 `usr/bin/curl`은 있으며 entrypoint에서도 wget을 설치하지 않는다. 이번 감사에서는 컨테이너를 시작하지 않았다.
+- 영향: opt-in standalone Web health와 production release smoke가 이미지에 없는 명령에 의존한다. 기본 내장 Web 전체가 중단된다고 확대하지 않는다.
+- 수정: Web 경로만 이미지에 있는 curl로 바꾼다. HTTP 오류를 실패시키고 connection/전체 timeout을 유지하며 served bytes는 기존 SHA 비교로 확인한다. API Alpine의 wget 경로는 그대로 유지한다. Dockerfile/Compose/release script와 hardcoded 계약을 같은 변경 단위로 맞춘다.
+- RED: 실제 pinned nginx에서 현재 Web health 명령의 실행 실패를 invocation-owned loopback container로 확인한다. Docker 부재를 성공/skip으로 처리하지 않는다.
+- GREEN: 실제 health 명령, 정적 자산 served-byte 비교, 기존 archive verifier와 production `make verify-release-real REVISION=<승인된 exact SHA>`가 통과한다. Borrowed base·기존 container/network는 불변이어야 한다. Derived archive offline 검증과 borrowed-base smoke를 구분하고 derived archive를 daemon에 load하는 우회는 금지한다.
+- 예상 변경: 위 파일과 `frontend/docker.test.js`, release 관련 회귀. Archive parsing 안전 경계를 느슨하게 만들 필요는 없다.
+
+### WEB-01 — 유효한 라벨 보존과 저장 결과의 진실성
+
+- 근거: `frontend/app.js:911-949`, `frontend/app.js:1792-1796`, `frontend/app.js:1834-1836`.
+- 재현: native jsdom Storage quota에서 유효한 기존 alias를 읽은 뒤 optional note를 보충하는 rewrite만 실패시켰다. 같은 catch가 이를 잘못된 데이터로 처리해 저장값을 `[]`로 덮어썼다. 별도 수동 저장은 실제 storage가 빈 상태인데 메모리 row와 “저장했습니다” 문구를 남기고 입력을 지웠다.
+- 우선순위 이유: 화면 오류뿐 아니라 이미 저장한 사용자 주석의 영구 손실이 가능하므로 P1로 둔다.
+- 수정 계약: parse/validation 실패와 persistence 실패를 분리한다. 유효한 기존 storage는 rewrite 실패 시 그대로 둔다. 생성·수정·삭제·import는 durable write 성공 전 기존 확정 메모리 상태와 성공 메시지를 commit하지 않는다. 실패하면 사용자의 편집/import 입력을 재시도할 수 있게 유지하고 저장 실패를 표시한다. 시작 시 normalization write 실패는 기존 bytes를 보존한 채 경고와 유효한 읽기 결과를 제공한다.
+- RED/GREEN: `frontend/label-integrity.test.js` 및 `frontend/dom.test.js`에 실제 quota 기반 normalization 성장, create/update/delete/import 실패를 추가한다. 이전 저장 keyset과 reload 결과가 불변이고 실패 후 성공 재시도가 가능해야 한다. 최대 라벨 한도, 기존 key 보존, generation fencing은 유지한다.
+- 실제 브라우저: native storage failure/새로고침을 별도 검증한다. 예외를 잡았다는 사실만으로 저장 성공을 주장하지 않는다.
+
+### API-01 — HTTP 단계별 시간의 exchange 소유권
+
+- 근거: `backend/diagnostic/http_stage_timing.go:68-88`, `backend/diagnostic/http.go:114-139`, `backend/diagnostic/http.go:175-180`, `backend/diagnostic/analysis.go:127-143`.
+- 재현: 실제 handler와 HTTPChecker에 fake clock/RoundTripper를 연결해 302 → 200을 수행했다. 각 응답 TTFB는 10ms, 중간 응답 body drain만 1200ms인데 wire `ttfb_ms=1220`과 `http_slow_server_response`가 생성됐다. 최초 start를 유지한 채 나중 complete가 duration을 덮어쓰는 것이 원인이다. 외부 서버 지연 관측이 아니다.
+- 선택한 계약: 최종 응답을 만든 HTTP exchange의 단계별 관측만 보고한다. 중간 redirect body·다음 요청 준비는 TTFB가 아니다. 재사용 연결의 DNS/connect 등 관측하지 않은 단계는 생략한다. 병렬/실패 dial은 선택된 성공 연결의 대응 이벤트와 묶고 최초 실패 start와 이후 성공 done을 섞지 않는다.
+- RED/GREEN: `backend/diagnostic/http_stage_timing_test.go`, `backend/api/http_stage_timing_fixture_test.go`에 중간 body 지연 회귀를 둔다. 위 fixture의 최종 TTFB는 10ms이고 slow-server finding이 없어야 한다. 동일/다른 host redirect, connection reuse, 실패 후 성공 dial, 단일 응답, redirect limit·TLS downgrade도 유지한다.
+- wire 구조를 바꾸지 않는다. 새 fixture가 필요하면 실제 Go producer/serializer에서 생성하고 Web/Android strict parser에 동일 bytes를 통과시킨다.
+
+### API-02 — 전체 window와 개별 샘플 deadline 분리
+
+- 근거: `backend/diagnostic/runner.go:326-367`, `backend/diagnostic/runner.go:441-497`, `backend/diagnostic/tcp.go:20-34`, `backend/diagnostic/runner_test.go:802-835`.
+- 재현: 실제 API/TCPChecker에서 `timeout_ms=100`, `samples=3`으로 첫 연결은 성공, 다음 연결은 전달받은 context 만료까지 대기하게 했다. 각 호출에 같은 약 300ms window가 전달되어 마지막 호출은 이미 만료된 context를 받았다. 최종 응답은 details 없는 timeout으로 바뀌어 첫 성공과 sample_stats도 사라졌다.
+- 기존 수정과 구분: `timeout × samples` 전체 window와 RequestBudget 배수 계산은 이미 구현되어 있다. 이를 다시 만들거나 전체 timeout을 늘리는 작업이 아니다.
+- 수정 계약: 각 실제 샘플은 `timeout_ms` 이하의 child deadline을 갖고, 전체 target/report 상한은 별도로 유지한다. 샘플 자체 timeout은 완료한 실패 관측으로 집계하며 전체 report/parent/supervisor 취소와 구별한다. 취소된 context로 남은 호출을 형식적으로 실행해 관측 수를 채우지 않는다. 비협조 checker가 돌아오기 전에는 lease를 회수하지 않는다. generic cancelled 결과의 기존 closed-detail 규칙과 취소 우선순위는 유지한다.
+- RED/GREEN: 위 재현에서 마지막 연결은 살아 있는 context로 실행되고 `count=3`, `successes=2`, `failures=1`이 보존되어야 한다. 모든 샘플 timeout, 마지막 샘플 timeout, 전체 parent 취소, 비협조 checker, samples 생략을 구분한다. 전체 report deadline 전에 반환한 샘플 timeout의 집계를 terminal arbitration이 소거하지 않아야 한다.
+- 예상 변경: `backend/diagnostic/runner.go`, `backend/diagnostic/runner_test.go`, 실제 API sampling 회귀. 기존 window 검사는 aggregate envelope와 각 child deadline을 따로 단언하도록 고친다. sample_stats 의미나 허용 result shape 변경이 불가피하면 producer registry/fixture 및 양 client parity를 먼저 닫고 임의의 새 상태를 추가하지 않는다.
+
+### WEB-02 — 지원 입력과 최대 보고서의 합성 DOM 예산
+
+- 근거: `frontend/app.js:704-717`, `frontend/app.js:1550-1568`, `frontend/dom.test.js:1742-1762`, `testdata/maximum-analysis-report.json`.
+- 재현: 실제 입력 row를 허용 최대 20개로 채우고 기존 producer 최대 분석 fixture를 전달하면 parser는 수용하지만 presentation이 document 상한을 초과한다. `unsupported_presentation_contract`, report owner 제거, 다운로드 비활성으로 끝난다. 기존 최대-report 검사는 기본 입력폼을 사용해 이 조합을 놓친다.
+- 수정 계약: 실제 입력폼/다른 mounted 영역을 먼저 예산에 포함하고 finding/evidence 표시를 bounded pagination으로 계획한다. 전역 1,200-element 상한을 올리지 않는다. 현재 owner의 schema-valid 보고서는 표현 용량 부족만으로 폐기하지 않고 제한 상태와 내보내기를 제공한다. malformed/contradictory report는 여전히 fail closed하며 이 예외로 다운로드를 허용하지 않는다.
+- RED/GREEN: 최대 입력폼 × 최대 producer fixture에서 report/export 유지, 모든 finding의 bounded 탐색 가능, evidence panel 전환 및 화면 왕복 후에도 전역 DOM 상한과 owner fencing을 만족한다. 입력 변경·후속 요청·취소 뒤 이전 report export는 계속 금지한다.
+- 예상 변경: `frontend/app.js`, 필요 시 `frontend/state.js`, `frontend/dom.test.js`, 브라우저 수용 회귀. 화면용 축약을 raw report 삭제로 구현하지 않는다.
+
+### WEB-03 — 비활성 옵션의 native validation 제거
+
+- 근거: `frontend/app.js:820-833`, `frontend/app.js:902-907`, `frontend/index.html:204-209`.
+- 재현: HTTP expected status에 600을 입력하고 DNS로 바꾸면 input은 hidden이지만 disabled가 아니어서 `willValidate=true`, `rangeOverflow=true`다. 실제 `form.requestSubmit()`은 fetch를 발생시키지 않는다. 숨은 값을 200으로 바꾸면 제출된다. synthetic submit event만 발생시키는 검사는 이 오류를 놓친다.
+- 수정: HTTP/HTTPS가 아닌 kind에서는 expected-status input을 disable하고 다시 HTTP/HTTPS로 돌아오면 enable한다. 비활성 draft는 보존하되 payload에서 계속 제외한다.
+- RED/GREEN: `frontend/dom.test.js`에서 native `requestSubmit()`으로 99/600 → DNS/TCP 전환은 정상 제출, HTTP 복귀 시 invalid 값은 다시 차단됨을 확인한다. 실제 Chromium에서 버튼/Enter 제출과 오류 focus도 확인한다.
+
+### PROTO-01 — Go/Android 서비스 인사말 규약의 공동 수정
+
+- 근거: `backend/diagnostic/service.go:128-205`, `android/app/src/main/java/com/checknetwork/app/network/LocalProbeTransport.java:244-265`, 같은 파일 `:344-351`.
+- 재현: Go는 실제 ServiceChecker/API와 in-memory `net.Pipe`, Android는 production 메서드와 byte-identical한 추출 harness로 확인했다. lowercase/mixed-case IMAP OK/PREAUTH, 마지막 행이 bare `220`인 SMTP multiline greeting, SSH `1.99`의 CRLF/LF 식별문이 정상 범위인데 `service_greeting_unverified`가 된다. 정상·부정 대조군도 함께 확인했다. Android socket/TLS 실실행을 주장하지 않는다.
+- 공식 근거: RFC 9051 §9의 case-insensitive grammar, RFC 5321 §4.2의 220 reply grammar, RFC 4253 §5.1의 SSH 1.99 호환 식별과 line ending. 공식 원문과 source binding은 감사 증거에 보존했다.
+- 수정 계약: IMAP atom은 ASCII case-insensitive + exact delimiter, SMTP terminal은 `220`과 유효한 text 형태를 수용한다. SSH 1.99를 2.0 호환으로 인식하고 해당 protocol line ending을 처리하되 HTTP/SMTP framing까지 LF 허용으로 풀지 않는다. SSH 1.0, OKAY/BYE/221 등 부정 입력은 계속 거부한다.
+- 공통 불변식: client greeting write 없음, aggregate/line/count/deadline 상한 유지, SSH 식별 길이는 실제 line ending을 포함해 검사, 확인 범위는 여전히 server greeting이지 인증/로그인 성공이 아니다.
+- RED/GREEN: `backend/diagnostic/service_test.go`, `android/app/src/test/java/com/checknetwork/app/network/LocalProbeGreetingTest.java`에 같은 grammar corpus를 추가한다. Go 실제 API와 Android 실제 local transport → serialization → ReportParser에서 판정 parity를 확인한다. IMAPS/SMTPS의 certificate/hostname 검증 후 greeting, exact/+1 크기와 timeout/cancel도 보존한다.
+
+### AND-01 — Android system bar/cutout safe area
+
+- 근거: `android/app/build.gradle.kts:92-97`, `android/app/src/main/java/com/checknetwork/app/MainActivity.java:114-132`, `android/app/src/main/res/layout/activity_main.xml:2-3`, `android/app/src/main/res/values/styles.xml:3-7`.
+- 확인: targetSdk 35인데 Activity에는 inset listener가 없고 root ScrollView 내부의 고정 20dp padding만 있다. Android Developers의 Android 15 behavior-change 규약상 edge-to-edge에서 system bar/cutout inset을 처리해야 한다. 실제 기기에서 가려진 pixels의 크기나 IME 동작은 이번 감사에서 측정하지 않았다.
+- 수정 계약: root scroll의 원래 padding을 기준으로 system bars/display cutout의 각 방향 safe inset을 적용한다. 반복 dispatch에서 padding이 누적되지 않아야 한다. IME resize와 inset은 별도로 다루며 고정 padding 추가나 플랫폼 opt-out으로 덮지 않는다.
+- RED/GREEN: 실제 Activity에 비대칭 top/bottom/cutout inset과 반복 dispatch를 주입한다. 첫/마지막 control의 안전 위치와 스크롤 도달성을 확인한다. `FormUsabilityLayoutTest.java` 등 기존 폼 회귀는 유지하고 inset 전용 Activity 검사는 신규 파일로 분리한다.
+- 기기 수용: API 26 회귀와 API 35 gesture/3-button, portrait/landscape cutout, keyboard 열림/닫힘, 큰 글꼴의 보고서 공유를 구분해 기록한다. host PASS만으로 이 항목의 device 칸을 닫지 않는다.
+
+### WEB-04 — Geo selector의 focus 소유권 유지
+
+- 근거: `frontend/app.js:1156-1158`, `frontend/app.js:1176-1181`, `frontend/app.js:1281-1284`, `frontend/ip-context-ui.test.js:27-50`.
+- 재현: rich compact fixture로 Geo를 열고 보충 IP SELECT에 focus한 뒤 주소를 바꾸면 기존 control이 detach되고 `activeElement=BODY`가 된다. topology의 동등한 선택은 focus를 유지한다. 추가 fetch는 발생하지 않는다.
+- 수정: 선택 변경 시 context selector를 불필요하게 remount하지 않는다. 교체가 필수면 동일한 current-owner 확인 후 후속 control에만 focus를 복구한다.
+- RED/GREEN: `frontend/ip-context-ui.test.js`에 Geo 선택/focus 유지, 선택 identity, 암묵적 fetch 없음, stale callback이 successor focus를 빼앗지 않음을 추가한다. 실제 browser 키보드로 인접 query 버튼까지 이동 가능한지 확인한다.
+
+## 4. CI·운영·문서 개선
+
+### GATE-01 — 실제 병합 보호
+
+- 2026-12-07 read-only GitHub API에서 `main.protected=false`, 상위 설정을 포함한 repository ruleset 목록은 비어 있었다. `docs/CI.md:81-85`도 관리자 활성화가 별도 작업임을 명시한다.
+- 관리자 승인 후 `CI required`를 required check로 지정하고 up-to-date 요구, direct/force push·삭제 및 관리자 bypass 정책을 명시한다. 설정 변경 전후 API readback을 보존한다.
+- 수용: 승인된 시험 PR의 실패 check 상태에서 일반 권한 merge가 거부되고, 성공 상태만 허용됨을 증명한다. 실제 정책 시험도 별도 승인 범위다. CI YAML 수정이나 초록 check만으로 보호 활성화를 완료 처리하지 않는다.
+
+### GATE-02 — PR Android와 실제 브라우저의 필수 자동 수용
+
+- 현재 정책: `.github/workflows/ci.yml:41-56,120-137`과 `scripts/ci-status.py`는 PR의 Full skip을 의도적으로 허용한다. Quick은 Android build/test를 실행하지 않는다. Full의 Web 부분도 `scripts/ci-inner.sh:32-46` 기준 Node/jsdom이며 Chromium을 실행하지 않는다. 이것은 CI 고장이 아니라 현재의 검증 범위다.
+- 제안된 고정 event matrix: PR은 기존 Quick/Security/Minimum Go + 별도 Android PR job + Browser job 성공을 요구하고 Full skip만 허용한다. main push/merge_group/schedule/workflow_dispatch는 기존 Full + Browser 성공을 요구하고 Android PR job의 의도된 skip만 허용한다. 누락/실패/취소/unexpected skip은 `CI required`에서 실패한다.
+- Android PR job은 기존 toolchain action의 `android: true`와 `make android-check`를 재사용한다. non-PR Full에 동일 작업을 중복 추가하지 않는다. JDK/NDK/CMake의 strict local override 검증은 유지한다.
+- Browser job의 필수 범위는 기존 `make web-test-browser`와 `make web-test-embedded-browser`, 이번 Web 입력/저장/최대-report/focus 회귀다. Playwright/Chromium은 검토한 exact version/revision을 검증용으로 고정하고 production runtime에 끌어들이지 않는다. 설치 실패·timeout·missing receipt는 실패이며 screenshot/receipt는 성공과 실패 모두 보존한다.
+- `frontend/browser-gates.cjs:42-46`의 실행 목록과 별도 browser scripts를 inventory로 대조한다. 빠진 Geo/route gate는 목적·필수/선택 여부를 명시하고 “모든 browser 검증”이라고 뭉뚱그리지 않는다. Fixture replay, 실제 Go-handler browser, 외부/배포 검증의 provenance를 나눈다.
+- 예상 변경: `.github/workflows/ci.yml`, `scripts/ci-status.py`, `scripts/test_ci_status.py`, 관련 `scripts/test_ci_*.py`, `Makefile`, browser harness/검증 의존성. 기존 gate를 skip하거나 assertion을 약화하는 방식은 제외한다.
+- 수용: 상태 조합 회귀와 `make ci-policy ci-workflows`, exact SHA의 실제 PR/non-PR job·artifact 확인. 기존 security와 최소 Go gate도 계속 필수다.
+
+### DOC-01 — 현재 지원 범위와 과거 기록 분리
+
+- 근거: `docs/TESTING.md:32-34,134-135,168-174`, `docs/CI.md:7-15`, `scripts/assert_android_test_results.py:22-34`, `.github/workflows/ci.yml:90-137`.
+- Gradle binary companion 설명을 실제 verifier의 legacy 완전 집합/modern 완전 집합 허용과 맞춘다. 임의 subset/혼합 허용으로 바꾸지 않는다. 코드 주석의 과거 버전 숫자만으로 runtime 호환 결함을 주장하지 않는다.
+- CI 표에 이미 필수인 Minimum Go를 반영한다. 과거 단계의 pending 문장은 당시 SHA/시점의 기록임을 명시하고 현재 상태와 분리한다. hosted Full 성공은 반영하되 production release·실기기·서명 배포까지 완료로 바꾸지 않는다.
+- 테스트 inventory 숫자를 live 문서에 복제하지 않는다. XML/receipt가 실제 수량을 보유하고 live 문서는 검증 범위와 근거만 설명한다.
+- 수용: 문서의 각 현재 주장과 실제 source/workflow가 일치하고 문서 계약이 통과한다. 역사적 기록과 과거 실패 증거는 삭제하지 않는다.
+
+## 5. 구현 결함과 분리할 수용·기능·측정 과제
+
+| 구분 | 필요한 작업 | 진입/완료 조건 |
+|---|---|---|
+| Android 배포 수용 | 실제 서명·minify된 배포 APK의 install/update, JNI, TLS 거부, 취소 후 재실행 | `android/app/build.gradle.kts:94-115`의 ABI/versionCode/release 설정과 `android/README.md`의 배포 준비를 대조. signing secret은 문서/저장소에 넣지 않음. monotonic versionCode와 exact APK hash를 고정한 뒤 API 26/35 및 배포 ABI별 증거 확보 |
+| native traceroute 기기 수용 | rootless UDP error queue, controlled IPv4/IPv6 multihop, filtered reply, VPN·Wi-Fi/mobile 전환 | `trace_core.c`와 host JNI 검증을 유지. device/API/ABI/SELinux·APK hash·관측 datagram·취소 latency·successor health를 기록. host PASS를 OEM/kernel 지원으로 확대하지 않음 |
+| 접근성·raw sharing | EN/KO, 320/360dp, 큰 글꼴, TalkBack/Switch Access, OEM IME/chooser, 실제 receiver descriptor·process restart·cleanup 실패 | 전달된 FileProvider URI를 실제 receiving app이 읽는 경로 검증. `RawShareRuntime.java:196-210`의 observed-expiry와 이미 열린 descriptor의 한계를 문서화하고 정확한 시각의 강제 회수를 약속하지 않음 |
+| 선택 기능: Web 반복 관측 | backend에 이미 있는 bounded samples를 폼/signature/client deadline/집계 설명까지 연결 | API-02를 먼저 닫음. 현재 기본 단회 동작 유지. `frontend/state.js:729-787`의 timeout과 raw-intent invalidation까지 검증. sampling engine 재구현 아님 |
+| 선택 기능: 보존 facts 탐색 | Canvas 화면 계획에서 제외된 retained facts를 bounded inspector paging으로 접근 | `frontend/topology-model.js:566-637,694-700`의 선택 prefix와 서버 compact omission을 구분. client가 보유하지 않은 관측을 복원했다고 주장하지 않음. rich graph/개별 drag/alias/Unknown fold/Geo 지도를 유지 |
+| 추가 검증: GeoIP 종료 | report가 끝난 뒤 남은 GeoIP flight와 process shutdown 관계 fault injection | `cmd/checknetwork-api/main.go:184-207`, `backend/diagnostic/geoip.go:277-287,328-374`. 이미 있는 provider timeout/waiter cancellation을 인정하고 무제한 leak으로 단정하지 않음. 요구되는 종료 계약을 확인한 뒤 owner drain 여부 결정 |
+| 측정 후 결정: 성능 | 최대 유효 입력에서 Analyze, compact fitting, serialization, 실제 render의 CPU/allocation/latency 분리 | 기존 cap·cached compact 경로 유지. baseline과 병목이 없으면 구조 변경을 시작하지 않음. 새 성능 상한은 측정 뒤 별도 승인 |
+
+위 수용 과제는 해당 배포/지원 주장을 할 때의 gate다. 모든 선택 기능이나 미측정 최적화를 현재 사용 가능 여부의 선행 조건으로 만들지 않는다.
+
+## 6. 권장 실행 순서와 소유권
+
+| 단계 | 작업 | 선행 조건 | 완료 판정 |
+|---|---|---|---|
+| A | REL-01, WEB-01 | 구현 승인; release 실실행은 자원 범위 확인 | 데이터 보존 회귀와 실제 Web 명령 검증; 릴리스 미실행이면 해당 칸은 미완료 |
+| B | API-01, API-02, PROTO-01 | A와 독립 파일은 병렬 가능 | 실제 producer/handler 회귀 + strict consumer parity + race 검사 |
+| C | WEB-03 → WEB-02 → WEB-04, AND-01 | WEB-01의 app.js 변경 완료 | native submit/최대 조합/focus 회귀; Android host와 device 상태 별도 |
+| D | GATE-02, DOC-01 | 실제 추가 회귀와 실행 목록 확정 | 로컬 policy/workflow 검사 + hosted required jobs; 현재 문서 계약 |
+| E | GATE-01, 배포·기기 수용 | 관리자/배포/기기·시험망 승인 | 정책 readback, exact artifact 및 실제 수용 증거 |
+| F | 선택 samples/inspector/측정 과제 | 해당 선행 결함 해결 및 필요성 확인 | 별도 작은 계약·예산·회귀를 승인한 범위만 실행 |
+
+- `frontend/app.js`를 건드리는 Web 항목은 한 owner가 순차 통합한다. 각 항목의 회귀와 검토 경계는 분리한다.
+- Go timing, sampling, service parser는 개별 production file 소유권을 둘 수 있지만 공통 API fixture/registry 갱신은 단일 통합 owner가 관리한다.
+- Android inset과 greeting은 서로 다른 production file이므로 병렬 가능하다. Gradle 실행은 기존 canonical launcher의 잠금/소유권을 따른다.
+- CI/Makefile/browser wrapper와 문서 갱신은 마지막 통합 owner가 맡아 실행 목록·필수 판정·설명이 어긋나지 않게 한다.
+- 각 코드 변경은 원인에 맞는 RED를 먼저 확인한다. 독립 reviewer가 동일 candidate의 경계 사례를 재현한 뒤 GREEN으로 닫는다. 승인된 커밋은 항목별 검증 단위로 분리한다. 로컬 커밋 승인을 푸시나 운영 변경 승인으로 확대하지 않는다.
+
+## 7. 실행 시 검증 기준
+
+아래는 향후 구현의 gate이며 이번 감사에서 전부 실행했다는 뜻이 아니다. clean exact-SHA가 필요한 명령은 미커밋 작업 트리에 억지로 적용하지 않는다.
+
+```sh
+# Go/Web 및 정책 변경의 기본 회귀
+make test
+make web-test-syntax
+make test-race
+make vet
+make build
+
+# CI 정책/워크플로 변경
+make ci-policy ci-workflows
+
+# Android 변경: canonical launcher와 양 variant, native/lint/APK 포함
+make android-check
+
+# 검증용 pinned Playwright/Chromium 준비 후, 소유한 loopback 자원만 사용
+make web-test-browser
+make web-test-embedded-browser
+
+# 최종 문서 수정 뒤 반드시 새로 실행
+# 캐시된 이전 성공이나 APK hash만으로 문서 변경을 검증했다고 하지 않는다.
+go test ./backend/diagnostic -run '^(TestDocumentationContract|TestLiveDocumentation)' -count=1
+
+git diff --check
+```
+
+릴리스 변경은 승인된 clean committed candidate에서 `make verify-api-archive-real`, `make verify-web-archive-real`, `make verify-release-real REVISION=<exact SHA>` 및 기존 release pipeline을 확인한다. Component archive PASS는 production verifier PASS를 대체하지 않는다. Container/network cleanup은 nonce/owner/exact-ID 증명과 absence readback을 유지하고 기존 base/cache나 호출자 자원을 삭제하지 않는다.
+
+수용 receipt에는 source SHA/overlay, 명령·종료 코드, runtime/toolchain, 실제 실행 범위, artifact hash, 남은 제한을 함께 기록한다. 환경 설치 실패, 원하는 동작의 RED, 현재 결함을 확인한 characterization exit 0을 서로 다른 결과로 분류한다.
+
+## 8. 이번 감사에서 실제로 확인한 것과 하지 않은 것
+
+### 확인한 것
+
+- frozen snapshot에서 설치된 Go 1.26.11 바이너리로 `go test -count=1 ./...` 성공. 첫 시도의 toolchain checksum/bootstrap 실패는 별도 로그로 보존했고 제품 테스트 실패로 분류하지 않았다.
+- Web 관련 Node/jsdom 기존 회귀의 선택 실행 성공. 부모가 실제 `createApp` 기반 최대 조합/storage/native-submit/Geo-focus probe를 다시 실행해 결함과 대조군을 확인했다.
+- 부모가 Go 1.26.11에서 실제 API → Runner → checker → analysis → JSON 경로로 redirect, sampling, 서비스 grammar 문제를 재현했다. 서비스 grammar는 Android만의 문제가 아니라 Go에도 있음을 추가 확인했다.
+- Android 원문 메서드와 추출 harness의 byte 일치를 확인하고 Java 실행 결과를 재검토했다. inset 문제는 소스와 공식 플랫폼 규약 대조다.
+- nginx authenticated artifact inventory와 저장소 pin 일치, 현재 main CI/job 상태와 branch/ruleset 설정을 조회했다.
+
+### 이번 감사에서는 실행하지 않은 것
+
+- 실제 Web 컨테이너/production release verifier, registry publication, 운영 서비스 변경.
+- 실제 브라우저 pixels·접근성 tree, 외부 네트워크 진단, 실제 Android device/emulator·OEM/receiving app.
+- Android Gradle 전체 gate 재실행. 동일 SHA의 hosted Full 성공은 별도 source-bound 증거이지 이번 로컬 감사의 fresh device 결과가 아니다.
+- 제품 코드 수정, Git commit/push, branch protection 변경, SDK/사용자 환경 변경.
+
+### 증거 위치와 보존 범위
+
+이번 감사의 로컬 임시 증거 루트:
+
+`/home/piecer/.hermes/cache/scratch/project-plan-audit-2s6e5p3i`
+
+- `audit-source.json`, `audit-verification.json`: 기준 SHA/tree, snapshot 범위, 초기 환경 실패와 성공 재검증.
+- `go-baseline.log`, `go-baseline-direct.log`: 초기 준비 실패와 실제 Go suite 결과.
+- `parent-probes/go-probes.go`, `parent-probes/go-probe-results.json`, `parent-probes/verification.json`: 재실행 가능한 in-memory 실제 API 재현과 source binding.
+- `frontend-audit-work/audit-probes.mjs`, `frontend-parent-replay.json`: 실제 앱 함수에 연결한 Web 결함/대조군.
+- `android-plan-probes-zpfd86kd/`, `parent-probes/android-greeting-replay.txt`: source-extracted Java harness, 공식 규약 원문 및 결과.
+- `nginx-evidence/`: 이미지 identity·layer inventory 및 저장소 verifier pin 대조.
+
+scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 착수 시 이 문서의 재현 절차를 permanent regression으로 옮기고 새 exact-source receipt를 남긴다. 위 임시 경로가 없다고 과거 실행을 현재의 성공으로 대체하지 않는다. 기존 실패·사용자 작업·이전 증거는 승인 없이 삭제하지 않는다.
+
+## 9. 승인된 실행 기록
+
+2026-12-07: 사용자가 본 계획에 따른 작업과 단계별 커밋을 승인했다. `fix/plan-remediation`에서 진행하며 A → B → C → D 순서로 검증된 항목을 통합한다. 독립 파일의 구현은 병렬 수행할 수 있으나 공통 파일과 커밋은 단일 통합 owner가 관리한다. 위 감사 기록은 원래 기준 SHA에 대한 이력으로 보존한다.
+
+| 단계 | 실행 상태 | 커밋/검증 기록 |
+|---|---|---|
+| A — REL-01 / WEB-01 | 진행 중 | 회귀 RED, 수정, 실제 실행 검증 및 독립 검토 후 항목별 커밋 |
+| B — API-01 / API-02 / PROTO-01 | 대기 | 생산자와 양 client 계약 유지 |
+| C — Web 입력/표시/focus / Android inset | 대기 | host/browser 검증과 device 검증을 분리 |
+| D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
+| E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
+| F — 선택 기능 / 추가 측정 | 보류 | 별도 필요성·범위 승인 전 구현하지 않음 |
