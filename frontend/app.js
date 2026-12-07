@@ -837,6 +837,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     const sync = () => {
       input.placeholder = placeholders[select.value];
       expected.hidden = !['http', 'https'].includes(select.value);
+      expected.disabled = expected.hidden;
     };
     const disposers = [];
     try {

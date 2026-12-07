@@ -820,6 +820,120 @@ test('destroy then recreate on the same document behaves like HMR without duplic
   assert.equal(newApp.destroy(), true);
 });
 
+test('WEB-03 native expected-status validation follows the active target kind without losing its draft', async t => {
+  const addresses = {
+    dns: 'example.test', tcp: '192.0.2.20:443',
+    http: 'http://example.test/health', https: 'https://example.test/health'
+  };
+  for (const invalidStatus of ['99', '600']) {
+    for (const inactiveKind of ['dns', 'tcp']) {
+      for (const httpKind of ['http', 'https']) {
+        await t.test(`${httpKind} ${invalidStatus} → ${inactiveKind} → ${httpKind}`, async () => {
+          const requests = [];
+          const { dom, document, app } = setup(async (url, init) => {
+            const payload = JSON.parse(init.body);
+            requests.push({ url, method: init.method, payload });
+            const { kind, address, expected_status } = payload.targets[0];
+            const details = kind === 'tcp'
+              ? { local_address: '192.0.2.10:50000', remote_address: '192.0.2.20:443' }
+              : ['http', 'https'].includes(kind) ? { expected_status, status_code: expected_status } : {};
+            return response(JSON.stringify(report('native-expected-status', { results: [result({ kind, address, details })] })));
+          });
+          try {
+            // Keep one real row via the app's controls so no other target can mask validation.
+            for (const extra of [...document.querySelectorAll('#targets .target-row')].slice(1)) extra.querySelector('.icon-button').click();
+            const row = document.querySelector('#targets .target-row');
+            const select = row.querySelector('select');
+            const address = row.querySelector('input:not(.expected)');
+            const expected = row.querySelector('.expected');
+            const form = document.querySelector('#check-form');
+            const run = document.querySelector('#run');
+            const invalidControls = [];
+            let submissions = 0;
+            form.addEventListener('invalid', event => invalidControls.push(event.target), true);
+            form.addEventListener('submit', () => { submissions++; });
+            const changeKind = kind => {
+              select.value = kind;
+              select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+              address.value = addresses[kind];
+              address.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+            };
+            const changeStatus = value => {
+              expected.value = value;
+              expected.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+            };
+            const rangeError = invalidStatus === '99' ? 'rangeUnderflow' : 'rangeOverflow';
+            assert.equal(form.noValidate, false);
+            assert.equal(run.formNoValidate, false);
+            changeKind(httpKind);
+            changeStatus(invalidStatus);
+            assert.equal(expected.validity[rangeError], true);
+
+            // Do not use submit(document) or app.start(): both skip native constraints.
+            form.requestSubmit(run); await flush();
+            assert.equal(requests.length, 0, 'an active out-of-range HTTP status must not dispatch');
+            assert.equal(submissions, 0);
+            assert.deepEqual(invalidControls, [expected], 'the expected-status field is the only invalid control');
+
+            changeKind(inactiveKind);
+            invalidControls.length = 0;
+            form.requestSubmit(run); await flush();
+            assert.equal(requests.length, 1, `${inactiveKind} must dispatch despite the retained ${invalidStatus} HTTP draft`);
+            assert.equal(submissions, 1);
+            assert.deepEqual(invalidControls, []);
+            assert.deepEqual(requests[0], {
+              url: 'http://localhost:9090/api/v1/reports?geo_details=1', method: 'POST',
+              payload: { targets: [{ kind: inactiveKind, address: addresses[inactiveKind] }], timeout_ms: 5000 }
+            }, 'inactive expected_status must be absent, not zeroed or sent with its old value');
+            assert.equal(expected.value, invalidStatus, 'deactivation must preserve the invalid draft');
+            assert.equal(expected.hidden, true);
+            assert.equal(expected.disabled, true);
+            assert.equal(expected.willValidate, false);
+            assert.equal(form.checkValidity(), true);
+            assert.equal(app.getState().diagnostics.phase, 'ready');
+
+            changeKind(httpKind);
+            assert.equal(expected.value, invalidStatus, 'reactivation must restore the same draft');
+            assert.equal(expected.hidden, false);
+            assert.equal(expected.disabled, false);
+            assert.equal(expected.willValidate, true);
+            assert.equal(expected.validity[rangeError], true);
+            invalidControls.length = 0;
+            form.requestSubmit(run); await flush();
+            assert.equal(requests.length, 1, 'returning to HTTP(S) must reject the draft before dispatch');
+            assert.equal(submissions, 1, 'native validation must stop the submit event, not just the fetch');
+            assert.deepEqual(invalidControls, [expected]);
+            assert.equal(expected.value, invalidStatus, 'a rejected submission must not clear the draft');
+            // jsdom reports the invalid control; interactive error focus is a Chromium acceptance check.
+
+            for (const validStatus of [200, 204]) {
+              changeStatus(String(validStatus));
+              invalidControls.length = 0;
+              const previousRequests = requests.length;
+              form.requestSubmit(run); await flush();
+              assert.equal(requests.length, previousRequests + 1, 'an explicit valid HTTP status still dispatches');
+              assert.equal(submissions, requests.length);
+              assert.deepEqual(invalidControls, []);
+              assert.deepEqual(requests.at(-1).payload, {
+                targets: [{ kind: httpKind, address: addresses[httpKind], expected_status: validStatus }], timeout_ms: 5000
+              }, 'active HTTP(S) must retain the exact numeric expectation');
+              assert.equal(expected.value, String(validStatus));
+              assert.equal(expected.willValidate, true);
+              assert.equal(form.checkValidity(), true);
+              assert.equal(app.getState().diagnostics.phase, 'ready');
+              const observed = app.getOwnedReport('diagnostics').results[0];
+              assert.equal(observed.kind, httpKind);
+              assert.equal(observed.status, 'healthy');
+              assert.equal(observed.details.expected_status, validStatus);
+              assert.equal(observed.details.status_code, validStatus);
+            }
+          } finally { app.destroy(); dom.window.close(); }
+        });
+      }
+    }
+  }
+});
+
 test('target rows stop exactly at 20 and survive remove, re-add, and HMR without leaked ownership', t => {
   let audit;
   const { dom, document, app } = setup(undefined, { configureWindow(win) {

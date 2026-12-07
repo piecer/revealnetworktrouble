@@ -250,8 +250,8 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 | 단계 | 실행 상태 | 커밋/검증 기록 |
 |---|---|---|
 | A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
-| B — API-01 / API-02 / PROTO-01 | 항목별 통합 진행 중 | API-01 `8fae347`, API-02 `8b1e843`; PROTO-01 격리 검증 완료, 통합 gate 대기 |
-| C — Web 입력/표시/focus / Android inset | 대기 | host/browser 검증과 device 검증을 분리 |
+| B — API-01 / API-02 / PROTO-01 | 완료 | API-01 `8fae347`, API-02 `8b1e843`, PROTO-01 `5d06f24`; 통합 gate·커밋 bytes 확인 |
+| C — Web 입력/표시/focus / Android inset | 항목별 통합 진행 중 | WEB-03 통합 검증 중; 다른 Web 항목과 Android host/device 판정은 분리 |
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
 | F — 선택 기능 / 추가 측정 | 보류 | 별도 필요성·범위 승인 전 구현하지 않음 |
@@ -309,3 +309,15 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 격리 후보의 `make test test-race vet build web-test-syntax`, `make android-check`와 독립 소스 검토가 통과했다. Android에는 host native/unit/lint 및 debug·minified unsigned release APK 빌드가 포함되며 기기 설치·서명 배포 수용은 아니다. 실제 실행은 부모가 수행했고 reviewer는 source와 보존된 실행 증거만 검토했다. 통합 checkout에서도 필수 gate를 새로 통과한 경우에만 단계 커밋을 생성한다.
 
 초기 전체 검증의 jsdom 누락은 기존 lock과 일치하는 공유 의존성을 변경 없이 연결해 복구했다. TLS 부정 검사의 Conscrypt certificate alert 표현 차이는 test-only 관측기를 좁게 수정하고 다른 오류·timeout을 거부하는 대조군을 유지했다. 실패 로그와 원래 RED는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/proto01-evidence/`에 후속 GREEN·source/통합 receipt와 구분해 보존한다. hosted CI, 외부 서비스 또는 Android 실기기 검증을 수행했다고 표시하지 않는다.
+
+2026-12-08 통합 결과: `5d06f244f90860c5dbe2545e33574b249fe9d791`로 커밋했다. 통합 test·race·vet·build·Web syntax와 Android 전체 host gate, 새 통합 handler bytes의 양 client 재생을 통과했다. 커밋의 경로·blob이 검토 후보 및 통합 receipt와 일치하며 푸시는 수행하지 않았다.
+
+### C / WEB-03 — 숨긴 HTTP 옵션과 native validation
+
+2026-12-08: HTTP/HTTPS가 아닌 대상 종류에서는 expected-status control을 숨기는 동시에 disable한다. draft와 기존 숫자 제약은 지우지 않고 HTTP/HTTPS 복귀 시 다시 enable하며, 비활성 값은 계속 payload에서 제외한다. row 초기화·추가·preset·retained-row 재사용은 같은 동기화 경로를 사용한다.
+
+native jsdom `requestSubmit()` 및 실제 Chromium의 버튼·Enter·편집 완료 후 programmatic 제출로 유효범위 밖의 draft 보존, DNS/TCP 제출, HTTP/HTTPS 복귀 시 차단·오류 focus와 유효한 값의 정확한 payload를 검사했다. 독립 소스 검토가 통과했다. 브라우저 응답은 명시적 fixture interception이며 실제 진단 네트워크나 Go handler 수용 증거로 표기하지 않는다.
+
+초기 programmatic 검사에서는 아직 focus된 주소 편집의 지연 change가 결과 focus 이동 때 발생해 기존 request-owner invalidation으로 돌아갔다. 해당 실패와 event 관측을 보존하고, 편집을 먼저 완료하도록 준비 순서만 고친 동일 harness로 baseline RED와 후보 GREEN을 다시 확인했다. 미완료 편집 상태의 임의 programmatic 제출을 이번 제품 수정으로 해결했다고 주장하지 않는다.
+
+증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/web03-evidence/`에 보존한다. 통합 checkout의 필수 test·race·vet·build·Web syntax와 Chromium 재검증을 통과한 뒤 별도 커밋한다. 새 `frontend/expected-status.browser.cjs`의 browser wrapper·syntax inventory 편입은 D/GATE-02에서 처리하며 현재 자동 포함됐다고 표시하지 않는다.
