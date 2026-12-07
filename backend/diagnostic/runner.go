@@ -450,14 +450,15 @@ func (r *Runner) runChecker(runCtx context.Context, timeout time.Duration, targe
 	if target.Kind == KindTraceroute {
 		checkCtx = withAttemptTimeout(workerCtx, timeout)
 	} else {
-		// The window is one timeout per sample, so a sample that runs long only
-		// spends its own share instead of consuming the window the later samples
-		// need. Admission sizes the request deadline for the same product.
+		// Keep the aggregate target envelope separate from each sample's
+		// deadline. Admission sizes the report budget for this same product.
 		checkCtx, cancelCheck = context.WithTimeout(workerCtx, timeout*time.Duration(samples))
 	}
 	started := time.Now().UTC()
 	result := Result{}
 	completedAt := time.Time{}
+	completionCtx := checkCtx
+	cancelSample := func() {}
 	defer func() {
 		if completedAt.IsZero() {
 			completedAt = time.Now()
@@ -465,7 +466,8 @@ func (r *Runner) runChecker(runCtx context.Context, timeout time.Duration, targe
 		if recover() != nil {
 			result = Result{Kind: target.Kind, Status: StatusUnreachable, StartedAt: started, LatencyMS: time.Since(started).Milliseconds(), ErrorCode: "checker_panic", Message: "checker execution failed"}
 		}
-		outcome, publish := terminal.complete(result, checkCtx, completedAt)
+		outcome, publish := terminal.complete(result, completionCtx, completedAt)
+		cancelSample()
 		cancelCheck()
 		stopSupervisorCancel()
 		cancelWorker()
@@ -476,16 +478,44 @@ func (r *Runner) runChecker(runCtx context.Context, timeout time.Duration, targe
 	}()
 	var observations []sampleObservation
 	for i := 0; i < samples; i++ {
-		// Each sample runs inside the remaining share of the window sized for
-		// samples x timeout, so a sample that runs out of window reports its own
-		// error rather than silently distorting the distribution.
-		sample := r.checkers[target.Kind].Check(checkCtx, target)
-		observations = append(observations, observationFromResult(sample))
+		completedAt = time.Time{}
+		sample, observed := func() (Result, bool) {
+			sampleCtx := checkCtx
+			if samples > 1 {
+				sampleCtx, cancelSample = context.WithTimeout(checkCtx, timeout)
+			}
+			// Recovery must see the active child before cleanup cancels it.
+			completionCtx = sampleCtx
+			sampleStarted := time.Now().UTC()
+			// A skipped invocation is not a failed observation. Recheck the
+			// actual child immediately before dispatch, including cancellation
+			// whose AfterFunc has not propagated to the worker yet.
+			if sampleCtx.Err() != nil || terminal.parentCtx.Err() != nil ||
+				r.supervisor.ctx.Err() != nil || deadlineReached(sampleCtx, sampleStarted) {
+				completedAt = sampleStarted
+				return executionResult(target, "timeout", started), false
+			}
+			sample := r.checkers[target.Kind].Check(sampleCtx, target)
+			completedAt = time.Now()
+			// Arbitrate before cancelling the child for cleanup: a callback
+			// that returns healthy at/after its deadline is a failed sample.
+			if samples > 1 && deadlineReached(sampleCtx, completedAt) &&
+				(sample.ErrorCode != "timeout" || sample.Status != StatusUnreachable) {
+				sample = executionResult(target, "timeout", sampleStarted)
+			}
+			return sample, true
+		}()
+		completionCtx = checkCtx
+		cancelSample()
 		result = sample
+		if !observed {
+			break
+		}
+		observations = append(observations, observationFromResult(sample))
 	}
 	// A panic mid-loop unwinds to the deferred recovery: partial observations
 	// would misrepresent distribution confidence, so no aggregate is computed.
-	if len(observations) > 1 {
+	if samples > 1 && len(observations) > 0 {
 		stats := computeSampleStats(observations)
 		// The aggregate travels as the registered detail block, not as private
 		// state, so every client reads the same keys.
@@ -493,8 +523,12 @@ func (r *Runner) runChecker(runCtx context.Context, timeout time.Duration, targe
 			result.Details = map[string]any{}
 		}
 		result.Details[ResultDetailSampleStats] = stats.DetailValue()
+		// Each completed sample has already been deadline-arbitrated. In
+		// particular the last child's timeout may equal the target cutoff;
+		// that does not erase completed observations while the report is live.
+		// Parent/report/supervisor cancellation still wins in complete.
+		completionCtx = workerCtx
 	}
-	completedAt = time.Now()
 }
 
 func executionResult(target Target, code string, started time.Time) Result {
