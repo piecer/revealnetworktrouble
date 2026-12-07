@@ -251,7 +251,7 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 |---|---|---|
 | A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
 | B — API-01 / API-02 / PROTO-01 | 완료 | API-01 `8fae347`, API-02 `8b1e843`, PROTO-01 `5d06f24`; 통합 gate·커밋 bytes 확인 |
-| C — Web 입력/표시/focus / Android inset | 항목별 통합 진행 중 | WEB-03 통합 검증 중; 다른 Web 항목과 Android host/device 판정은 분리 |
+| C — Web 입력/표시/focus / Android inset | 항목별 통합 진행 중 | WEB-03 `40a37bd`; WEB-02 진행 중; 독립 AND-01 통합 검증 중, device 판정 별도 |
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
 | F — 선택 기능 / 추가 측정 | 보류 | 별도 필요성·범위 승인 전 구현하지 않음 |
@@ -321,3 +321,17 @@ native jsdom `requestSubmit()` 및 실제 Chromium의 버튼·Enter·편집 완�
 초기 programmatic 검사에서는 아직 focus된 주소 편집의 지연 change가 결과 focus 이동 때 발생해 기존 request-owner invalidation으로 돌아갔다. 해당 실패와 event 관측을 보존하고, 편집을 먼저 완료하도록 준비 순서만 고친 동일 harness로 baseline RED와 후보 GREEN을 다시 확인했다. 미완료 편집 상태의 임의 programmatic 제출을 이번 제품 수정으로 해결했다고 주장하지 않는다.
 
 증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/web03-evidence/`에 보존한다. 통합 checkout의 필수 test·race·vet·build·Web syntax와 Chromium 재검증을 통과한 뒤 별도 커밋한다. 새 `frontend/expected-status.browser.cjs`의 browser wrapper·syntax inventory 편입은 D/GATE-02에서 처리하며 현재 자동 포함됐다고 표시하지 않는다.
+
+2026-12-08 통합 결과: `40a37bd3167dfc3cc0d5bfe367bdf96d296060d9`로 커밋했다. 통합 canonical gate와 Chromium 재검증이 통과했고, 커밋의 경로·blob이 검토 후보와 일치한다. 푸시는 수행하지 않았다.
+
+### C / AND-01 — root safe inset과 보고서 도착 위치
+
+2026-12-08: 실제 root ScrollView의 원래 padding을 inflation 직후 한 번 캡처하고, system bars/display cutout의 방향별 최대 inset을 더한다. 반복 dispatch는 누적되지 않고 줄어들거나 제거된 inset도 반영한다. 내부 폼 spacing은 그대로 두고 IME inset은 포함하지 않는다. insets는 소비하지 않고 반환하며 기존 window fitting 정책을 opt-out이나 별도 강제 전환으로 바꾸지 않았다.
+
+독립 검토에서 기존 보고서 자동 스크롤이 새 root top padding을 고려하지 않는 결함을 발견했다. 변경하지 않은 최대 producer fixture를 no-network RequestCoordinator로 실제 READY 게시해 양 variant에서 첫 overview 내용이 안전 영역 위로 올라가는 RED를 확인했다. 충분히 긴 보고서로 bottom clamping이 오류를 가리지 않음을 단언한 뒤, 게시된 reveal callback이 실행될 때의 root padding과 기존 report spacing을 모두 빼도록 수정했다. focus·owner·generation 검사는 유지했다. 초기 폼 전용 GREEN을 이 보고서 경계의 수용 증거로 대체하지 않았다.
+
+최종 소스의 Robolectric 검사는 실제 Activity inflation, framework inset dispatch, 비대칭·반복·변경·제거, portrait/landscape의 form control·scroll bounds와 READY 보고서 첫 내용을 검사한다. IME 검사는 별도의 synthetic viewport resize이며 실제 키보드가 아니다. API 26 검사는 attachment 전 legacy dispatch다. 초기 attachment 요청의 실제 전달과 descendant 수신은 별도로 단언하지 않았고, 기기 navigation mode·cutout·keyboard·큰 글꼴 공유 수용은 여전히 남아 있다.
+
+격리 최종 후보의 `make android-check`와 독립 재검토가 통과했다. 여기에는 host native/unit/lint와 debug·minified unsigned release APK 빌드가 포함되며 기기 설치·서명 배포를 뜻하지 않는다. Web의 WEB-03 → WEB-02 → WEB-04 순서는 유지하면서 파일이 겹치지 않는 Android 항목을 별도 통합한다. 통합 checkout에서도 필수 gate를 새로 통과한 경우에만 커밋한다.
+
+증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/and01-evidence/`의 원래 inset RED, 최초 GREEN, 독립 검토 FAIL, report-reveal RED/GREEN, 최종 source·XML·APK receipt에 보존한다. 실행은 부모가 수행했고 reviewer는 source와 보존된 기록만 검토했다. 테스트 주석의 no-network 범위 정정도 최종 검증 source에 포함한다.
