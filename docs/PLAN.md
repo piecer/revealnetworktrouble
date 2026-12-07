@@ -250,7 +250,7 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 | 단계 | 실행 상태 | 커밋/검증 기록 |
 |---|---|---|
 | A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
-| B — API-01 / API-02 / PROTO-01 | 항목별 통합 진행 중 | API-01 `8fae347`; API-02 통합 gate 대기; PROTO-01 진행 중 |
+| B — API-01 / API-02 / PROTO-01 | 항목별 통합 진행 중 | API-01 `8fae347`, API-02 `8b1e843`; PROTO-01 격리 검증 완료, 통합 gate 대기 |
 | C — Web 입력/표시/focus / Android inset | 대기 | host/browser 검증과 device 검증을 분리 |
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
@@ -295,3 +295,17 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 실제 API handler → runner → TCPChecker → serializer 응답을 변형 없이 보존해 기존 스키마, Web, Android debug/release strict parser에서 검사했다. source-bound 전체 test·race·vet·build와 새 독립 검토가 통과했다. Android 검증은 Robolectric이며 실기기 수용은 별도다. 통합 checkout의 필수 gate를 다시 통과한 경우에만 이 항목을 별도 커밋한다.
 
 증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/api02-evidence/`에 보존한다. 반복 Android 실행이 덮어쓰는 live test-results 경로 대신 canonical launcher가 보관한 exact-hash XML에 수용 receipt를 연결했다. 기존 RED와 초기 replay harness 오류는 성공 기록으로 덮어쓰지 않았다.
+
+2026-12-08 통합 결과: `8b1e843b72697da1278c23a765e8d38e14281f2a`로 커밋했다. 통합 필수 gate와 실제 응답 bytes의 양 client 검증을 통과했으며, 커밋 경로·blob 일치를 확인했다. 푸시는 수행하지 않았다.
+
+### B / PROTO-01 — 서비스 인사말 호환성과 framing 경계
+
+2026-12-08: Go와 Android의 IMAP OK/PREAUTH atom을 ASCII case-insensitive하게 판정하되 정확한 구분자를 유지했다. SMTP의 bare `220` 최종 행을 수용하고, SSH 1.99의 첫 식별문은 CRLF/LF를 구별해 실제 끝 문자를 포함한 길이를 검사한다. SSH 2.0의 기존 CRLF·preamble 지원은 유지하며 다른 protocol이나 Android HTTP의 framing을 LF 허용으로 풀지 않았다. unsupported/malformed SSH 식별문에서는 다음 식별문으로 계속 탐색하지 않는다.
+
+공통 입력 corpus를 실제 Go ServiceChecker → Runner → analysis → API serializer와 Android loopback/TLS → local transport → serializer → ReportParser에 연결했다. 추가 부정 대조군에서 Go가 NUL이나 행 중간 CR을 포함한 인사말을 정상으로 수용하는 문제를 재현해 공유 reader에서 거부했다. 양쪽의 크기·행 수·전체 예산·deadline/cancel, application-level client greeting write 없음, certificate/hostname 거부와 server-greeting-only 확인 범위를 유지했다. 이 유한 corpus 검증을 모든 RFC 문자 규약의 동치성으로 확대하지 않는다.
+
+실제 Go handler bytes는 변형 없이 base64로 보존해 Web 및 Android 양 variant의 strict parser에서 검사했다. 지원하지 않는 인증 완료 scope를 넣은 변형은 거부한다. 저장소의 공통 local-transport corpus 검사는 항상 실행되며, 별도의 Go-wire 재생 검사는 `CHECKNETWORK_GREETING_WIRE_CORPUS`를 제공한 경우 실행한다. 환경변수가 없으면 명시적인 assumption skip이고, 이번 수용 실행에는 manifest를 제공했다.
+
+격리 후보의 `make test test-race vet build web-test-syntax`, `make android-check`와 독립 소스 검토가 통과했다. Android에는 host native/unit/lint 및 debug·minified unsigned release APK 빌드가 포함되며 기기 설치·서명 배포 수용은 아니다. 실제 실행은 부모가 수행했고 reviewer는 source와 보존된 실행 증거만 검토했다. 통합 checkout에서도 필수 gate를 새로 통과한 경우에만 단계 커밋을 생성한다.
+
+초기 전체 검증의 jsdom 누락은 기존 lock과 일치하는 공유 의존성을 변경 없이 연결해 복구했다. TLS 부정 검사의 Conscrypt certificate alert 표현 차이는 test-only 관측기를 좁게 수정하고 다른 오류·timeout을 거부하는 대조군을 유지했다. 실패 로그와 원래 RED는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/proto01-evidence/`에 후속 GREEN·source/통합 receipt와 구분해 보존한다. hosted CI, 외부 서비스 또는 Android 실기기 검증을 수행했다고 표시하지 않는다.

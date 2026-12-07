@@ -128,14 +128,18 @@ func (c ServiceChecker) Check(ctx context.Context, target Target) Result {
 func verifyServerGreeting(reader io.Reader, kind Kind) error {
 	switch kind {
 	case KindSSH:
-		return readServiceGreeting(reader, func(line []byte, index int) (bool, bool) {
+		return readServiceGreeting(reader, kind, func(line []byte, index int) (bool, bool) {
 			if strings.HasPrefix(string(line), "SSH-") {
-				return len(line) <= 255 && strings.HasPrefix(string(line), "SSH-2.0-"), true
+				valid := sshGreetingIdentification(line, index)
+				return valid, valid
 			}
 			return false, index < 7
 		})
 	case KindSMTP, KindSubmission, KindSMTPS:
-		return readServiceGreeting(reader, func(line []byte, _ int) (bool, bool) {
+		return readServiceGreeting(reader, kind, func(line []byte, _ int) (bool, bool) {
+			if string(line) == "220\r\n" {
+				return true, true
+			}
 			if len(line) < 6 || string(line[:3]) != "220" {
 				return false, false
 			}
@@ -149,13 +153,13 @@ func verifyServerGreeting(reader io.Reader, kind Kind) error {
 			}
 		})
 	case KindIMAP, KindIMAPS:
-		return readServiceGreeting(reader, func(line []byte, _ int) (bool, bool) {
-			valid := greetingPrefixWithDelimiter(line, "* OK") || greetingPrefixWithDelimiter(line, "* PREAUTH")
+		return readServiceGreeting(reader, kind, func(line []byte, _ int) (bool, bool) {
+			valid := greetingPrefixWithDelimiter(line, "* OK", true) || greetingPrefixWithDelimiter(line, "* PREAUTH", true)
 			return valid, valid
 		})
 	case KindPOP3, KindPOP3S:
-		return readServiceGreeting(reader, func(line []byte, _ int) (bool, bool) {
-			valid := greetingPrefixWithDelimiter(line, "+OK")
+		return readServiceGreeting(reader, kind, func(line []byte, _ int) (bool, bool) {
+			valid := greetingPrefixWithDelimiter(line, "+OK", false)
 			return valid, valid
 		})
 	default:
@@ -163,14 +167,48 @@ func verifyServerGreeting(reader io.Reader, kind Kind) error {
 	}
 }
 
-func greetingPrefixWithDelimiter(line []byte, prefix string) bool {
-	if !strings.HasPrefix(string(line), prefix) || len(line) < len(prefix)+2 {
+func sshGreetingIdentification(line []byte, index int) bool {
+	// The limit counts the actual wire ending, whether CRLF or compatibility LF.
+	if len(line) > 255 {
 		return false
+	}
+	text := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+	if strings.HasPrefix(text, "SSH-2.0-") {
+		text = text[len("SSH-2.0-"):]
+	} else if index == 0 && strings.HasPrefix(text, "SSH-1.99-") {
+		text = text[len("SSH-1.99-"):]
+	} else {
+		return false
+	}
+	// Match Android's nonempty printable-ASCII software and optional comment.
+	if text == "" || text[0] == ' ' {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < ' ' || text[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+func greetingPrefixWithDelimiter(line []byte, prefix string, foldASCII bool) bool {
+	if len(line) < len(prefix)+2 {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		value := line[i]
+		if foldASCII && value >= 'a' && value <= 'z' {
+			value -= 'a' - 'A'
+		}
+		if value != prefix[i] {
+			return false
+		}
 	}
 	return line[len(prefix)] == ' ' || (line[len(prefix)] == '\r' && line[len(prefix)+1] == '\n')
 }
 
-func readServiceGreeting(reader io.Reader, accept func([]byte, int) (done, valid bool)) error {
+func readServiceGreeting(reader io.Reader, kind Kind, accept func([]byte, int) (done, valid bool)) error {
 	line := make([]byte, 0, serviceGreetingLineLimit)
 	total := 0
 	lineIndex := 0
@@ -179,11 +217,18 @@ func readServiceGreeting(reader io.Reader, accept func([]byte, int) (done, valid
 		n, err := reader.Read(one[:])
 		if n > 0 {
 			total++
-			line = append(line, one[0])
-			if len(line) > serviceGreetingLineLimit || (one[0] == '\n' && (len(line) < 2 || line[len(line)-2] != '\r')) {
+			if one[0] == 0 || (len(line) > 0 && line[len(line)-1] == '\r' && one[0] != '\n') {
 				return errServiceGreetingUnverified
 			}
-			if len(line) >= 2 && line[len(line)-2] == '\r' && line[len(line)-1] == '\n' {
+			line = append(line, one[0])
+			if len(line) > serviceGreetingLineLimit {
+				return errServiceGreetingUnverified
+			}
+			if one[0] == '\n' {
+				if (len(line) < 2 || line[len(line)-2] != '\r') &&
+					(kind != KindSSH || lineIndex != 0 || !strings.HasPrefix(string(line), "SSH-1.99-")) {
+					return errServiceGreetingUnverified
+				}
 				done, valid := accept(line, lineIndex)
 				if !valid {
 					return errServiceGreetingUnverified

@@ -22,6 +22,50 @@ public final class LocalProbeGreetingTest {
             JSONObject r=greeting(kind,text);assertEquals("healthy",r.getString("status"));assertEquals("server_greeting",r.getJSONObject("details").getString("verification_scope"));
         }
     }
+    @Test public void sshCompatibilityFramingKeepsExactWireBounds() throws Exception {
+        String prefix="SSH-1.99-";
+        for(String ending:new String[]{"\r\n","\n"}) {
+            for(String text:new String[]{prefix+"owned comment"+ending,prefix+"x".repeat(255-prefix.length()-ending.length())+ending}) {
+                JSONObject r=greeting(CheckKind.SSH,text);
+                assertEquals("healthy",r.getString("status"));
+                assertEquals("server_greeting",r.getJSONObject("details").getString("verification_scope"));
+            }
+            String oversized=prefix+"x".repeat(256-prefix.length()-ending.length())+ending;
+            assertEquals("degraded",greeting(CheckKind.SSH,oversized).getString("status"));
+        }
+    }
+    @Test public void sshCompatibilityRejectsMalformedOrUnsupportedIdentification() throws Exception {
+        for(String text:new String[]{"SSH-1.0-owned\r\n","SSH-1.99-\r\n","SSH-2.0-\r\n",
+                "SSH-1.99-owned\u0000SECRET\r\n","SSH-2.0-owned\u0000SECRET\r\n",
+                "notice\r\nSSH-1.99-owned\r\n","SSH-2.0-owned\n"}) {
+            JSONObject r=greeting(CheckKind.SSH,text);
+            assertEquals("degraded",r.getString("status"));
+            assertEquals("service_greeting_unverified",r.getString("error_code"));
+            assertFalse(r.has("details"));
+        }
+    }
+    @Test public void imapGreetingAtomsAreAsciiCaseInsensitive() throws Exception {
+        for(String text:new String[]{"* ok ready\r\n","* PreAuth ready\r\n"}) {
+            JSONObject r=greeting(CheckKind.IMAP,text);
+            assertEquals("healthy",r.getString("status"));
+            assertEquals("server_greeting",r.getJSONObject("details").getString("verification_scope"));
+        }
+        for(String text:new String[]{"* okay rejected\r\n","* preauthenticated rejected\r\n","* bye rejected\r\n"}) {
+            assertEquals("degraded",greeting(CheckKind.IMAP,text).getString("status"));
+        }
+    }
+    @Test public void smtpBareTerminalReplyIsAcceptedWithoutRelaxingFraming() throws Exception {
+        for(CheckKind kind:new CheckKind[]{CheckKind.SMTP,CheckKind.SUBMISSION}) {
+            for(String text:new String[]{"220\r\n","220-mail.example ready\r\n220\r\n"}) {
+                JSONObject r=greeting(kind,text);
+                assertEquals("healthy",r.getString("status"));
+                assertEquals("server_greeting",r.getJSONObject("details").getString("verification_scope"));
+            }
+            for(String text:new String[]{"220\n","2200\r\n","220-mail.example ready\r\n221\r\n"}) {
+                assertEquals("degraded",greeting(kind,text).getString("status"));
+            }
+        }
+    }
     @Test public void negativesFramingAndBudgetsNeverClaimServiceHealth() throws Exception {
         for(String text:new String[]{"220 SECRET\n","221 SECRET\r\n","220-wait\r\n221 SECRET\r\n","220 "+"X".repeat(507)+"\r\n","220-"+"X".repeat(506)+"\r\n".repeat(1)+("220-"+"X".repeat(506)+"\r\n").repeat(7)+"220 OK\r\n"}) {
             JSONObject r=greeting(CheckKind.SMTP,text);assertEquals("degraded",r.getString("status"));assertEquals("service_greeting_unverified",r.getString("error_code"));assertFalse(r.has("details"));

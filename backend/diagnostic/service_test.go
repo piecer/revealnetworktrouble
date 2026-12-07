@@ -64,6 +64,48 @@ func TestServiceCheckerVerifiesSSHGreeting(t *testing.T) {
 	}
 }
 
+func TestServiceCheckerSSHCompatibilityFraming(t *testing.T) {
+	const prefix = "SSH-1.99-"
+	for _, ending := range []struct{ name, value string }{{"crlf", "\r\n"}, {"lf", "\n"}} {
+		for _, test := range []struct {
+			name, payload string
+			healthy       bool
+		}{
+			{"short", prefix + "owned comment" + ending.value, true},
+			{"exact", prefix + strings.Repeat("x", 255-len(prefix)-len(ending.value)) + ending.value, true},
+			{"over", prefix + strings.Repeat("x", 256-len(prefix)-len(ending.value)) + ending.value, false},
+		} {
+			t.Run(ending.name+"/"+test.name, func(t *testing.T) {
+				address := runGreetingServer(t, []byte(test.payload))
+				got := (ServiceChecker{ServiceKind: KindSSH, DefaultPort: 22}).Check(context.Background(), Target{Kind: KindSSH, Address: address})
+				if (got.Status == StatusHealthy) != test.healthy {
+					t.Fatalf("greeting bytes=%d result=%+v", len(test.payload), got)
+				}
+				if test.healthy && got.Details["verification_scope"] != "server_greeting" {
+					t.Fatalf("greeting overclaimed its scope: %+v", got)
+				}
+			})
+		}
+	}
+	for _, test := range []struct{ name, payload string }{
+		{"old_version", "SSH-1.0-owned\r\n"},
+		{"compat_without_software", "SSH-1.99-\r\n"},
+		{"modern_without_software", "SSH-2.0-\r\n"},
+		{"compat_null", "SSH-1.99-owned\x00SECRET\r\n"},
+		{"modern_null", "SSH-2.0-owned\x00SECRET\r\n"},
+		{"compat_preline", "notice\r\nSSH-1.99-owned\r\n"},
+		{"modern_bare_lf", "SSH-2.0-owned\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			address := runGreetingServer(t, []byte(test.payload))
+			got := (ServiceChecker{ServiceKind: KindSSH, DefaultPort: 22}).Check(context.Background(), Target{Kind: KindSSH, Address: address})
+			if got.Status != StatusDegraded || got.ErrorCode != ResultErrorServiceGreetingUnverified || len(got.Details) != 0 {
+				t.Fatalf("malformed/unsupported identification was admitted: %+v", got)
+			}
+		})
+	}
+}
+
 func TestServiceCheckerVerifiesSMTPGreeting(t *testing.T) {
 	for _, kind := range []Kind{KindSMTP, KindSubmission} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -76,8 +118,20 @@ func TestServiceCheckerVerifiesSMTPGreeting(t *testing.T) {
 	}
 }
 
+func TestServiceCheckerVerifiesSMTPBareTerminal(t *testing.T) {
+	for _, kind := range []Kind{KindSMTP, KindSubmission} {
+		for _, greeting := range []string{"220\r\n", "220-mail.example ready\r\n220\r\n"} {
+			address := runGreetingServer(t, []byte(greeting))
+			result := (ServiceChecker{ServiceKind: kind, DefaultPort: 25}).Check(context.Background(), Target{Kind: kind, Address: address})
+			if result.Status != StatusHealthy || result.Details["verification_scope"] != "server_greeting" {
+				t.Errorf("kind=%s greeting=%q result=%+v", kind, greeting, result)
+			}
+		}
+	}
+}
+
 func TestServiceCheckerVerifiesIMAPGreeting(t *testing.T) {
-	for _, greeting := range []string{"* OK ready\r\n", "* PREAUTH ready\r\n"} {
+	for _, greeting := range []string{"* OK ready\r\n", "* PREAUTH ready\r\n", "* ok ready\r\n", "* PreAuth ready\r\n"} {
 		address := runGreetingServer(t, []byte(greeting))
 		result := (ServiceChecker{ServiceKind: KindIMAP, DefaultPort: 143}).Check(context.Background(), Target{Kind: KindIMAP, Address: address})
 		if result.Status != StatusHealthy || result.Details["verification_scope"] != "server_greeting" {
