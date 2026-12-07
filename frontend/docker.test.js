@@ -141,3 +141,11 @@ test('release verifier exports two tagless Web archives and validates them offli
     assert.ok(script.includes(asset), `release verifier must require and byte-check ${asset}`);
   }
 });
+
+test('release Web probes use the nginx HTTP client with failure and time bounds', async () => {
+  const script = await readFile(new URL('../scripts/verify-release.sh', import.meta.url), 'utf8');
+  assert.ok(script.includes('docker exec "$web_container_id" curl --fail --silent --show-error --connect-timeout 1 --max-time 2 --output /dev/null http://127.0.0.1/'));
+  assert.ok(script.includes('docker exec "$web_container_id" curl --fail --silent --show-error --connect-timeout 2 --max-time 5 "http://127.0.0.1/$asset"'));
+  assert.doesNotMatch(script, /docker exec "\$web_container_id" wget/);
+  assert.ok(script.includes('docker exec "$api_smoke_container_id" wget -qO- http://127.0.0.1:8080/readyz'), 'the separate Alpine API health command must remain supported');
+});

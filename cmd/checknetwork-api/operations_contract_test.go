@@ -339,8 +339,17 @@ func TestComposeRuntimeContract(t *testing.T) {
 	if strings.Count(compose, "restart: unless-stopped") != 2 {
 		t.Errorf("restart count=%d", strings.Count(compose, "restart: unless-stopped"))
 	}
-	if strings.Count(compose, `wget", "--no-verbose", "--tries=1", "--spider"`) != 2 {
-		t.Errorf("health commands must be exec-form wget --spider: %s", compose)
+	resolved, err := resolveComposeConfig(compose, nil, []string{"standalone-web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAPI := []string{"CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/readyz"}
+	wantWeb := []string{"CMD", "curl", "--fail", "--silent", "--show-error", "--connect-timeout", "1", "--max-time", "2", "--output", "/dev/null", "http://127.0.0.1/"}
+	if !reflect.DeepEqual(resolved["api"].Healthcheck, wantAPI) {
+		t.Errorf("API Alpine health command changed: %q", resolved["api"].Healthcheck)
+	}
+	if !reflect.DeepEqual(resolved["web"].Healthcheck, wantWeb) {
+		t.Errorf("Web health must use the pinned nginx curl with bounded HTTP failure handling: %q", resolved["web"].Healthcheck)
 	}
 	if strings.Contains(compose, "Authorization") || strings.Contains(compose, "Bearer ") {
 		t.Errorf("healthcheck must not carry credentials: %s", compose)
