@@ -799,11 +799,9 @@ func mustSupervisor(t *testing.T, capacity int) *CheckerSupervisor {
 	return s
 }
 
-// A sampled target must get a window that can hold every sample. The runner
-// comment claims admission sizes the deadline for samples x timeout, so the
-// window is the contract: a sample that starts after the window is exhausted
-// records a budget artifact, not an observation, and the aggregate then claims
-// statistical confidence over data the request could not have observed.
+// The target envelope holds all samples, but no individual call may spend
+// that whole envelope. Three 80ms observations exceed one 200ms timeout while
+// remaining inside the unchanged 600ms aggregate window.
 func TestSampledTargetWindowCanHoldEverySample(t *testing.T) {
 	supervisor := mustSupervisor(t, 1)
 	timeout := 200 * time.Millisecond
@@ -812,27 +810,35 @@ func TestSampledTargetWindowCanHoldEverySample(t *testing.T) {
 	checker := checkerFunc{kind: KindTCP, fn: func(ctx context.Context, target Target) Result {
 		deadline, ok := ctx.Deadline()
 		if !ok {
-			t.Fatalf("sampled checker context has no deadline")
+			t.Error("sampled checker context has no deadline")
 		}
 		remaining = append(remaining, time.Until(deadline))
+		select {
+		case <-time.After(80 * time.Millisecond):
+		case <-ctx.Done():
+			return baseResult(target.Kind, target.Address, time.Now(), ctx.Err())
+		}
 		return Result{Kind: KindTCP, Status: StatusHealthy}
 	}}
 	req := Request{TimeoutMS: int(timeout.Milliseconds()), Targets: []Target{{Kind: KindTCP, Address: "127.0.0.1:9", Samples: samples}}}
-	if _, err := NewRunnerWithSupervisor(supervisor, checker).Run(context.Background(), req); err != nil {
+	report, err := NewRunnerWithSupervisor(supervisor, checker).Run(context.Background(), req)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(remaining) != samples {
 		t.Fatalf("samples observed=%d, want %d", len(remaining), samples)
 	}
-	// Tolerance is the microsecond cost of reaching the checker. It is two
-	// orders of magnitude below the failure being detected, so the gate still
-	// reports a window that cannot hold the samples it is supposed to cover.
-	const measurementTolerance = 10 * time.Millisecond
 	for i, window := range remaining {
-		want := timeout * (time.Duration(samples) - time.Duration(i)) - measurementTolerance
-		if window < want {
-			t.Fatalf("sample %d window=%s, want at least %s (samples x timeout)", i, window, want)
+		if window <= 0 || window > timeout {
+			t.Errorf("sample %d window=%s, want live child deadline <=%s", i, window, timeout)
 		}
+	}
+	stats, ok := typedSampleStatsBlock(report.Results[0].Details)
+	if !ok || stats.Count != samples || stats.Successes != samples || report.Results[0].ErrorCode != "" {
+		t.Fatalf("aggregate envelope did not hold all observations: %+v", report.Results[0])
+	}
+	if got := RequestBudget(req); got != timeout*time.Duration(samples)+RequestBudgetGrace {
+		t.Fatalf("aggregate report budget changed: %s", got)
 	}
 }
 

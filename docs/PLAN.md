@@ -250,7 +250,7 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 | 단계 | 실행 상태 | 커밋/검증 기록 |
 |---|---|---|
 | A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
-| B — API-01 / API-02 / PROTO-01 | 항목별 통합 진행 중 | API-01 통합 gate 대기; API-02 독립 후보 검증 완료; PROTO-01 진행 중 |
+| B — API-01 / API-02 / PROTO-01 | 항목별 통합 진행 중 | API-01 `8fae347`; API-02 통합 gate 대기; PROTO-01 진행 중 |
 | C — Web 입력/표시/focus / Android inset | 대기 | host/browser 검증과 device 검증을 분리 |
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
@@ -283,3 +283,15 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 실제 handler → runner → checker → analysis → serializer 회귀와 공통 fixture freshness를 확인했다. fixture는 원래 redirect-limit TTFB 변경만 반영하며 스키마를 완화하지 않았다. 실제 응답 bytes를 base64로 보존해 Web 및 Android debug/release의 strict parser로 재생했고, 누락된 단계가 0으로 생성되지 않는지도 확인했다. Android 증거는 invocation-owned corpus를 사용하는 Robolectric 검사이지 실기기 네트워크 수용이 아니다.
 
 격리 후보의 `make test test-race vet build`, focused race, 양 client parity와 새 독립 소스 검토가 통과했다. 통합 checkout에서도 필수 gate를 다시 통과한 뒤에만 API-01 단계 커밋을 생성한다. 증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/api01-evidence/`에 원래 RED와 구분해 보존한다. API-02 및 PROTO-01 수정은 이 항목에 섞지 않는다.
+
+2026-12-08 통합 결과: `8fae347fae057fb6f4b80da1ae35dc5394170f48`로 커밋했다. 통합 test·race·vet·build·Web syntax gate가 통과했고, 커밋 경로와 blob hash가 검토 후보와 일치한다. 푸시는 수행하지 않았다.
+
+### B / API-02 — 샘플별 시간과 실제 관측 보존
+
+2026-12-08: 반복 진단의 전체 target/report 예산은 유지하고 각 실제 호출에는 별도의 sample deadline을 적용했다. 이미 취소되거나 만료된 호출을 시작하지 않으며, 호출하지 않은 항목을 실패 표본으로 계산하지 않는다. 앞선 관측과 마지막 sample의 timeout은 합법적인 sample_stats로 보존한다. 실제 호출이 단일 관측에 그친 경우도 기존 계약 안에서 표현한다.
+
+독립 검토에서 추가로 발견한 sample deadline 이후 panic의 오분류는 첫 호출과 중간 호출에서 RED로 재현했다. recovery는 cleanup 취소 전에 활성 child의 deadline을 판정한다. 제한시간 이전 panic은 checker_panic으로 남기고, panic 이후 부분 집계나 추가 호출을 만들지 않는다. parent·report·supervisor의 종료 우선순위와 실제 checker 반환 전까지의 lease 점유를 유지했다. unsampled/traceroute 및 RequestBudget 계약은 변경하지 않았다.
+
+실제 API handler → runner → TCPChecker → serializer 응답을 변형 없이 보존해 기존 스키마, Web, Android debug/release strict parser에서 검사했다. source-bound 전체 test·race·vet·build와 새 독립 검토가 통과했다. Android 검증은 Robolectric이며 실기기 수용은 별도다. 통합 checkout의 필수 gate를 다시 통과한 경우에만 이 항목을 별도 커밋한다.
+
+증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/api02-evidence/`에 보존한다. 반복 Android 실행이 덮어쓰는 live test-results 경로 대신 canonical launcher가 보관한 exact-hash XML에 수용 receipt를 연결했다. 기존 RED와 초기 replay harness 오류는 성공 기록으로 덮어쓰지 않았다.
