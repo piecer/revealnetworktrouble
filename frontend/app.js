@@ -17,6 +17,8 @@ function langFor(doc) {
 }
 
 const IP_LABEL_STORAGE_KEY = 'checknetwork.ip-labels.v1';
+const IP_LABEL_SAVE_FAILED = '라벨 저장에 실패했습니다. 기존 저장 데이터와 입력은 유지됩니다. 브라우저 저장 공간과 권한을 확인한 후 다시 시도해 주세요.';
+const IP_LABEL_PRESENTATION_FAILED = '라벨은 저장했지만 화면 갱신에 실패했습니다. 다른 화면으로 이동한 후 돌아오거나 새로고침해 주세요.';
 export const LABEL_FILE = 1024 * 1024;
 export const LABEL_RECORDS = 500;
 export const LABEL_PAGE = 100;
@@ -154,6 +156,7 @@ export const SERVER_GREETING_SCOPE = 'Expected server-first greeting observed; c
 export const MAX_DOCUMENT_ELEMENTS = 1200;
 const FINDING_ACCORDIONS = new WeakMap();
 const LABEL_ROOT_OWNERS = new WeakMap();
+const LABEL_EDITOR_OWNERS = new WeakMap();
 const TARGET_FILTER_OWNERS = new WeakMap();
 const CONTEXT_VIEW_OWNERS = new WeakMap();
 
@@ -795,6 +798,14 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   let ipLabelRenderLimited = false;
   let ipLabels = new Map();
   let ipLabelLoadStatus = { invalid: 0, omitted: 0 };
+  // Unsaved fields belong to this app, never to the authoritative mapping Map.
+  // Keys are existing canonical IPs only; raw fields obey LABEL/NOTE code-point bounds.
+  const ipLabelDrafts = new Map();
+  let ipLabelEditRetryBusy = false;
+  let ipLabelImport = null; // At most one admitted File, its generation and busy flag.
+  const labelEditor = doc.querySelector('#ip-labels-view');
+  LABEL_EDITOR_OWNERS.set(labelEditor, labelInstance);
+  const ownsLabelEditor = () => activeInstance && !lifecycle.signal.aborted && LABEL_EDITOR_OWNERS.get(labelEditor) === labelInstance;
 
   const scheduleIPLabelRender = scheduleLabelRender;
   function announceTargets(message) {
@@ -909,23 +920,75 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   }
 
   function loadIPLabels() {
+    let stored;
+    try { stored = win.localStorage.getItem(IP_LABEL_STORAGE_KEY); }
+    catch { return { labels: new Map(), invalid: 0, omitted: 0, readFailed: true }; }
+    let normalized;
     try {
-      const rows = JSON.parse(win.localStorage.getItem(IP_LABEL_STORAGE_KEY) || '[]');
-      const normalized = normalizeIPLabelRows(rows);
-      win.localStorage.setItem(IP_LABEL_STORAGE_KEY, JSON.stringify([...normalized.labels.values()]));
-      return normalized;
+      const rows = JSON.parse(stored || '[]');
+      normalized = normalizeIPLabelRows(rows);
     } catch (_) {
-      try { win.localStorage.setItem(IP_LABEL_STORAGE_KEY, '[]'); } catch { /* Storage can be disabled. */ }
-      return { labels: new Map(), invalid: 1, omitted: 0 };
+      normalized = { labels: new Map(), invalid: 1, omitted: 0 };
     }
+    // A failed normalization write does not make the successfully read data invalid.
+    try { win.localStorage.setItem(IP_LABEL_STORAGE_KEY, JSON.stringify([...normalized.labels.values()])); }
+    catch { return { ...normalized, storageFailed: true }; }
+    return normalized;
   }
 
-  function saveIPLabels() {
-    try { win.localStorage.setItem(IP_LABEL_STORAGE_KEY, JSON.stringify([...ipLabels.values()])); } catch (_) { /* Keep the in-memory table usable when browser storage is unavailable. */ }
+  function saveIPLabels(candidate) {
+    if (!ownsLabelEditor()) return false;
+    try { win.localStorage.setItem(IP_LABEL_STORAGE_KEY, JSON.stringify([...candidate.values()])); }
+    catch { return false; }
+    // Native Storage either commits the complete value or throws without changing it.
+    // Publish the isolated candidate only after that durable-success boundary.
+    ipLabels = candidate;
+    // A later deliberate deletion must never be resurrected by an old draft.
+    for (const ip of ipLabelDrafts.keys()) if (!candidate.has(ip)) ipLabelDrafts.delete(ip);
+    return true;
   }
 
+  function syncIPLabelRetryControls() {
+    if (!ownsLabelEditor()) return;
+    doc.querySelector('#ip-label-edit-retry').disabled = !ipLabelDrafts.size || ipLabelEditRetryBusy;
+    doc.querySelector('#ip-label-import-retry').disabled = !ipLabelImport || ipLabelImport.busy;
+  }
+
+  function restoreIPLabelRetryFocus(button, restore) {
+    if (!restore || !ownsLabelEditor() || activeView !== 'ip-labels') return;
+    if (doc.activeElement !== button && doc.activeElement !== doc.body) return;
+    const target = button.disabled ? doc.querySelector('#ip-label-title') : button;
+    if (target !== button) target.tabIndex = -1;
+    target.focus();
+  }
+
+  function clearIPLabelDraftField(ip, field) {
+    const draft = ipLabelDrafts.get(ip);
+    if (!draft) return;
+    delete draft[field];
+    if (!Object.keys(draft).length) ipLabelDrafts.delete(ip);
+  }
+
+  function releaseIPLabelImport() {
+    // A superseded text() may still settle, but its closure need not retain File.
+    if (ipLabelImport) ipLabelImport.file = null;
+    ipLabelImport = null;
+  }
+
+  function presentIPLabelMutation(present) {
+    // A renderer exception after setItem is a display failure, not a rollback.
+    try { syncIPLabelRetryControls(); present(); refreshRenderedLabels(); return false; }
+    catch { return true; }
+  }
 
   function upsertIPLabels(rows, { manual = false } = {}) {
+    if (!ownsLabelEditor()) return { imported: 0, invalid: [], omitted: 0, reason: 'storage' };
+    // Never build an edit on an empty fallback when the persisted keyset was unreadable.
+    if (ipLabelLoadStatus.readFailed) {
+      const loaded = loadIPLabels();
+      if (loaded.readFailed) return { imported: 0, invalid: [], omitted: 0, reason: 'storage' };
+      ipLabels = loaded.labels; ipLabelLoadStatus = loaded;
+    }
     if (manual) {
       const row = rows[0] || {}; const ip = canonicalIPAddress(row.ip);
       const rawLabel = String(row.label ?? '').trim(); const rawNote = String(row.note ?? '').trim();
@@ -936,24 +999,28 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     // cannot be discarded just because 500 new keys sort ahead of it.
     const incoming = normalizeIPLabelRows(rows, rows.length);
     const combined = new Map(ipLabels);
+    const replaced = [];
     let imported = 0;
     incoming.labels.forEach((mapping, key) => {
       if (!combined.has(key) && combined.size >= LABEL_RECORDS) return;
-      combined.set(key, mapping); imported++;
+      combined.set(key, mapping); replaced.push(key); imported++;
     });
     const capacityOmitted = incoming.labels.size - imported;
-    ipLabels = new Map([...combined].sort(([left], [right]) => compareCanonicalIP(left, right)));
-    saveIPLabels();
-    renderIPLabelTable();
-    refreshRenderedLabels();
-    return { imported, invalid: Array.from({ length: incoming.invalid }, () => 'invalid'), omitted: incoming.omitted + capacityOmitted };
+    const candidate = new Map([...combined].sort(([left], [right]) => compareCanonicalIP(left, right)));
+    const invalid = Array.from({ length: incoming.invalid }, () => 'invalid');
+    if (!saveIPLabels(candidate)) return { imported: 0, invalid: [], omitted: 0, reason: 'storage' };
+    // Manual/graph saves and accepted import rows explicitly replace whole rows.
+    for (const ip of replaced) ipLabelDrafts.delete(ip);
+    const presentationFailed = presentIPLabelMutation(() => renderIPLabelTable());
+    return { imported, invalid, omitted: incoming.omitted + capacityOmitted, presentationFailed };
   }
 
   function makeIPLabelRow(ownerDocument, row) {
+    const draft = ipLabelDrafts.get(row.ip);
     const tr = ownerDocument.createElement('tr'); tr.dataset.ip = row.ip;
     const addressCell = ownerDocument.createElement('td'); const code = ownerDocument.createElement('code'); code.textContent = row.ip; addressCell.append(code);
-    const labelCell = ownerDocument.createElement('td'); const label = ownerDocument.createElement('input'); label.dataset.field = 'label'; label.value = row.label; label.maxLength = LABEL; label.setAttribute('aria-label', `${row.ip} 표시 라벨`); labelCell.append(label);
-    const noteCell = ownerDocument.createElement('td'); const note = ownerDocument.createElement('input'); note.dataset.field = 'note'; note.value = row.note; note.maxLength = NOTE; note.setAttribute('aria-label', `${row.ip} 설명`); noteCell.append(note);
+    const labelCell = ownerDocument.createElement('td'); const label = ownerDocument.createElement('input'); label.dataset.field = 'label'; label.value = draft?.label ?? row.label; label.maxLength = LABEL; label.setAttribute('aria-label', `${row.ip} 표시 라벨`); labelCell.append(label);
+    const noteCell = ownerDocument.createElement('td'); const note = ownerDocument.createElement('input'); note.dataset.field = 'note'; note.value = draft?.note ?? row.note; note.maxLength = NOTE; note.setAttribute('aria-label', `${row.ip} 설명`); noteCell.append(note);
     const actionCell = ownerDocument.createElement('td'); const remove = ownerDocument.createElement('button'); remove.type = 'button'; remove.className = 'mapping-delete'; remove.textContent = '삭제'; actionCell.append(remove);
     tr.append(addressCell, labelCell, noteCell, actionCell);
     return tr;
@@ -978,7 +1045,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   }
 
   function renderIPLabelTable({ focusIndex } = {}) {
-    if (!activeInstance) return;
+    if (!ownsLabelEditor()) return;
     if (activeView !== 'ip-labels') { unmountIPLabelTable(); return; }
     const root = doc.querySelector('#ip-label-rows'); if (!root) return;
     const rows = [...ipLabels.values()];
@@ -987,7 +1054,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     const generation = ipLabelRenderGeneration;
     const token = { instance: labelInstance, generation };
     LABEL_ROOT_OWNERS.set(root, token);
-    const ownsRender = () => activeInstance && !lifecycle.signal.aborted && generation === ipLabelRenderGeneration && LABEL_ROOT_OWNERS.get(root) === token;
+    const ownsRender = () => ownsLabelEditor() && generation === ipLabelRenderGeneration && LABEL_ROOT_OWNERS.get(root) === token;
     const view = doc.querySelector('#ip-labels-view');
     if (ipLabelRenderLimited) doc.querySelector('#ip-label-message').textContent = '';
     ipLabelRenderLimited = false;
@@ -1790,58 +1857,149 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   };
   listen(topologyRoot, 'click', event => editTopologyNode(event.target));
   listen(doc.querySelector('#ip-label-form'), 'submit', event => {
-    event.preventDefault(); const ip = doc.querySelector('#ip-label-address').value.trim(); const result = upsertIPLabels([{ ip, label: doc.querySelector('#ip-label-name').value.trim(), note: doc.querySelector('#ip-label-note').value }], { manual: true });
+    event.preventDefault(); if (!ownsLabelEditor()) return;
+    const ip = doc.querySelector('#ip-label-address').value.trim(); const result = upsertIPLabels([{ ip, label: doc.querySelector('#ip-label-name').value.trim(), note: doc.querySelector('#ip-label-note').value }], { manual: true });
     const message = doc.querySelector('#ip-label-message');
-    message.textContent = result.reason === 'characters' ? `표시 라벨은 ${LABEL}자, 설명은 ${NOTE}자 이하여야 합니다.` : result.reason === 'capacity' ? `IP 라벨은 최대 ${LABEL_RECORDS}개까지 저장할 수 있습니다.` : result.imported ? `${ip} 매핑을 저장했습니다.` : '올바른 IPv4/IPv6 주소와 라벨을 입력해 주세요.';
+    message.textContent = result.presentationFailed ? IP_LABEL_PRESENTATION_FAILED : result.reason === 'storage' ? IP_LABEL_SAVE_FAILED : result.reason === 'characters' ? `표시 라벨은 ${LABEL}자, 설명은 ${NOTE}자 이하여야 합니다.` : result.reason === 'capacity' ? `IP 라벨은 최대 ${LABEL_RECORDS}개까지 저장할 수 있습니다.` : result.imported ? `${ip} 매핑을 저장했습니다.` : '올바른 IPv4/IPv6 주소와 라벨을 입력해 주세요.';
     if (result.imported) event.target.reset();
   });
-  listen(doc.querySelector('#ip-label-import'), 'change', async event => {
-    const file = event.target.files?.[0]; if (!file) return; const message = doc.querySelector('#ip-label-message');
-    const generation = ++ipLabelImportGeneration;
-    const ownsImport = () => activeInstance && !lifecycle.signal.aborted && generation === ipLabelImportGeneration;
+  async function importIPLabelFile() {
+    const pending = ipLabelImport;
+    if (!ownsLabelEditor() || !pending || pending.busy) return;
+    const button = doc.querySelector('#ip-label-import-retry'); const restoreFocus = doc.activeElement === button;
+    const message = doc.querySelector('#ip-label-message');
+    const ownsImport = () => ownsLabelEditor() && pending.generation === ipLabelImportGeneration;
+    pending.busy = true;
+    let persisted = false;
     try {
-      if (Number(file.size) > LABEL_FILE) { if (ownsImport()) message.textContent = '파일 크기는 1 MiB 이하여야 합니다.'; return; }
-      const text = await file.text();
+      syncIPLabelRetryControls();
+      const text = await pending.file.text();
       if (!ownsImport()) return;
-      const result = upsertIPLabels(parseIPLabelImport(text, file.name));
+      // Rebuild against the current committed mappings, not the failed candidate.
+      const result = upsertIPLabels(parseIPLabelImport(text, pending.file.name));
+      persisted = result.reason !== 'storage';
       if (!ownsImport()) return;
-      message.textContent = `${result.imported}개 매핑을 가져왔습니다. ${result.invalid.length}개 행은 유효하지 않아 제외했고 ${result.omitted}개 행은 한도를 초과하거나 중복되어 생략했습니다.`;
-    } catch { if (ownsImport()) message.textContent = '파일을 가져오지 못했습니다.'; }
-    finally { if (ownsImport()) event.target.value = ''; }
+      if (!persisted) { message.textContent = IP_LABEL_SAVE_FAILED; return; }
+      releaseIPLabelImport();
+      doc.querySelector('#ip-label-import').value = '';
+      message.textContent = result.presentationFailed ? IP_LABEL_PRESENTATION_FAILED : `${result.imported}개 매핑을 가져왔습니다. ${result.invalid.length}개 행은 유효하지 않아 제외했고 ${result.omitted}개 행은 한도를 초과하거나 중복되어 생략했습니다.`;
+    } catch {
+      if (ownsImport()) {
+        if (persisted) releaseIPLabelImport();
+        message.textContent = persisted ? IP_LABEL_PRESENTATION_FAILED : '파일을 가져오지 못했습니다.';
+      }
+    } finally {
+      pending.busy = false;
+      if (ownsImport()) { syncIPLabelRetryControls(); restoreIPLabelRetryFocus(button, restoreFocus); }
+    }
+  }
+  listen(doc.querySelector('#ip-label-import'), 'change', event => {
+    if (!ownsLabelEditor()) return;
+    const file = event.target.files?.[0];
+    if (file && ipLabelImport?.file === file && ipLabelImport.busy) return;
+    const generation = ++ipLabelImportGeneration;
+    releaseIPLabelImport();
+    syncIPLabelRetryControls();
+    if (!file) return;
+    if (!Number.isFinite(file.size) || file.size < 0 || file.size > LABEL_FILE) {
+      doc.querySelector('#ip-label-message').textContent = '파일 크기는 1 MiB 이하여야 합니다.'; return;
+    }
+    ipLabelImport = { file, generation, busy: false };
+    void importIPLabelFile();
+  });
+  listen(doc.querySelector('#ip-label-import-retry'), 'click', () => { void importIPLabelFile(); });
+  listen(doc.querySelector('#ip-label-edit-retry'), 'click', event => {
+    if (!ownsLabelEditor() || ipLabelEditRetryBusy || !ipLabelDrafts.size) return;
+    const button = event.currentTarget; const restoreFocus = doc.activeElement === button;
+    const message = doc.querySelector('#ip-label-message');
+    ipLabelEditRetryBusy = true;
+    try {
+      syncIPLabelRetryControls();
+      const candidate = new Map(ipLabels);
+      for (const [ip, draft] of ipLabelDrafts) {
+        const mapping = candidate.get(ip);
+        if (!mapping) continue;
+        const updated = { ...mapping };
+        if (Object.hasOwn(draft, 'label')) updated.label = truncateCharacters(draft.label, LABEL);
+        if (Object.hasOwn(draft, 'note')) updated.note = truncateCharacters(draft.note, NOTE);
+        if (updated.label) candidate.set(ip, updated); else candidate.delete(ip);
+      }
+      if (!saveIPLabels(candidate)) { message.textContent = IP_LABEL_SAVE_FAILED; return; }
+      ipLabelDrafts.clear();
+      const presentationFailed = presentIPLabelMutation(() => renderIPLabelTable());
+      message.textContent = presentationFailed ? IP_LABEL_PRESENTATION_FAILED : '보관된 표 편집을 저장했습니다.';
+    } finally {
+      ipLabelEditRetryBusy = false;
+      syncIPLabelRetryControls(); restoreIPLabelRetryFocus(button, restoreFocus);
+    }
   });
   listen(doc.querySelector('#ip-label-rows'), 'change', event => {
-    const row = event.target.closest('tr[data-ip]'); const mapping = row && ipLabels.get(row.dataset.ip); if (!mapping || !event.target.dataset.field) return;
-    const maximum = event.target.dataset.field === 'label' ? LABEL : NOTE; mapping[event.target.dataset.field] = truncateCharacters(event.target.value, maximum); event.target.value = mapping[event.target.dataset.field];
-    if (!mapping.label) { const index = [...row.parentElement.children].indexOf(row); ipLabels.delete(row.dataset.ip); saveIPLabels(); renderIPLabelTable({ focusIndex: index }); return; } saveIPLabels(); refreshRenderedLabels();
+    if (!ownsLabelEditor() || ipLabelEditRetryBusy) return;
+    const row = event.target.closest('tr[data-ip]'); const mapping = row && ipLabels.get(row.dataset.ip);
+    if (!mapping || row.parentElement !== event.currentTarget || !['label', 'note'].includes(event.target.dataset.field)) return;
+    const field = event.target.dataset.field; const maximum = field === 'label' ? LABEL : NOTE;
+    const raw = event.target.value; const message = doc.querySelector('#ip-label-message');
+    // Preserve the import/manual code-point contract and admitted raw whitespace.
+    // Bound UTF-16 size before allocating the code-point array, including for
+    // imported supplementary characters that exceed native maxlength in code units.
+    if (raw.length > 2 * maximum || [...raw].length > maximum) { message.textContent = `표시 라벨은 ${LABEL}자, 설명은 ${NOTE}자 이하여야 합니다.`; return; }
+    const updated = { ...mapping, [field]: truncateCharacters(raw, maximum) };
+    const candidate = new Map(ipLabels);
+    if (updated.label) candidate.set(row.dataset.ip, updated); else candidate.delete(row.dataset.ip);
+    if (!saveIPLabels(candidate)) {
+      if (ipLabelDrafts.has(row.dataset.ip) || ipLabelDrafts.size < LABEL_RECORDS) {
+        ipLabelDrafts.set(row.dataset.ip, { ...ipLabelDrafts.get(row.dataset.ip), [field]: raw });
+      }
+      syncIPLabelRetryControls(); message.textContent = IP_LABEL_SAVE_FAILED; return;
+    }
+    clearIPLabelDraftField(row.dataset.ip, field);
+    const presentationFailed = presentIPLabelMutation(() => {
+      event.target.value = updated[field];
+      if (!updated.label) renderIPLabelTable({ focusIndex: [...row.parentElement.children].indexOf(row) });
+    });
+    message.textContent = presentationFailed ? IP_LABEL_PRESENTATION_FAILED : updated.label ? `${row.dataset.ip} 매핑을 저장했습니다.` : `${row.dataset.ip} 라벨을 삭제했습니다.`;
   });
   listen(doc.querySelector('#ip-label-rows'), 'click', event => {
+    if (!ownsLabelEditor() || ipLabelEditRetryBusy) return;
     if (!event.target.classList.contains('mapping-delete')) return; const row = event.target.closest('tr[data-ip]');
-    if (row) { const index = [...row.parentElement.children].indexOf(row); ipLabels.delete(row.dataset.ip); saveIPLabels(); renderIPLabelTable({ focusIndex: index }); refreshRenderedLabels(); }
+    if (!row || row.parentElement !== event.currentTarget || !ipLabels.has(row.dataset.ip)) return;
+    const candidate = new Map(ipLabels); candidate.delete(row.dataset.ip);
+    const message = doc.querySelector('#ip-label-message');
+    if (!saveIPLabels(candidate)) { message.textContent = IP_LABEL_SAVE_FAILED; return; }
+    const presentationFailed = presentIPLabelMutation(() => renderIPLabelTable({ focusIndex: [...row.parentElement.children].indexOf(row) }));
+    message.textContent = presentationFailed ? IP_LABEL_PRESENTATION_FAILED : `${row.dataset.ip} 라벨을 삭제했습니다.`;
   });
-  listen(doc.querySelector('#ip-label-prev'), 'click', () => { if (ipLabelPage > 0) { ipLabelPage--; renderIPLabelTable(); } });
-  listen(doc.querySelector('#ip-label-next'), 'click', event => { if (!event.currentTarget.disabled) { ipLabelPage++; renderIPLabelTable(); } });
+  listen(doc.querySelector('#ip-label-prev'), 'click', () => { if (ownsLabelEditor() && ipLabelPage > 0) { ipLabelPage--; renderIPLabelTable(); } });
+  listen(doc.querySelector('#ip-label-next'), 'click', event => { if (ownsLabelEditor() && !event.currentTarget.disabled) { ipLabelPage++; renderIPLabelTable(); } });
   listen(doc.querySelector('#topology-label-address'), 'change', event => {
+    if (!ownsLabelEditor()) return;
     resetTopologyLabelEditorToIP();
     const ip = event.target.value.trim();
     if (isIPAddress(ip)) populateTopologyLabelEditor(ip);
   });
   listen(doc.querySelector('#topology-label-form'), 'submit', event => {
     event.preventDefault();
+    if (!ownsLabelEditor()) return;
     const label = doc.querySelector('#topology-label-name').value.trim();
     const note = doc.querySelector('#topology-label-note').value.trim();
     const message = doc.querySelector('#topology-label-message');
     const ip = doc.querySelector('#topology-label-address').value.trim();
     const result = upsertIPLabels([{ ip, label, note }], { manual: true });
-    if (!result.imported) { message.textContent = result.reason === 'characters' ? `표시 라벨은 ${LABEL}자, 설명은 ${NOTE}자 이하여야 합니다.` : result.reason === 'capacity' ? `IP 라벨은 최대 ${LABEL_RECORDS}개까지 저장할 수 있습니다.` : '올바른 IPv4/IPv6 주소와 라벨을 입력해 주세요.'; message.className = 'mapping-message failure'; return; }
-    message.textContent = `${ip} 라벨을 저장하고 토폴로지에 반영했습니다.`; message.className = 'mapping-message healthy'; doc.querySelector('#topology-label-delete').hidden = false;
+    if (!result.imported) { message.textContent = result.reason === 'storage' ? IP_LABEL_SAVE_FAILED : result.reason === 'characters' ? `표시 라벨은 ${LABEL}자, 설명은 ${NOTE}자 이하여야 합니다.` : result.reason === 'capacity' ? `IP 라벨은 최대 ${LABEL_RECORDS}개까지 저장할 수 있습니다.` : '올바른 IPv4/IPv6 주소와 라벨을 입력해 주세요.'; message.className = 'mapping-message failure'; return; }
+    message.textContent = result.presentationFailed ? IP_LABEL_PRESENTATION_FAILED : `${ip} 라벨을 저장하고 토폴로지에 반영했습니다.`; message.className = result.presentationFailed ? 'mapping-message' : 'mapping-message healthy'; doc.querySelector('#topology-label-delete').hidden = false;
   });
   listen(doc.querySelector('#topology-label-delete'), 'click', () => {
+    if (!ownsLabelEditor()) return;
     const subject = doc.querySelector('#topology-label-address').value.trim();
-    const removed = ipLabels.delete(canonicalIPAddress(subject));
+    const candidate = new Map(ipLabels); const removed = candidate.delete(canonicalIPAddress(subject));
     if (!removed) return;
-    saveIPLabels(); renderIPLabelTable();
-    refreshRenderedLabels(); doc.querySelector('#topology-label-name').value = ''; doc.querySelector('#topology-label-note').value = ''; doc.querySelector('#topology-label-delete').hidden = true;
-    const message = doc.querySelector('#topology-label-message'); message.textContent = `${subject} 라벨을 삭제했습니다.`; message.className = 'mapping-message healthy';
+    const message = doc.querySelector('#topology-label-message');
+    if (!saveIPLabels(candidate)) { message.textContent = IP_LABEL_SAVE_FAILED; message.className = 'mapping-message failure'; return; }
+    const presentationFailed = presentIPLabelMutation(() => {
+      doc.querySelector('#topology-label-name').value = ''; doc.querySelector('#topology-label-note').value = ''; doc.querySelector('#topology-label-delete').hidden = true;
+      renderIPLabelTable();
+    });
+    message.textContent = presentationFailed ? IP_LABEL_PRESENTATION_FAILED : `${subject} 라벨을 삭제했습니다.`; message.className = presentationFailed ? 'mapping-message' : 'mapping-message healthy';
   });
 
   // IP 공통 구간: 여러 주소를 family별로 그룹화해 모든 주소가 공유하는 가장 긴
@@ -1971,7 +2129,10 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     disposeTopologyRender('beforeunload', true);
   });
   const labelMessage = doc.querySelector('#ip-label-message');
-  if (ipLabelLoadStatus.invalid || ipLabelLoadStatus.omitted) labelMessage.textContent = `저장된 라벨을 정리했습니다. ${ipLabelLoadStatus.invalid}개는 유효하지 않아 제외했고 ${ipLabelLoadStatus.omitted}개는 중복 또는 한도 초과로 생략했습니다.`;
+  if (ipLabelLoadStatus.readFailed) labelMessage.textContent = '저장된 라벨 읽기에 실패했습니다. 기존 저장 데이터는 변경하지 않았습니다. 브라우저 저장 권한을 확인한 후 다시 시도해 주세요.';
+  else if (ipLabelLoadStatus.storageFailed) labelMessage.textContent = '라벨 정리 결과 저장에 실패했습니다. 기존 저장 데이터는 유지됩니다.';
+  else if (ipLabelLoadStatus.invalid || ipLabelLoadStatus.omitted) labelMessage.textContent = `저장된 라벨을 정리했습니다. ${ipLabelLoadStatus.invalid}개는 유효하지 않아 제외했고 ${ipLabelLoadStatus.omitted}개는 중복 또는 한도 초과로 생략했습니다.`;
+  syncIPLabelRetryControls();
   renderIPLabelTable(); switchView(viewFromHash(win.location.hash), { focus: true });
   } catch (error) {
     destroy();
@@ -1981,6 +2142,9 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   function destroy() {
     if (!activeInstance) return false;
     contextController.destroy(); contextView?.destroy(); contextView = null;
+    ipLabelDrafts.clear(); releaseIPLabelImport(); ipLabelEditRetryBusy = false;
+    syncIPLabelRetryControls();
+    if (LABEL_EDITOR_OWNERS.get(labelEditor) === labelInstance) LABEL_EDITOR_OWNERS.delete(labelEditor);
     activeInstance = false;
     ipLabelImportGeneration++;
     lifecycle.abort('destroy');

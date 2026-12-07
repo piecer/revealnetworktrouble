@@ -155,7 +155,7 @@ google.com</textarea></label>
       <section class="panel" aria-labelledby="ip-label-title">
         <div class="section-head">
           <div><p class="step">IP / LABEL MAPPING</p><h2 id="ip-label-title">IP 라벨 관리</h2></div>
-          <div class="native-import"><label for="ip-label-import">CSV 또는 JSON 가져오기</label><input id="ip-label-import" class="native-file-input" type="file" accept=".csv,.json,text/csv,application/json"></div>
+          <div class="native-import"><label for="ip-label-import">CSV 또는 JSON 가져오기</label><input id="ip-label-import" class="native-file-input" type="file" accept=".csv,.json,text/csv,application/json"><button id="ip-label-import-retry" class="secondary" type="button" aria-describedby="ip-label-message" disabled>선택한 파일 다시 가져오기</button></div>
         </div>
         <p class="section-description">IP에 장비명이나 지점명을 연결하면 토폴로지에서 라벨을 먼저 표시합니다. 데이터는 이 브라우저에 저장되며 CSV는 <code>ip,label,note</code>, JSON은 배열 또는 IP-라벨 객체 형식을 지원합니다.</p>
         <form id="ip-label-form" class="ip-label-form">
@@ -165,6 +165,7 @@ google.com</textarea></label>
           <button class="primary" type="submit">매핑 추가</button>
         </form>
         <p id="ip-label-message" class="mapping-message" role="status"></p>
+        <button id="ip-label-edit-retry" class="secondary" type="button" aria-describedby="ip-label-message" disabled>저장하지 못한 표 편집 다시 저장</button>
         <div class="mapping-table-wrap">
           <table class="mapping-table">
             <caption class="sr-only">저장된 IP 주소 라벨과 설명</caption>

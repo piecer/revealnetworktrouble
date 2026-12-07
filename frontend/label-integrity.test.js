@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
-import { createApp, LABEL_PAGE, MAX_DOCUMENT_ELEMENTS } from './app.js';
+import { createApp, LABEL, NOTE, LABEL_FILE, LABEL_PAGE, MAX_DOCUMENT_ELEMENTS } from './app.js';
 
 const markup = await readFile(new URL('./index.html', import.meta.url), 'utf8');
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => body });
 function setup(fetchImpl = async () => response('{}', 400), options = {}) {
-  const { url = 'https://ui.example.test/#diagnostics', configureWindow, ...appOptions } = options;
-  const dom = new JSDOM(markup, { url });
+  const { url = 'https://ui.example.test/#diagnostics', storageQuota, configureWindow, ...appOptions } = options;
+  const dom = new JSDOM(markup, { url, ...(storageQuota === undefined ? {} : { storageQuota }) });
   configureWindow?.(dom.window);
   const app = createApp({ document: dom.window.document, window: dom.window, fetchImpl, ...appOptions });
   return { dom, app, document: dom.window.document };
@@ -21,6 +21,342 @@ function labelRows(count, offset = 0) {
   });
 }
 function drain(queue) { while (queue.length) queue.shift()(); }
+
+test('native Storage quota preserves valid labels when optional-note normalization grows', async t => {
+  const key = 'checknetwork.ip-labels.v1';
+  const original = JSON.stringify([{ ip: '8.8.8.8', label: 'Existing alias' }]);
+  const normalized = JSON.stringify([{ ip: '8.8.8.8', label: 'Existing alias', note: '' }]);
+  for (const writable of [false, true]) await t.test(writable ? 'exact normalized fit' : 'only original bytes fit', () => {
+    const queue = [];
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels',
+      storageQuota: key.length + (writable ? normalized.length : original.length),
+      scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) { win.localStorage.setItem(key, original); }
+    });
+    let reloaded;
+    try {
+      drain(queue);
+      assert.equal(dom.window.localStorage.getItem(key), writable ? normalized : original,
+        'a normalization write failure must never replace valid persisted bytes with []');
+      assert.equal(document.querySelector('#ip-label-rows [data-field="label"]').value, 'Existing alias');
+      assert.equal(document.querySelector('#ip-label-rows [data-field="note"]').value, '');
+      const message = document.querySelector('#ip-label-message').textContent;
+      if (!writable) { assert.match(message, /저장.*실패/); assert.doesNotMatch(message, /정리했습니다|유효하지 않아/); }
+      else assert.equal(message, '');
+      app.destroy();
+      reloaded = createApp({ document, window: dom.window, scheduleLabelRender(callback) { queue.push(callback); return callback; } });
+      drain(queue);
+      assert.equal(document.querySelector('#ip-label-rows [data-field="label"]').value, 'Existing alias');
+      assert.equal(dom.window.localStorage.getItem(key), writable ? normalized : original);
+    } finally { app.destroy(); reloaded?.destroy(); dom.window.close(); }
+  });
+});
+
+test('native Storage quota keeps manual label saves pending until durable success', async t => {
+  const key = 'checknetwork.ip-labels.v1'; const pressureKey = 'quota-pressure';
+  const existing = [{ ip: '8.8.8.8', label: 'Old alias', note: 'Old note' }];
+  for (const mode of ['first create', 'create', 'update']) await t.test(mode, () => {
+    const before = mode === 'first create' ? [] : existing;
+    const original = JSON.stringify(before); const queue = [];
+    const draft = { ip: mode === 'update' ? '8.8.8.8' : '9.9.9.9', label: 'New larger alias', note: 'New larger note' };
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels',
+      storageQuota: key.length + original.length + pressureKey.length + 4096,
+      scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) { win.localStorage.setItem(key, original); win.localStorage.setItem(pressureKey, 'x'.repeat(4096)); }
+    });
+    let reloaded;
+    try {
+      drain(queue);
+      const form = document.querySelector('#ip-label-form');
+      for (const [id, value] of [['address', draft.ip], ['name', draft.label], ['note', draft.note]]) document.querySelector(`#ip-label-${id}`).value = value;
+      form.requestSubmit(); drain(queue);
+      assert.equal(dom.window.localStorage.getItem(key), original);
+      assert.equal(dom.window.localStorage.getItem(pressureKey), 'x'.repeat(4096));
+      assert.match(document.querySelector('#ip-label-message').textContent, /저장.*실패/);
+      assert.doesNotMatch(document.querySelector('#ip-label-message').textContent, /저장했습니다/);
+      for (const [id, value] of [['address', draft.ip], ['name', draft.label], ['note', draft.note]]) assert.equal(document.querySelector(`#ip-label-${id}`).value, value);
+      document.querySelector('[data-view-link="diagnostics"]').click();
+      document.querySelector('[data-view-link="ip-labels"]').click(); drain(queue);
+      assert.deepEqual([...document.querySelectorAll('#ip-label-rows tr[data-ip]')].map(row => ({
+        ip: row.dataset.ip, label: row.querySelector('[data-field="label"]').value, note: row.querySelector('[data-field="note"]').value
+      })), before, 'rerender must use committed memory, not the failed candidate');
+      const reload = setup(undefined, { url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+        configureWindow(win) { win.localStorage.setItem(key, dom.window.localStorage.getItem(key)); } });
+      try { drain(queue); assert.deepEqual(JSON.parse(reload.dom.window.localStorage.getItem(key)), before); }
+      finally { reload.app.destroy(); reload.dom.window.close(); }
+      dom.window.localStorage.removeItem(pressureKey);
+      form.requestSubmit(); drain(queue);
+      const expected = mode === 'create' ? [...before, draft] : [draft];
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), expected);
+      assert.match(document.querySelector('#ip-label-message').textContent, /저장했습니다/);
+      assert.equal(document.querySelector('#ip-label-name').value, '');
+      app.destroy();
+      reloaded = createApp({ document, window: dom.window, scheduleLabelRender(callback) { queue.push(callback); return callback; } });
+      drain(queue);
+      assert.deepEqual([...document.querySelectorAll('#ip-label-rows tr[data-ip]')].map(row => row.querySelector('[data-field="label"]').value), expected.map(row => row.label));
+    } finally { app.destroy(); reloaded?.destroy(); dom.window.close(); }
+  });
+});
+
+test('native Storage quota preserves table edit drafts without mutating committed rows', async t => {
+  const key = 'checknetwork.ip-labels.v1'; const pressureKey = 'quota-pressure';
+  for (const field of ['label', 'note']) await t.test(field, () => {
+    const before = labelRows(2); const original = JSON.stringify(before); const queue = [];
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels',
+      storageQuota: key.length + original.length + pressureKey.length + 4096,
+      scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) { win.localStorage.setItem(key, original); win.localStorage.setItem(pressureKey, 'x'.repeat(4096)); }
+    });
+    let reloaded;
+    try {
+      drain(queue);
+      const row = document.querySelector('#ip-label-rows tr[data-ip]');
+      const input = row.querySelector(`[data-field="${field}"]`); const draft = '  larger pending edit  ';
+      input.value = draft;
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); drain(queue);
+      assert.equal(dom.window.localStorage.getItem(key), original);
+      assert.equal(input.value, draft, 'failed edits must not be trimmed or discarded');
+      assert.equal(input.isConnected, true);
+      assert.match(document.querySelector('#ip-label-message').textContent, /저장.*실패/);
+      const address = document.querySelector('#topology-label-address'); address.value = before[0].ip;
+      address.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      assert.equal(document.querySelector(`#topology-label-${field === 'label' ? 'name' : 'note'}`).value, before[0][field], 'other consumers see only committed values');
+      dom.window.localStorage.removeItem(pressureKey);
+      const other = document.querySelectorAll('#ip-label-rows tr[data-ip]')[1].querySelector('[data-field="note"]');
+      other.value = 'unrelated successful edit'; other.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      const intermediate = [before[0], { ...before[1], note: other.value }];
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), intermediate, 'a later write must not leak a failed row mutation');
+      assert.equal(input.value, draft);
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); drain(queue);
+      const expected = [{ ...before[0], [field]: draft.trim() }, intermediate[1]];
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), expected);
+      assert.equal(input.value, draft.trim());
+      assert.doesNotMatch(document.querySelector('#ip-label-message').textContent, /실패/);
+      app.destroy();
+      reloaded = createApp({ document, window: dom.window, scheduleLabelRender(callback) { queue.push(callback); return callback; } }); drain(queue);
+      assert.equal(document.querySelector(`#ip-label-rows [data-field="${field}"]`).value, draft.trim());
+    } finally { app.destroy(); reloaded?.destroy(); dom.window.close(); }
+  });
+});
+
+test('failed table drafts survive pagination and unrelated committed mutations', async t => {
+  const key = 'checknetwork.ip-labels.v1'; const pressureKey = 'quota-pressure';
+  for (const field of ['label', 'note']) await t.test(field, () => {
+    const before = labelRows(150); const original = JSON.stringify(before); const queue = [];
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels',
+      storageQuota: key.length + original.length + pressureKey.length + 4096,
+      scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) { win.localStorage.setItem(key, original); win.localStorage.setItem(pressureKey, 'x'.repeat(4096)); }
+    });
+    try {
+      drain(queue);
+      const draft = '  retained larger unsaved draft  ';
+      const input = document.querySelector(`#ip-label-rows tr[data-ip="${before[0].ip}"] [data-field="${field}"]`);
+      input.value = draft; input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      assert.equal(dom.window.localStorage.getItem(key), original);
+      assert.equal(document.querySelector('#ip-label-next').disabled, false);
+      document.querySelector('#ip-label-next').click(); drain(queue);
+      document.querySelector('#ip-label-prev').click(); drain(queue);
+      const current = () => document.querySelector(`#ip-label-rows tr[data-ip="${before[0].ip}"] [data-field="${field}"]`);
+      assert.equal(current().value, draft, 'pagination must not erase a failed edit');
+      dom.window.localStorage.removeItem(pressureKey);
+      document.querySelector('#ip-label-address').value = '9.9.9.9';
+      document.querySelector('#ip-label-name').value = 'Unrelated saved alias';
+      document.querySelector('#ip-label-form').requestSubmit(); drain(queue);
+      assert.equal(current().value, draft, 'an unrelated successful save must retain the pending draft');
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)).find(row => row.ip === before[0].ip), before[0]);
+      document.querySelector('[data-view-link="diagnostics"]').click();
+      document.querySelector('[data-view-link="ip-labels"]').click(); drain(queue);
+      assert.equal(current().value, draft, 'view remount must retain the pending draft');
+    } finally { app.destroy(); dom.window.close(); }
+  });
+});
+
+test('native Storage quota rejects table deletion when retained normalization still cannot fit', async t => {
+  const key = 'checknetwork.ip-labels.v1'; const pressureKey = 'quota-pressure';
+  for (const mode of ['delete button', 'empty label']) await t.test(mode, () => {
+    const before = labelRows(12).map(({ ip }) => ({ ip, label: 'x' }));
+    const original = JSON.stringify(before); const expected = before.slice(1).map(row => ({ ...row, note: '' }));
+    assert.ok(JSON.stringify(expected).length > original.length, 'even deletion can grow a legacy normalized table');
+    const queue = [];
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels',
+      storageQuota: key.length + original.length + pressureKey.length + 4096,
+      scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) { win.localStorage.setItem(key, original); win.localStorage.setItem(pressureKey, 'x'.repeat(4096)); }
+    });
+    let reloaded;
+    try {
+      drain(queue);
+      const row = document.querySelector('#ip-label-rows tr[data-ip]'); const input = row.querySelector('[data-field="label"]');
+      const message = document.querySelector('#ip-label-message'); message.textContent = '';
+      const remove = () => {
+        if (mode === 'delete button') row.querySelector('.mapping-delete').click();
+        else { input.value = ''; input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); }
+        drain(queue);
+      };
+      remove();
+      assert.equal(dom.window.localStorage.getItem(key), original);
+      assert.equal(row.isConnected, true, 'a failed delete must retain its row and retry action');
+      assert.deepEqual([...document.querySelectorAll('#ip-label-rows tr[data-ip]')].map(row => row.dataset.ip), before.map(row => row.ip));
+      assert.equal(input.value, mode === 'empty label' ? '' : 'x');
+      assert.match(message.textContent, /저장.*실패/);
+      const address = document.querySelector('#topology-label-address'); address.value = before[0].ip;
+      address.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      assert.equal(document.querySelector('#topology-label-name').value, 'x');
+      dom.window.localStorage.removeItem(pressureKey);
+      remove();
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), expected);
+      assert.doesNotMatch(message.textContent, /실패/);
+      assert.equal(document.activeElement?.classList.contains('mapping-delete'), true);
+      app.destroy();
+      reloaded = createApp({ document, window: dom.window, scheduleLabelRender(callback) { queue.push(callback); return callback; } }); drain(queue);
+      assert.deepEqual([...document.querySelectorAll('#ip-label-rows tr[data-ip]')].map(row => row.dataset.ip), expected.map(row => row.ip));
+    } finally { app.destroy(); reloaded?.destroy(); dom.window.close(); }
+  });
+});
+
+test('native Storage quota retains failed import selection for a durable retry', async t => {
+  const key = 'checknetwork.ip-labels.v1'; const pressureKey = 'quota-pressure';
+  for (const format of ['json', 'csv']) await t.test(format, async () => {
+    const before = labelRows(2); const original = JSON.stringify(before); const queue = [];
+    const incoming = [{ ...before[0], label: 'imported edit', note: 'imported note' }, ...labelRows(1, 2)];
+    const text = format === 'json' ? JSON.stringify(incoming) : 'ip,label,note\n' + incoming.map(row => `${row.ip},${row.label},${row.note}`).join('\n');
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels',
+      storageQuota: key.length + original.length + pressureKey.length + 4096,
+      scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) { win.localStorage.setItem(key, original); win.localStorage.setItem(pressureKey, 'x'.repeat(4096)); }
+    });
+    let reloaded;
+    try {
+      drain(queue);
+      const rows = [...document.querySelectorAll('#ip-label-rows tr[data-ip]')];
+      const input = document.querySelector('#ip-label-import');
+      const file = new dom.window.File([text], `labels.${format}`); file.text = async () => text;
+      // jsdom has no native file picker/Blob.text. Model its selection/reset only;
+      // quota enforcement and persistence remain the real native Storage object.
+      let selection = [file]; let resets = 0;
+      Object.defineProperty(input, 'files', { configurable: true, get: () => selection });
+      Object.defineProperty(input, 'value', { configurable: true, get: () => selection.length ? `C:\\fakepath\\${file.name}` : '',
+        set(value) { assert.equal(value, ''); resets++; selection = []; } });
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush(); drain(queue);
+      assert.equal(dom.window.localStorage.getItem(key), original);
+      assert.equal(resets, 0, 'failed import must not clear the file selection');
+      assert.equal(input.files[0], file);
+      assert.match(document.querySelector('#ip-label-message').textContent, /저장.*실패/);
+      assert.doesNotMatch(document.querySelector('#ip-label-message').textContent, /가져왔습니다/);
+      assert.deepEqual([...document.querySelectorAll('#ip-label-rows tr[data-ip]')], rows);
+      const address = document.querySelector('#topology-label-address'); address.value = before[0].ip;
+      address.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      assert.equal(document.querySelector('#topology-label-name').value, before[0].label);
+      dom.window.localStorage.removeItem(pressureKey);
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush(); drain(queue);
+      const expected = [incoming[0], before[1], incoming[1]];
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), expected);
+      assert.equal(resets, 1); assert.equal(input.files.length, 0);
+      assert.match(document.querySelector('#ip-label-message').textContent, /^2개 매핑을 가져왔습니다/);
+      app.destroy();
+      reloaded = createApp({ document, window: dom.window, scheduleLabelRender(callback) { queue.push(callback); return callback; } }); drain(queue);
+      assert.deepEqual([...document.querySelectorAll('#ip-label-rows tr[data-ip]')].map(row => row.querySelector('[data-field="label"]').value), expected.map(row => row.label));
+    } finally { app.destroy(); reloaded?.destroy(); dom.window.close(); }
+  });
+});
+
+test('storage read exceptions never clear unread labels and saving retries a safe load', async t => {
+  const key = 'checknetwork.ip-labels.v1';
+  for (const fault of ['getItem', 'localStorage getter']) await t.test(fault, () => {
+    const before = labelRows(2); const original = JSON.stringify(before); const queue = [];
+    let unavailable = true; let storage; let getItem; const writes = [];
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) {
+        storage = win.localStorage; storage.setItem(key, original); storage.setItem('unrelated', 'keep');
+        getItem = win.Storage.prototype.getItem; const setItem = win.Storage.prototype.setItem;
+        win.Storage.prototype.setItem = function (name, value) { if (this === storage) writes.push(name); return setItem.call(this, name, value); };
+        if (fault === 'getItem') win.Storage.prototype.getItem = function (name) {
+          if (this === storage && unavailable) throw new win.DOMException('blocked read', 'SecurityError');
+          return getItem.call(this, name);
+        };
+        else Object.defineProperty(win, 'localStorage', { configurable: true, get() {
+          if (unavailable) throw new win.DOMException('blocked access', 'SecurityError'); return storage;
+        } });
+      }
+    });
+    try {
+      drain(queue);
+      assert.deepEqual(writes, [], 'an unread value must never be classified as corrupt and rewritten');
+      assert.equal(getItem.call(storage, key), original);
+      assert.match(document.querySelector('#ip-label-message').textContent, /읽.*실패/);
+      const draft = { ip: '8.8.8.8', label: 'new after recovery', note: '' };
+      document.querySelector('#ip-label-address').value = draft.ip; document.querySelector('#ip-label-name').value = draft.label;
+      document.querySelector('#ip-label-form').requestSubmit(); drain(queue);
+      assert.deepEqual(writes, []); assert.equal(getItem.call(storage, key), original);
+      assert.match(document.querySelector('#ip-label-message').textContent, /저장.*실패/);
+      assert.equal(document.querySelector('#ip-label-name').value, draft.label);
+      unavailable = false;
+      document.querySelector('#ip-label-form').requestSubmit(); drain(queue);
+      assert.deepEqual(JSON.parse(storage.getItem(key)), [draft, ...before], 'recovery must merge against previously unread persisted keys in canonical IP order');
+      assert.equal(storage.getItem('unrelated'), 'keep');
+      assert.match(document.querySelector('#ip-label-message').textContent, /저장했습니다/);
+    } finally { app.destroy(); dom.window.close(); }
+  });
+});
+
+test('storage exception controls preserve ordinary shrinking deletes and allow retry', async t => {
+  const key = 'checknetwork.ip-labels.v1';
+  for (const fault of ['setItem', 'localStorage getter']) for (const surface of ['table', 'graph']) await t.test(`${fault} / ${surface}`, () => {
+    const before = labelRows(2); const original = JSON.stringify(before); const queue = [];
+    let blocked = false; let storage;
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) {
+        storage = win.localStorage; storage.setItem(key, original);
+        if (fault === 'setItem') {
+          const setItem = win.Storage.prototype.setItem;
+          win.Storage.prototype.setItem = function (name, value) {
+            if (this === storage && blocked) throw new win.DOMException('blocked write', 'SecurityError');
+            return setItem.call(this, name, value);
+          };
+        } else Object.defineProperty(win, 'localStorage', { configurable: true, get() {
+          if (blocked) throw new win.DOMException('blocked access', 'SecurityError'); return storage;
+        } });
+      }
+    });
+    try {
+      drain(queue);
+      const row = document.querySelector('#ip-label-rows tr[data-ip]');
+      const address = document.querySelector('#topology-label-address'); address.value = before[0].ip;
+      address.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      const button = surface === 'table' ? row.querySelector('.mapping-delete') : document.querySelector('#topology-label-delete');
+      const message = document.querySelector(surface === 'table' ? '#ip-label-message' : '#topology-label-message');
+      blocked = true; button.click(); drain(queue);
+      assert.equal(storage.getItem(key), original); assert.equal(row.isConnected, true);
+      assert.match(message.textContent, /저장.*실패/);
+      assert.equal(document.querySelector('#topology-label-name').value, before[0].label);
+      blocked = false; button.click(); drain(queue);
+      assert.deepEqual(JSON.parse(storage.getItem(key)), before.slice(1));
+      assert.match(message.textContent, /삭제했습니다/);
+    } finally { app.destroy(); dom.window.close(); }
+  });
+});
+
+test('malformed stored-label controls remain distinct from persistence failure', async t => {
+  for (const original of ['{bad json', '{"not":"rows"}']) await t.test(original, () => {
+    const key = 'checknetwork.ip-labels.v1';
+    const { dom, app, document } = setup(undefined, { url: 'https://labels.example/#ip-labels',
+      configureWindow(win) { win.localStorage.setItem(key, original); } });
+    try {
+      assert.equal(dom.window.localStorage.getItem(key), '[]');
+      assert.match(document.querySelector('#ip-label-message').textContent, /1개는 유효하지 않아/);
+      assert.doesNotMatch(document.querySelector('#ip-label-message').textContent, /실패/);
+    } finally { app.destroy(); dom.window.close(); }
+  });
+});
 
 test('label file imports preserve every existing key and account only for incoming omissions', async t => {
   const key = 'checknetwork.ip-labels.v1';
@@ -252,4 +588,321 @@ test('topology textarea ignores blank separators before real-target admission', 
       }
     } finally { app.destroy(); dom.window.close(); }
   });
+});
+
+test('explicit edit retry atomically merges only retained fields into current committed rows', () => {
+  const key = 'checknetwork.ip-labels.v1'; const before = labelRows(150); const queue = [];
+  let blocked = false; let writes = 0;
+  const { dom, app, document } = setup(undefined, {
+    url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+    configureWindow(win) {
+      win.localStorage.setItem(key, JSON.stringify(before));
+      const setItem = win.Storage.prototype.setItem;
+      win.Storage.prototype.setItem = function (name, value) {
+        if (name === key) { writes++; if (blocked) throw new win.DOMException('blocked write', 'SecurityError'); }
+        return setItem.call(this, name, value);
+      };
+    }
+  });
+  try {
+    drain(queue);
+    const retry = document.querySelector('#ip-label-edit-retry');
+    assert.ok(retry); assert.equal(retry.tagName, 'BUTTON'); assert.equal(retry.type, 'button');
+    const input = (index, field) => document.querySelector(`#ip-label-rows tr[data-ip="${before[index].ip}"] [data-field="${field}"]`);
+    const change = (index, field, value) => { input(index, field).value = value; input(index, field).dispatchEvent(new dom.window.Event('change', { bubbles: true })); };
+    blocked = true;
+    change(0, 'label', '  failed label  '); change(0, 'note', '  failed note  '); change(1, 'label', '  other failed label  ');
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), before);
+    const failedWrites = writes; retry.click();
+    assert.equal(writes, failedWrites + 1, 'one transaction covers the whole draft set');
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), before);
+    assert.equal(input(0, 'label').value, '  failed label  ');
+    blocked = false;
+    change(0, 'note', 'new committed note'); // Retire only the note draft, not the label draft.
+    document.querySelector('#ip-label-next').click(); drain(queue);
+    document.querySelector('#ip-label-prev').click(); drain(queue);
+    assert.equal(input(0, 'label').value, '  failed label  ');
+    assert.equal(input(0, 'note').value, 'new committed note');
+    const committed = [...before]; committed[0] = { ...before[0], note: 'new committed note' };
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), committed);
+    const successfulWrites = writes; retry.focus(); retry.click(); drain(queue);
+    assert.equal(writes, successfulWrites + 1);
+    committed[0] = { ...committed[0], label: 'failed label' }; committed[1] = { ...before[1], label: 'other failed label' };
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), committed);
+    assert.equal(input(0, 'label').value, 'failed label');
+    assert.equal(retry.disabled, true);
+    assert.equal(document.activeElement, document.querySelector('#ip-label-title'));
+    assert.ok(document.querySelectorAll('*').length <= MAX_DOCUMENT_ELEMENTS);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('explicit full-row replacement and deletion retire drafts without resurrecting a deleted key', async () => {
+  const key = 'checknetwork.ip-labels.v1'; const before = labelRows(6); const queue = [];
+  let blocked = false;
+  const { dom, app, document } = setup(undefined, {
+    url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+    configureWindow(win) {
+      win.localStorage.setItem(key, JSON.stringify(before));
+      const setItem = win.Storage.prototype.setItem;
+      win.Storage.prototype.setItem = function (name, value) {
+        if (name === key && blocked) throw new win.DOMException('blocked write', 'SecurityError');
+        return setItem.call(this, name, value);
+      };
+    }
+  });
+  try {
+    drain(queue); blocked = true;
+    for (const row of document.querySelectorAll('#ip-label-rows tr[data-ip]')) {
+      const input = row.querySelector('[data-field="label"]'); input.value = '  pending old label  ';
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    }
+    blocked = false;
+    document.querySelector('#ip-label-address').value = before[0].ip;
+    document.querySelector('#ip-label-name').value = 'explicit replacement';
+    document.querySelector('#ip-label-form').requestSubmit(); drain(queue);
+    document.querySelector(`#ip-label-rows tr[data-ip="${before[1].ip}"] .mapping-delete`).click(); drain(queue);
+    const address = document.querySelector('#topology-label-address'); address.value = before[2].ip;
+    address.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    document.querySelector('#topology-label-delete').click(); drain(queue);
+    address.value = before[3].ip; address.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    document.querySelector('#topology-label-name').value = 'explicit graph replacement';
+    document.querySelector('#topology-label-form').requestSubmit(); drain(queue);
+    const imported = { ...before[4], label: 'explicit import replacement' }; const text = JSON.stringify([imported]);
+    const file = new dom.window.File([text], 'replacement.json'); file.text = async () => text;
+    const input = document.querySelector('#ip-label-import'); Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush(); drain(queue);
+    document.querySelector('#ip-label-edit-retry').click(); drain(queue);
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), [
+      { ...before[0], label: 'explicit replacement', note: '' }, { ...before[3], label: 'explicit graph replacement' },
+      imported, { ...before[5], label: 'pending old label' }
+    ]);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('failed table drafts preserve admitted raw whitespace and reject values beyond code-point field bounds', () => {
+  const key = 'checknetwork.ip-labels.v1'; const before = labelRows(1); const queue = [];
+  let blocked = false; let writes = 0;
+  const { dom, app, document } = setup(undefined, {
+    url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+    configureWindow(win) {
+      win.localStorage.setItem(key, JSON.stringify(before));
+      const setItem = win.Storage.prototype.setItem;
+      win.Storage.prototype.setItem = function (name, value) {
+        if (name === key) { writes++; if (blocked) throw new win.DOMException('blocked write', 'SecurityError'); }
+        return setItem.call(this, name, value);
+      };
+    }
+  });
+  try {
+    drain(queue); blocked = true;
+    for (const [field, limit] of [['label', LABEL], ['note', NOTE]]) {
+      const input = document.querySelector(`#ip-label-rows [data-field="${field}"]`);
+      input.value = ' ' + 'x'.repeat(limit - 2) + ' ';
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      const count = writes;
+      input.value = 'y'.repeat(limit + 1); input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      assert.equal(writes, count, 'reject oversized raw drafts before persistence or retention');
+    }
+    document.querySelector('[data-view-link="diagnostics"]').click();
+    document.querySelector('[data-view-link="ip-labels"]').click(); drain(queue);
+    for (const [field, limit] of [['label', LABEL], ['note', NOTE]]) {
+      assert.equal(document.querySelector(`#ip-label-rows [data-field="${field}"]`).value, ' ' + 'x'.repeat(limit - 2) + ' ');
+    }
+    blocked = false; document.querySelector('#ip-label-edit-retry').click(); drain(queue);
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), [{ ...before[0], label: 'x'.repeat(LABEL - 2), note: 'x'.repeat(NOTE - 2) }]);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('imported Unicode table fields retain their code-point contract through save failure and retry', async t => {
+  for (const [field, limit] of [['label', LABEL], ['note', NOTE]]) await t.test(field, async () => {
+    const key = 'checknetwork.ip-labels.v1'; const queue = [];
+    let blocked = false; let refused = 0;
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) {
+        const setItem = win.Storage.prototype.setItem;
+        win.Storage.prototype.setItem = function (name, value) {
+          if (name === key && blocked) { refused++; throw new win.DOMException('blocked write', 'SecurityError'); }
+          return setItem.call(this, name, value);
+        };
+      }
+    });
+    try {
+      const original = { ip: '8.8.8.8', label: 'Imported alias', note: '', [field]: '🙂'.repeat(limit) };
+      const text = JSON.stringify([original]); const file = new dom.window.File([text], 'unicode.json');
+      file.text = async () => text;
+      const input = document.querySelector('#ip-label-import');
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush(); drain(queue);
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), [original]);
+      const selector = `#ip-label-rows [data-field="${field}"]`;
+      const shorter = '🙂'.repeat(limit - 1);
+      document.querySelector(selector).value = shorter;
+      document.querySelector(selector).dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      assert.equal(JSON.parse(dom.window.localStorage.getItem(key))[0][field], shorter, 'editing accepted Unicode must not impose a narrower UTF-16 limit');
+      blocked = true;
+      const draft = '🙂'.repeat(limit - 2);
+      document.querySelector(selector).value = draft;
+      document.querySelector(selector).dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      assert.equal(refused, 1, 'the admitted Unicode edit must reach persistence');
+      assert.match(document.querySelector('#ip-label-message').textContent, /저장.*실패/);
+      assert.equal(JSON.parse(dom.window.localStorage.getItem(key))[0][field], shorter);
+      document.querySelector('[data-view-link="diagnostics"]').click();
+      document.querySelector('[data-view-link="ip-labels"]').click(); drain(queue);
+      assert.equal(document.querySelector(selector).value, draft);
+      assert.equal(document.querySelector('#ip-label-edit-retry').disabled, false);
+      blocked = false; document.querySelector('#ip-label-edit-retry').click(); drain(queue);
+      assert.equal(JSON.parse(dom.window.localStorage.getItem(key))[0][field], draft);
+      assert.equal(document.querySelector('#ip-label-edit-retry').disabled, true);
+    } finally { app.destroy(); dom.window.close(); }
+  });
+});
+
+test('explicit import retry reuses one bounded file without a synthetic change and blocks reentrant reads', async () => {
+  const key = 'checknetwork.ip-labels.v1'; const before = labelRows(1); const queue = [];
+  let blocked = false;
+  const { dom, app, document } = setup(undefined, {
+    url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+    configureWindow(win) {
+      win.localStorage.setItem(key, JSON.stringify(before)); const setItem = win.Storage.prototype.setItem;
+      win.Storage.prototype.setItem = function (name, value) {
+        if (name === key && blocked) throw new win.DOMException('blocked write', 'SecurityError');
+        return setItem.call(this, name, value);
+      };
+    }
+  });
+  try {
+    drain(queue); blocked = true;
+    const input = document.querySelector('#ip-label-import'); const retry = document.querySelector('#ip-label-import-retry');
+    assert.ok(retry); assert.equal(retry.tagName, 'BUTTON'); assert.equal(retry.type, 'button');
+    const incoming = labelRows(1, 1); const text = JSON.stringify(incoming);
+    const file = new dom.window.File([text], 'labels.json');
+    let reads = 0; let release; let changes = 0; let resets = 0; let selection = [file];
+    file.text = () => {
+      reads++;
+      // Dispatch bypasses native disabled-button behavior to exercise the owner lock.
+      retry.dispatchEvent(new dom.window.Event('click'));
+      return reads === 1 ? Promise.resolve(text) : new Promise(resolve => { release = resolve; });
+    };
+    Object.defineProperty(input, 'files', { configurable: true, get: () => selection });
+    Object.defineProperty(input, 'value', { configurable: true, get: () => selection.length ? 'selected' : '', set(value) { assert.equal(value, ''); resets++; selection = []; } });
+    input.addEventListener('change', () => changes++);
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush(); drain(queue);
+    assert.equal(reads, 1); assert.equal(resets, 0); assert.equal(retry.disabled, false);
+    blocked = false; retry.focus(); retry.click(); retry.dispatchEvent(new dom.window.Event('click'));
+    assert.equal(reads, 2); assert.equal(retry.disabled, true);
+    // A save while the retry reads the file must not be overwritten by an old snapshot.
+    document.querySelector('#ip-label-address').value = '9.9.9.9'; document.querySelector('#ip-label-name').value = 'concurrent save';
+    document.querySelector('#ip-label-form').requestSubmit(); drain(queue);
+    release(text); await flush(); drain(queue);
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), [{ ip: '9.9.9.9', label: 'concurrent save', note: '' }, ...before, ...incoming]);
+    assert.equal(reads, 2); assert.equal(changes, 1); assert.equal(resets, 1); assert.equal(retry.disabled, true);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('import replacement and destruction fence pending retry completion and oversized file retention', async t => {
+  for (const action of ['replacement', 'oversized replacement', 'destroy', 'successor']) await t.test(action, async () => {
+    const key = 'checknetwork.ip-labels.v1'; const before = labelRows(1); const queue = [];
+    let blocked = false;
+    const { dom, app, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) {
+        win.localStorage.setItem(key, JSON.stringify(before)); const setItem = win.Storage.prototype.setItem;
+        win.Storage.prototype.setItem = function (name, value) {
+          if (name === key && blocked) throw new win.DOMException('blocked write', 'SecurityError');
+          return setItem.call(this, name, value);
+        };
+      }
+    });
+    let successor;
+    try {
+      drain(queue); blocked = true;
+      const input = document.querySelector('#ip-label-import'); const retry = document.querySelector('#ip-label-import-retry');
+      const staleText = JSON.stringify(labelRows(1, 1)); const stale = new dom.window.File([staleText], 'old.json');
+      let reads = 0; let release; let selection = [stale]; let resets = 0;
+      stale.text = () => ++reads === 1 ? Promise.resolve(staleText) : new Promise(resolve => { release = resolve; });
+      Object.defineProperty(input, 'files', { configurable: true, get: () => selection });
+      Object.defineProperty(input, 'value', { configurable: true, get: () => selection.length ? 'selected' : '', set(value) { assert.equal(value, ''); resets++; selection = []; } });
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush();
+      blocked = false; retry.click(); assert.equal(reads, 2);
+      const fresh = labelRows(1, 2); const freshText = JSON.stringify(fresh);
+      if (action === 'destroy' || action === 'successor') {
+        if (action === 'destroy') app.destroy();
+        successor = createApp({ document, window: dom.window, scheduleLabelRender(callback) { queue.push(callback); return callback; } });
+      } else {
+        const file = new dom.window.File([action === 'replacement' ? freshText : 'x'.repeat(LABEL_FILE + 1)], 'new.json');
+        file.text = async () => { assert.equal(action, 'replacement', 'oversized files are rejected before text()'); return freshText; };
+        selection = [file]; input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush();
+      }
+      drain(queue);
+      const message = document.querySelector('#ip-label-message').textContent; const beforeResets = resets;
+      release(staleText); await flush(); drain(queue);
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), action === 'replacement' ? [...before, ...fresh] : before);
+      assert.equal(document.querySelector('#ip-label-message').textContent, message);
+      assert.equal(resets, beforeResets, 'stale completion must not clear a successor selection');
+      assert.equal(retry.disabled, true);
+    } finally { app.destroy(); successor?.destroy(); dom.window.close(); }
+  });
+});
+
+test('a post-commit render exception reports persisted truth and retires successful import retry state', async () => {
+  const key = 'checknetwork.ip-labels.v1'; const before = labelRows(1); const queue = []; let failRender = false;
+  const { dom, app, document } = setup(undefined, {
+    url: 'https://labels.example/#ip-labels',
+    scheduleLabelRender(callback) { if (failRender) throw new Error('render fault'); queue.push(callback); return callback; },
+    configureWindow(win) { win.localStorage.setItem(key, JSON.stringify(before)); }
+  });
+  try {
+    drain(queue);
+    const incoming = labelRows(1, 1); const text = JSON.stringify(incoming); const file = new dom.window.File([text], 'labels.json'); file.text = async () => text;
+    const input = document.querySelector('#ip-label-import'); let selection = [file]; let resets = 0;
+    Object.defineProperty(input, 'files', { configurable: true, get: () => selection });
+    Object.defineProperty(input, 'value', { configurable: true, get: () => selection.length ? 'selected' : '', set(value) { assert.equal(value, ''); resets++; selection = []; } });
+    failRender = true; input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush();
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), [...before, ...incoming]);
+    assert.equal(resets, 1); assert.equal(document.querySelector('#ip-label-import-retry').disabled, true);
+    assert.match(document.querySelector('#ip-label-message').textContent, /저장.*화면/);
+    assert.doesNotMatch(document.querySelector('#ip-label-message').textContent, /라벨 저장에 실패|파일을 가져오지 못/);
+    failRender = false;
+    document.querySelector('[data-view-link="diagnostics"]').click(); document.querySelector('[data-view-link="ip-labels"]').click(); drain(queue);
+    assert.equal(document.querySelectorAll('#ip-label-rows tr[data-ip]').length, 2);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('failed table drafts and retry controls are retired by their owner only', () => {
+  const key = 'checknetwork.ip-labels.v1'; const before = labelRows(1); const queue = [];
+  let blocked = false;
+  const { dom, app: first, document } = setup(undefined, {
+    url: 'https://labels.example/#ip-labels', scheduleLabelRender(callback) { queue.push(callback); return callback; },
+    configureWindow(win) {
+      win.localStorage.setItem(key, JSON.stringify(before)); const setItem = win.Storage.prototype.setItem;
+      win.Storage.prototype.setItem = function (name, value) {
+        if (name === key && blocked) throw new win.DOMException('blocked write', 'SecurityError');
+        return setItem.call(this, name, value);
+      };
+    }
+  });
+  let second; let third;
+  try {
+    drain(queue); blocked = true;
+    const oldInput = document.querySelector('#ip-label-rows [data-field="label"]'); oldInput.value = 'old owner draft';
+    oldInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    second = createApp({ document, window: dom.window, scheduleLabelRender(callback) { queue.push(callback); return callback; } }); drain(queue);
+    const retry = document.querySelector('#ip-label-edit-retry'); assert.equal(retry.disabled, true);
+    assert.equal(document.querySelector('#ip-label-rows [data-field="label"]').value, before[0].label);
+    const note = document.querySelector('#ip-label-rows [data-field="note"]'); note.value = 'new owner draft';
+    note.dispatchEvent(new dom.window.Event('change', { bubbles: true })); assert.equal(retry.disabled, false);
+    first.destroy(); drain(queue); assert.equal(retry.disabled, false, 'destroying a predecessor must not disable successor actions');
+    blocked = false; oldInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    retry.click(); drain(queue);
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), [{ ...before[0], note: 'new owner draft' }]);
+    blocked = true; const input = document.querySelector('#ip-label-rows [data-field="label"]'); input.value = '';
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    assert.equal(retry.disabled, false);
+    second.destroy(); blocked = false;
+    third = createApp({ document, window: dom.window, scheduleLabelRender(callback) { queue.push(callback); return callback; } }); drain(queue);
+    retry.dispatchEvent(new dom.window.Event('click'));
+    assert.equal(retry.disabled, true);
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(key)), [{ ...before[0], note: 'new owner draft' }]);
+  } finally { first.destroy(); second?.destroy(); third?.destroy(); dom.window.close(); }
 });
