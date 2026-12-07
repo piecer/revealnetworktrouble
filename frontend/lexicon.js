@@ -58,6 +58,10 @@ const KO = Object.freeze({
   'metric.coverage': '커버리지',
   'check_prefix': '검사',
   'toggle.show_panel': '접힌 근거·직접성·한계 보기',
+  'finding_pages.label': '판정 항목 페이지',
+  'finding_pages.previous': '이전 판정 항목',
+  'finding_pages.next': '다음 판정 항목',
+  'finding_pages.status': '판정 항목 {start}–{end} / 전체 {total}개 · {page} / {pages}페이지',
   'interpretation_guide': '판단 기준',
   'coverage_detail': '한계 목록',
 
@@ -129,6 +133,10 @@ const EN = Object.freeze({
   'metric.coverage': 'Coverage',
   'check_prefix': 'Check',
   'toggle.show_panel': 'Show bounded evidence and action',
+  'finding_pages.label': 'Finding pages',
+  'finding_pages.previous': 'Previous findings',
+  'finding_pages.next': 'Next findings',
+  'finding_pages.status': 'Findings {start}–{end} of {total} · page {page} of {pages}',
   'interpretation_guide': 'Interpretation guide',
   'coverage_detail': 'Coverage details',
 

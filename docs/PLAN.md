@@ -85,7 +85,7 @@ P1은 데이터 보존 또는 릴리스/병합 통제에 우선 대응할 항목
 ### WEB-02 — 지원 입력과 최대 보고서의 합성 DOM 예산
 
 - 근거: `frontend/app.js:704-717`, `frontend/app.js:1550-1568`, `frontend/dom.test.js:1742-1762`, `testdata/maximum-analysis-report.json`.
-- 재현: 실제 입력 row를 허용 최대 20개로 채우고 기존 producer 최대 분석 fixture를 전달하면 parser는 수용하지만 presentation이 document 상한을 초과한다. `unsupported_presentation_contract`, report owner 제거, 다운로드 비활성으로 끝난다. 기존 최대-report 검사는 기본 입력폼을 사용해 이 조합을 놓친다.
+- 재현: 실제 입력 row를 허용 최대 20개로 채우고 기존 producer 최대 분석 fixture를 전달하면 parser는 수용하지만 합성 presentation 후보가 document 예산에 들어가지 않아 게시 전에 거부된다. 실제 mounted DOM이 상한을 초과했다는 뜻은 아니다. `unsupported_presentation_contract`, report owner 제거, 다운로드 비활성으로 끝난다. 기존 최대-report 검사는 기본 입력폼을 사용해 이 조합을 놓친다.
 - 수정 계약: 실제 입력폼/다른 mounted 영역을 먼저 예산에 포함하고 finding/evidence 표시를 bounded pagination으로 계획한다. 전역 1,200-element 상한을 올리지 않는다. 현재 owner의 schema-valid 보고서는 표현 용량 부족만으로 폐기하지 않고 제한 상태와 내보내기를 제공한다. malformed/contradictory report는 여전히 fail closed하며 이 예외로 다운로드를 허용하지 않는다.
 - RED/GREEN: 최대 입력폼 × 최대 producer fixture에서 report/export 유지, 모든 finding의 bounded 탐색 가능, evidence panel 전환 및 화면 왕복 후에도 전역 DOM 상한과 owner fencing을 만족한다. 입력 변경·후속 요청·취소 뒤 이전 report export는 계속 금지한다.
 - 예상 변경: `frontend/app.js`, 필요 시 `frontend/state.js`, `frontend/dom.test.js`, 브라우저 수용 회귀. 화면용 축약을 raw report 삭제로 구현하지 않는다.
@@ -251,7 +251,7 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 |---|---|---|
 | A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
 | B — API-01 / API-02 / PROTO-01 | 완료 | API-01 `8fae347`, API-02 `8b1e843`, PROTO-01 `5d06f24`; 통합 gate·커밋 bytes 확인 |
-| C — Web 입력/표시/focus / Android inset | 항목별 통합 진행 중 | WEB-03 `40a37bd`; WEB-02 진행 중; 독립 AND-01 통합 검증 중, device 판정 별도 |
+| C — Web 입력/표시/focus / Android inset | 항목별 통합 진행 중 | WEB-03 `40a37bd`, AND-01 `aff0b0a`; WEB-02 통합 검증 중, WEB-04 회귀 준비; device 판정 별도 |
 | D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
 | F — 선택 기능 / 추가 측정 | 보류 | 별도 필요성·범위 승인 전 구현하지 않음 |
@@ -335,3 +335,19 @@ native jsdom `requestSubmit()` 및 실제 Chromium의 버튼·Enter·편집 완�
 격리 최종 후보의 `make android-check`와 독립 재검토가 통과했다. 여기에는 host native/unit/lint와 debug·minified unsigned release APK 빌드가 포함되며 기기 설치·서명 배포를 뜻하지 않는다. Web의 WEB-03 → WEB-02 → WEB-04 순서는 유지하면서 파일이 겹치지 않는 Android 항목을 별도 통합한다. 통합 checkout에서도 필수 gate를 새로 통과한 경우에만 커밋한다.
 
 증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/and01-evidence/`의 원래 inset RED, 최초 GREEN, 독립 검토 FAIL, report-reveal RED/GREEN, 최종 source·XML·APK receipt에 보존한다. 실행은 부모가 수행했고 reviewer는 source와 보존된 기록만 검토했다. 테스트 주석의 no-network 범위 정정도 최종 검증 source에 포함한다.
+
+2026-12-08 통합 결과: `aff0b0a30df2431aad75e8d3f607a7b0b988649c`로 커밋했다. 통합 test·race·vet·build·Web syntax, Android 전체 host/native/unit/lint 및 APK 빌드가 통과했고 staged/committed bytes가 검토 후보와 일치한다. 기기 검증과 푸시는 수행하지 않았다.
+
+### C / WEB-02 — 전체 보고서 보존과 실제 document 예산
+
+2026-12-08: 실제 유효한 최대 입력폼과 변경하지 않은 producer 최대 분석 보고서를 합성했다. 원래 실패는 off-document admission 거부였으며 전역 상한을 넘긴 게시가 아니었다. 같은 최종 Node·Chromium harness를 원래 production 소스와 후보에 적용해 RED/GREEN을 확인했다.
+
+전체 보고서의 의미·표시 관계와 human export를 먼저 검증하고, 현재 document에서 교체할 소유 subtree만 제외한 나머지 영역을 예산에 포함한다. 고정 summary/results/verdict/coverage/raw 영역, 실제 card·navigation 비용과 페이지에서 가장 큰 완전한 evidence panel을 예약해 연속 finding 페이지를 구성한다. 기본 작은 폼에서 전부 들어가면 기존 전체 card 표시를 유지한다. 숨긴 모든 페이지 DOM을 보관하거나 fixture·raw facts를 줄이지 않으며 전역 1,200-element 상한도 그대로다.
+
+실제 다음 control로 전체 finding index를 순회하고 이전 control의 페이지 복귀, 키보드 활성화·새 페이지 첫 control focus, checklist 상태, 단일 evidence panel, 화면 왕복 및 stale control의 무효화를 검사했다. 원시 JSON은 기존 parser 기본값 외의 producer facts를 보존하고 human export는 각 finding의 모든 semantic section을 유지한다. 입력 변경·후속 요청·취소와 늦은 응답에서는 이전 export 권한이 계속 제거된다.
+
+표현 용량 부족은 로컬 `PresentationCapacityError`로 의미 오류와 구분한다. 고정 영역 또는 완전한 단일 finding을 담을 수 없으면 기존 static control로 `render-limited`를 알리고 검증된 현재 owner와 두 export를 보존한다. unsupported/contradictory 응답에 이 예외를 적용하지 않는다. 단일 완전 panel의 정확한 상한, 한 element 부족, 게시 후 외부 DOM 증가, 공간 회복 후 refetch 없는 remount를 검사했다. 직접 presentation 거부는 이전 root와 foreign content를 건드리지 않으며, 이미 상한을 넘긴 외부 DOM을 삭제해 여유를 만들지도 않는다.
+
+격리 후보의 `make test test-race vet build web-test-syntax`, 새 browser script의 개별 syntax 검사와 실제 Chromium 검증, 제품 코드 및 회귀/증거의 독립 검토가 통과했다. 실행은 부모가 수행했고 reviewer는 source/Git/hash와 보존된 기록만 검토했다. Chromium은 실제 앱에 producer fixture bytes를 interception한 검증이며 live backend·외부 진단·screen reader 수용은 아니다. 통합 checkout에서 필수 gate를 새로 통과한 뒤 별도 커밋한다.
+
+증거는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/web02-evidence/`에 보존한다. download 관측기가 navigation anchor까지 가로챈 최초 실패와 잘못된 workspace selector 관측 실패도 지우지 않았다. 제품 동작 대신 해당 관측기만 정정하고 원래 navigation/상태 단언을 유지했다. `frontend/report-budget.browser.cjs`의 상시 browser/syntax inventory 등록은 D/GATE-02에서 처리하며, 현재 standalone 실행 증거와 구분한다.

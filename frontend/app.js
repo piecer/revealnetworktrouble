@@ -380,6 +380,15 @@ const PRESENTATION_FAILURE = Object.freeze({
   message: 'This report cannot be presented safely because its presentation contract is unsupported.', retryable: false
 });
 function presentationFailure() { return { ...PRESENTATION_FAILURE }; }
+// Capacity is not evidence that a schema-valid report has unsupported semantics.
+// Only this local error permits the app to retain a validated owner's exports.
+class PresentationCapacityError extends Error {
+  constructor() {
+    super('The current document has insufficient room for a complete bounded report page.');
+    this.name = 'PresentationCapacityError';
+    this.code = 'presentation_capacity_exceeded';
+  }
+}
 
 function boundedEvidenceValue(value, shape, perspective, lang = 'en') {
   const text = String(value ?? '');
@@ -534,6 +543,7 @@ const OVERALL_VERDICT_TEXT = Object.freeze({
 });
 const OBSERVATION_POINT = 'API server execution environment, not this browser or phone.';
 const CANCELLATION_MESSAGE = '요청이 취소되었습니다. 완료된 진단 결과가 아니며, 필요하면 다시 실행해 주세요.';
+const DIAGNOSTICS_PRESENTATION_LIMITED = '문서 요소 한도로 완전한 진단 페이지를 표시할 수 없습니다. 전체 판정 항목과 근거는 사람용 보고서 또는 원본 JSON으로 내려받을 수 있습니다.';
 const INTERPRETATION_GUIDE = 'Meaning: observed = measured facts; inferred = interpretation; unavailable = no observation established. Confidence describes evidence directness, not the likelihood of a cause. Result-status counts are independent of analysis findings; zero result-status issues does not mean zero warning findings.';
 const UNAVAILABLE_ANALYSIS_GUIDANCE = Object.freeze([
   ['evidence', 'supporting_evidence', 'No validated supporting evidence was linked.'],
@@ -566,15 +576,140 @@ function closeFindingPanel(state) {
   state.panel = null; state.openToggle = null;
 }
 
+function findingElementCost(node) { return 1 + node.querySelectorAll('*').length; }
+
+function findingCard(doc, index, detail, checked = false) {
+  const { presentation, severity } = detail;
+  const article = makeNode(doc, 'article', undefined, `finding finding-${severity}`);
+  article.dataset.severity = severity;
+  article.dataset.presentationKey = presentation.key;
+  const actionBlock = semanticBlock(doc, 'next_action', null);
+  const list = makeNode(doc, 'ol'); const li = makeNode(doc, 'li'); const checkbox = makeNode(doc, 'input');
+  checkbox.type = 'checkbox'; checkbox.id = `action-${index}`; checkbox.checked = checked;
+  const actionLabel = makeNode(doc, 'label', presentation.action); actionLabel.htmlFor = checkbox.id;
+  li.append(checkbox, actionLabel); list.append(li); actionBlock.append(list);
+  article.append(semanticBlock(doc, 'cause', presentation.cause), actionBlock);
+  const toggle = makeNode(doc, 'button', lexLabel('toggle.show_panel', langFor(doc)), 'finding-toggle');
+  toggle.type = 'button'; toggle.setAttribute('aria-expanded', 'false'); toggle.dataset.findingIndex = String(index);
+  toggle.setAttribute('aria-controls', `finding-panel-${index}`);
+  article.append(toggle);
+  return article;
+}
+
+function findingNavigation(doc, pageIndex, pages, total) {
+  const lang = langFor(doc); const page = pages[pageIndex];
+  const nav = makeNode(doc, 'nav', undefined, 'mapping-pagination');
+  nav.setAttribute('aria-label', lexLabel('finding_pages.label', lang));
+  const previous = makeNode(doc, 'button', lexLabel('finding_pages.previous', lang), 'secondary');
+  const next = makeNode(doc, 'button', lexLabel('finding_pages.next', lang), 'secondary');
+  for (const [button, action] of [[previous, 'previous'], [next, 'next']]) {
+    button.type = 'button'; button.id = `finding-page-${action}`;
+    button.dataset.findingPageAction = action; button.setAttribute('aria-controls', 'finding-list');
+  }
+  previous.disabled = pageIndex === 0; next.disabled = pageIndex === pages.length - 1;
+  const message = lexLabel('finding_pages.status', lang)
+    .replace('{start}', page.start + 1).replace('{end}', page.end).replace('{total}', total)
+    .replace('{page}', pageIndex + 1).replace('{pages}', pages.length);
+  const status = makeNode(doc, 'span', message); status.id = 'finding-page-status';
+  status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); status.setAttribute('aria-atomic', 'true');
+  nav.append(previous, status, next);
+  return nav;
+}
+
+function planFindingPages(doc, state, fixedElements) {
+  const count = state.details.length;
+  if (!count) return;
+  // Only bounded value models and measured integer costs survive planning.
+  // A discarded measurement node is never an offscreen retained finding page.
+  state.costs = state.details.map((detail, index) => ({
+    card: findingElementCost(findingCard(doc, index, detail)),
+    panel: findingElementCost(findingPanel(doc, index, detail))
+  }));
+  const all = [{ start: 0, end: count }];
+  const allCards = state.costs.reduce((sum, cost) => sum + cost.card, 0);
+  const largestPanel = Math.max(...state.costs.map(cost => cost.panel));
+  if (fixedElements + allCards + largestPanel <= MAX_DOCUMENT_ELEMENTS) {
+    state.pages = all; return; // Preserve the existing all-card small-form view.
+  }
+  const navigationElements = findingElementCost(findingNavigation(doc, 0, all, count));
+  const available = MAX_DOCUMENT_ELEMENTS - fixedElements - navigationElements;
+  const pages = [];
+  for (let start = 0; start < count;) {
+    let end = start; let cards = 0; let panel = 0;
+    while (end < count) {
+      const nextPanel = Math.max(panel, state.costs[end].panel);
+      if (cards + state.costs[end].card + nextPanel > available) break;
+      cards += state.costs[end].card; panel = nextPanel; end++;
+    }
+    // Do not publish a misleading partial catalog when even one finding with
+    // its complete evidence cannot fit. The owning app exposes limited + export.
+    if (end === start) throw new PresentationCapacityError();
+    pages.push({ start, end }); start = end;
+  }
+  state.pages = pages;
+}
+
+function materializeFindingPage(doc, state, pageIndex) {
+  const page = state.pages[pageIndex];
+  const fragment = doc.createDocumentFragment();
+  fragment.append(makeNode(doc, 'h3', lexLabel('section.findings', langFor(doc))));
+  const toggles = new Map(); let panelReserve = 0;
+  for (let index = page.start; index < page.end; index++) {
+    const card = findingCard(doc, index, state.details[index], state.checked.has(index));
+    toggles.set(index, card.querySelector('.finding-toggle'));
+    fragment.append(card); panelReserve = Math.max(panelReserve, state.costs[index].panel);
+  }
+  let previous = null; let next = null;
+  if (state.pages.length > 1) {
+    const nav = findingNavigation(doc, pageIndex, state.pages, state.details.length);
+    previous = nav.querySelector('[data-finding-page-action="previous"]');
+    next = nav.querySelector('[data-finding-page-action="next"]');
+    fragment.append(nav);
+  }
+  return { fragment, toggles, previous, next, panelReserve };
+}
+
+function ownsFindingState(root, state) {
+  return Boolean(state && FINDING_ACCORDIONS.get(root) === state && root.isConnected && !root.hidden && state.isCurrent() &&
+    (!state.findingsRoot || (state.findingsRoot.isConnected && root.contains(state.findingsRoot))));
+}
+function ownsFindingToggle(root, state, toggle) {
+  return ownsFindingState(root, state) && toggle.isConnected && state.findingsRoot?.contains(toggle) &&
+    state.toggles.get(Number(toggle.dataset.findingIndex)) === toggle;
+}
+function changeFindingPage(root, control) {
+  const state = FINDING_ACCORDIONS.get(root);
+  if (!ownsFindingState(root, state) || !control.isConnected || !state.findingsRoot?.contains(control) || control.disabled) return;
+  const delta = control === state.previous ? -1 : control === state.next ? 1 : 0;
+  if (!delta) return;
+  const pageIndex = state.pageIndex + delta;
+  if (pageIndex < 0 || pageIndex >= state.pages.length) return;
+  for (const [index, toggle] of state.toggles) {
+    if (toggle.closest('article').querySelector('input[type="checkbox"]').checked) state.checked.add(index);
+    else state.checked.delete(index);
+  }
+  const doc = root.ownerDocument; const candidate = materializeFindingPage(doc, state, pageIndex);
+  const oldElements = state.findingsRoot.querySelectorAll('*').length;
+  const candidateElements = candidate.fragment.querySelectorAll('*').length;
+  if (doc.querySelectorAll('*').length - oldElements + candidateElements + candidate.panelReserve > MAX_DOCUMENT_ELEMENTS) throw new PresentationCapacityError();
+  if (!ownsFindingState(root, state)) return;
+  closeFindingPanel(state);
+  state.findingsRoot.replaceChildren(candidate.fragment);
+  state.toggles = candidate.toggles; state.previous = candidate.previous; state.next = candidate.next; state.pageIndex = pageIndex;
+  // The activating page control was replaced. Restore focus into the new page,
+  // not to a detached/disabled predecessor button; native Tab reaches navigation.
+  if (ownsFindingState(root, state)) state.toggles.values().next().value?.focus();
+}
+
 function toggleFindingPanel(root, toggle) {
   const state = FINDING_ACCORDIONS.get(root);
+  if (!ownsFindingToggle(root, state, toggle)) return;
   const index = Number(toggle.dataset.findingIndex);
-  if (!state || !toggle.isConnected || !root.contains(toggle) || state.toggles[index] !== toggle) return;
   if (state.openToggle === toggle) { closeFindingPanel(state); return; }
   const panel = findingPanel(root.ownerDocument, index, state.details[index]);
-  const oldElements = state.panel ? state.panel.querySelectorAll('*').length + 1 : 0;
-  const candidateElements = panel.querySelectorAll('*').length + 1;
-  if (root.ownerDocument.querySelectorAll('*').length - oldElements + candidateElements > MAX_DOCUMENT_ELEMENTS) throw presentationFailure();
+  const oldElements = state.panel?.isConnected && state.findingsRoot.contains(state.panel) ? findingElementCost(state.panel) : 0;
+  if (root.ownerDocument.querySelectorAll('*').length - oldElements + findingElementCost(panel) > MAX_DOCUMENT_ELEMENTS) throw new PresentationCapacityError();
+  if (!ownsFindingToggle(root, state, toggle)) return;
   closeFindingPanel(state);
   toggle.closest('article').append(panel);
   toggle.setAttribute('aria-expanded', 'true');
@@ -585,7 +720,7 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
   root.replaceChildren();
   root.hidden = false;
   const lang = langFor(doc);
-  const accordion = { details: [], toggles: [], panel: null, openToggle: null };
+  const accordion = { details: [], toggles: new Map(), checked: new Set(), pages: [], pageIndex: 0, panel: null, openToggle: null };
   const analysis = report.analysis;
   const verdict = analysisSection(doc, 'verdict', lexLabel('section.verdict', lang));
   const verdictText = analysis ? OVERALL_VERDICT_TEXT[analysis.verdict] : OVERALL_VERDICT_TEXT.inconclusive;
@@ -611,28 +746,17 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
     }
   } else {
     const findings = analysisSection(doc, 'findings', lexLabel('section.findings', lang));
+    findings.id = 'finding-list'; accordion.findingsRoot = findings;
     const evidenceByID = new Map(analysis.evidence.map(item => [item.id, item]));
     if (!analysis.findings.length) findings.append(makeNode(doc, 'p', 'No locally presentable finding requiring attention was derived from the observed checks.'));
-    analysis.findings.forEach((finding, index) => {
+    for (const finding of analysis.findings) {
       const canonical = FINDING_PRESENTATION_REGISTRY[`finding.${finding.code}`];
       if (!canonical || (lang === 'ko' && !FINDING_TEXT_KO[finding.code])) throw presentationFailure();
       const presentation = lang === 'ko' ? { ...canonical, ...FINDING_TEXT_KO[finding.code] } : canonical;
       const severity = ['critical', 'warning', 'info'].includes(finding.severity) ? finding.severity : 'info';
-      const article = makeNode(doc, 'article', undefined, `finding finding-${severity}`);
-      article.dataset.severity = severity;
-      article.dataset.presentationKey = presentation.key;
-      const actionBlock = semanticBlock(doc, 'next_action', null);
-      const list = makeNode(doc, 'ol'); const li = makeNode(doc, 'li'); const checkbox = makeNode(doc, 'input'); checkbox.type = 'checkbox'; checkbox.id = `action-${index}`;
-      const actionLabel = makeNode(doc, 'label', presentation.action); actionLabel.htmlFor = checkbox.id; li.append(checkbox, actionLabel); list.append(li); actionBlock.append(list);
-      article.append(semanticBlock(doc, 'cause', presentation.cause), actionBlock);
-      const toggle = makeNode(doc, 'button', lexLabel('toggle.show_panel', lang), 'finding-toggle');
-      toggle.type = 'button'; toggle.setAttribute('aria-expanded', 'false'); toggle.dataset.findingIndex = String(index);
-      toggle.setAttribute('aria-controls', `finding-panel-${index}`);
-      article.append(toggle); findings.append(article);
       const facts = safeEvidenceFacts(finding, evidenceByID, presentation, lang);
-      accordion.details.push(Object.freeze({ presentation, facts: Object.freeze([...facts]), directness: lang === 'ko' ? lexLabel(`directness.${finding.confidence}`, lang) : DIRECTNESS_LABELS[finding.confidence] }));
-      accordion.toggles.push(toggle);
-    });
+      accordion.details.push(Object.freeze({ presentation, severity, facts: Object.freeze([...facts]), directness: lang === 'ko' ? lexLabel(`directness.${finding.confidence}`, lang) : DIRECTNESS_LABELS[finding.confidence] }));
+    }
     root.append(findings);
     const coverage = analysisSection(doc, 'coverage', lexLabel('section.coverage', lang));
     const details = makeNode(doc, 'details'); details.append(makeNode(doc, 'summary', lexLabel('coverage_detail', lang)));
@@ -704,7 +828,7 @@ function humanReport(report) {
   else for (const fact of facts) lines.push(`- ${fact}`);
   return lines.join('\n');
 }
-export function presentReport(document, report) {
+export function presentReport(document, report, { isCurrent = () => true } = {}) {
   validatePresentationContract(report);
   const actual = {
     summary: document.querySelector('#summary'), results: document.querySelector('#results'),
@@ -714,15 +838,34 @@ export function presentReport(document, report) {
     summary: document.createElement('div'), results: document.createElement('div'), analysis: document.createElement('div')
   };
   const accordion = renderSafeResults(document, report, staged);
+  // Finish semantic/export validation for the COMPLETE report before capacity
+  // can select a page or become a retained-owner limited presentation.
   const markdown = humanReport(report);
-  const replacedElements = Object.values(actual).reduce((count, root) => count + root.querySelectorAll('*').length, 0);
-  const candidateElements = Object.values(staged).reduce((count, root) => count + root.querySelectorAll('*').length, 0);
-  if (document.querySelectorAll('*').length - replacedElements + candidateElements > MAX_DOCUMENT_ELEMENTS) throw presentationFailure();
+  accordion.isCurrent = isCurrent;
+  const replacedElements = () => Object.values(actual).reduce((count, root) => count + root.querySelectorAll('*').length, 0);
+  const candidateElements = () => Object.values(staged).reduce((count, root) => count + root.querySelectorAll('*').length, 0);
+  const fixedElements = document.querySelectorAll('*').length - replacedElements() + candidateElements();
+  planFindingPages(document, accordion, fixedElements);
+  let panelReserve = 0;
+  if (accordion.details.length) {
+    const page = materializeFindingPage(document, accordion, 0);
+    accordion.findingsRoot.replaceChildren(page.fragment);
+    accordion.toggles = page.toggles; accordion.previous = page.previous; accordion.next = page.next;
+    panelReserve = page.panelReserve;
+  }
+  if (document.querySelectorAll('*').length - replacedElements() + candidateElements() + panelReserve > MAX_DOCUMENT_ELEMENTS) throw new PresentationCapacityError();
+  if (!isCurrent()) return markdown;
+  // No owned root changes before the complete candidate is admitted. Empty ALL
+  // replaced roots before mounting any successor, so old analysis cannot overlap
+  // the new summary/results and create a transient document-budget peak.
+  closeFindingPanel(FINDING_ACCORDIONS.get(actual.analysis));
+  FINDING_ACCORDIONS.delete(actual.analysis);
+  for (const root of Object.values(actual)) root.replaceChildren();
   for (const key of ['summary', 'results', 'analysis']) actual[key].replaceChildren(...staged[key].childNodes);
   actual.analysis.hidden = false;
   FINDING_ACCORDIONS.set(actual.analysis, accordion);
   document.querySelector('#report-section').hidden = false;
-  document.querySelector('#analysis-title').focus();
+  if (isCurrent()) document.querySelector('#analysis-title').focus();
   return markdown;
 }
 
@@ -788,6 +931,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   const addTargetButton = doc.querySelector('#add-target');
   const targetRowDisposers = new WeakMap();
   let currentReport;
+  let diagnosticsRenderLimited = false;
+  let diagnosticsPresentationOwnerCheck;
   let currentTopologyReport;
   let selectedTopologyTargets = new Set();
   let showUnresponsiveTopologyNodes = true;
@@ -1473,14 +1618,40 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     analysis.replaceChildren(); analysis.hidden = true;
     doc.querySelector('#report-section').hidden = true;
   }
+  function showLimitedDiagnosticsPresentation() {
+    // Reuse static status/export controls: even zero spare elements is enough.
+    // No unrelated document content is removed to manufacture report capacity.
+    unmountDiagnosticsPresentation();
+    diagnosticsRenderLimited = true;
+    doc.querySelector('#report-section').hidden = false;
+  }
+  function presentOwnedDiagnostics(report, ownerId, signature) {
+    const isCurrent = () => {
+      const lane = lanes.diagnostics;
+      return activeInstance && lane.inputSignature === signature &&
+        (ownsRequest(lane, ownerId, signature) || (lane.phase === 'ready' && currentReport === report &&
+          lane.result?.report === report && lane.result.ownerId === ownerId && lane.result.inputSignature === signature));
+    };
+    if (!isCurrent()) return;
+    diagnosticsPresentationOwnerCheck = isCurrent;
+    try {
+      presentReport(doc, report, { isCurrent });
+      if (isCurrent()) diagnosticsRenderLimited = false;
+    } catch (error) {
+      if (!(error instanceof PresentationCapacityError)) throw error;
+      if (isCurrent()) showLimitedDiagnosticsPresentation();
+    }
+  }
   function mountOwnedDiagnosticsPresentation() {
     if (!currentReport || lanes.diagnostics.phase !== 'ready') return;
-    try { presentReport(doc, currentReport); }
-    catch {
-      unmountDiagnosticsPresentation();
-      const workspace = doc.querySelector('#diagnostics-workspace');
-      workspace.dataset.state = 'render-limited'; workspace.setAttribute('aria-busy', 'false');
-      doc.querySelector('#diagnostics-state-message').textContent = '문서 요소 한도로 진단 화면을 표시할 수 없습니다. 원본 JSON 다운로드는 사용할 수 있습니다.';
+    const result = lanes.diagnostics.result;
+    try {
+      presentOwnedDiagnostics(currentReport, result.ownerId, result.inputSignature);
+      renderState('diagnostics');
+    } catch (error) {
+      // Capacity was handled separately. Unsupported semantics must never keep
+      // an export-enabled ready lane merely because this is a view remount.
+      invalidate('diagnostics'); publishError('diagnostics', error);
     }
   }
   function unmountInactiveTopologyPresentation() {
@@ -1506,7 +1677,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     clearRequestAlert(purpose);
     const elements = ui(purpose); elements.report.hidden = true; elements.download.disabled = true; elements.error.hidden = true;
     if (purpose === 'diagnostics') {
-      doc.querySelector('#analysis-report').replaceChildren(); doc.querySelector('#analysis-report').hidden = true; doc.querySelector('#summary').replaceChildren(); doc.querySelector('#results').replaceChildren(); currentReport = undefined;
+      unmountDiagnosticsPresentation(); currentReport = undefined; diagnosticsRenderLimited = false; diagnosticsPresentationOwnerCheck = undefined;
     } else {
       disposeTopologyRender('clear', true);
       doc.querySelector('#topology-result-summary').replaceChildren();
@@ -1519,13 +1690,14 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   function renderState(purpose) {
     const lane = lanes[purpose]; const elements = ui(purpose); const loading = lane.phase === 'loading';
     const rendering = purpose === 'topology' && renderPhase === 'rendering' && ['topology', 'geo-map'].includes(activeView);
-    const renderStateName = purpose === 'topology' && ['render-error', 'render-limited', 'render-empty'].includes(renderPhase) ? renderPhase : lane.phase;
+    const renderStateName = purpose === 'diagnostics' && lane.phase === 'ready' && diagnosticsRenderLimited ? 'render-limited'
+      : purpose === 'topology' && ['render-error', 'render-limited', 'render-empty'].includes(renderPhase) ? renderPhase : lane.phase;
     elements.workspace.dataset.state = renderStateName; elements.workspace.setAttribute('aria-busy', String(loading || rendering)); elements.cancel.hidden = !loading; elements.run.disabled = loading; elements.download.disabled = lane.phase !== 'ready';
     if (purpose === 'diagnostics') doc.querySelector('#download-human').disabled = lane.phase !== 'ready';
     elements.message.textContent = rendering
       ? '네트워크 응답 완료 · 화면을 표시하는 중입니다.'
       : renderStateName === 'render-error' ? '네트워크 응답은 완료했지만 화면 표시 중 오류가 발생했습니다. 원시 JSON 다운로드는 사용할 수 있습니다.'
-        : renderStateName === 'render-limited' ? '문서 요소 한도로 토폴로지를 표시할 수 없습니다. 원시 JSON 다운로드는 사용할 수 있습니다.'
+        : renderStateName === 'render-limited' ? (purpose === 'diagnostics' ? DIAGNOSTICS_PRESENTATION_LIMITED : '문서 요소 한도로 토폴로지를 표시할 수 없습니다. 원시 JSON 다운로드는 사용할 수 있습니다.')
           : renderStateName === 'render-empty' ? renderEmptyMessage
             : { idle: '입력을 확인하고 실행해 주세요.', loading: purpose === 'diagnostics' ? '진단 중입니다.' : '경로 분석 중입니다.', ready: purpose === 'topology' ? '네트워크 응답과 화면 표시가 완료되었습니다.' : '분석이 완료되었습니다.', error: '요청을 완료하지 못했습니다.', cancelled: CANCELLATION_MESSAGE }[lane.phase];
   }
@@ -1617,7 +1789,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       if (purpose === 'topology') topologyModel = topologyModelFromReport(report);
       if (purpose === 'diagnostics') {
         if (activeView === 'diagnostics' && doc.querySelector('#ip-label-rows tr[data-ip]')) unmountIPLabelTable();
-        presentReport(doc, report);
+        presentOwnedDiagnostics(report, ownerId, signature);
+        if (!activeInstance || !ownsRequest(lanes[purpose], ownerId, signature)) return;
         lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_SUCCEEDED', ownerId, inputSignature: signature, report, completedAt: clock() });
         currentReport = report;
       } else {
@@ -1628,7 +1801,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         ui(purpose).report.hidden = false;
         startActiveTopologyRender();
       }
-      clearRequestAlert(purpose); doc.querySelector('#request-live').textContent = purpose === 'topology' ? '네트워크 응답을 받았습니다.' : '분석이 완료되었습니다.'; renderState(purpose);
+      clearRequestAlert(purpose); doc.querySelector('#request-live').textContent = purpose === 'topology' ? '네트워크 응답을 받았습니다.' : diagnosticsRenderLimited ? DIAGNOSTICS_PRESENTATION_LIMITED : '분석이 완료되었습니다.'; renderState(purpose);
     } catch (error) {
       if (!activeInstance || !ownsRequest(lanes[purpose], ownerId, signature)) return;
       if (request.reason === 'timeout') error = { name: 'AbortError', reason: 'timeout' };
@@ -1757,13 +1930,30 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   });
   const analysisRoot = doc.querySelector('#analysis-report');
   listen(analysisRoot, 'click', event => {
-    const toggle = event.target.closest('.finding-toggle'); if (!toggle) return;
-    toggleFindingPanel(analysisRoot, toggle);
+    const state = FINDING_ACCORDIONS.get(analysisRoot);
+    if (!ownsFindingState(analysisRoot, state)) return;
+    try {
+      const page = event.target.closest('[data-finding-page-action]');
+      if (page) { changeFindingPage(analysisRoot, page); return; }
+      const toggle = event.target.closest('.finding-toggle');
+      if (toggle) toggleFindingPanel(analysisRoot, toggle);
+    } catch (error) {
+      if (!ownsFindingState(analysisRoot, state)) return;
+      if (error instanceof PresentationCapacityError) {
+        showLimitedDiagnosticsPresentation(); renderState('diagnostics');
+        doc.querySelector('#request-live').textContent = DIAGNOSTICS_PRESENTATION_LIMITED;
+        doc.querySelector('#analysis-title').focus();
+      } else {
+        invalidate('diagnostics'); publishError('diagnostics', error);
+      }
+    }
   });
   listen(analysisRoot, 'keydown', event => {
     const toggle = event.target.closest('.finding-toggle'); if (!toggle) return;
+    const state = FINDING_ACCORDIONS.get(analysisRoot);
+    if (!ownsFindingToggle(analysisRoot, state, toggle)) return;
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle.click(); return; }
-    const toggles = [...analysisRoot.querySelectorAll('.finding-toggle')]; const index = toggles.indexOf(toggle);
+    const toggles = [...state.toggles.values()]; const index = toggles.indexOf(toggle);
     const target = event.key === 'Home' ? toggles[0] : event.key === 'End' ? toggles.at(-1) : event.key === 'ArrowDown' ? toggles[(index + 1) % toggles.length] : event.key === 'ArrowUp' ? toggles[(index - 1 + toggles.length) % toggles.length] : null;
     if (target) { event.preventDefault(); target.focus(); }
   });
@@ -2146,6 +2336,12 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     ipLabelDrafts.clear(); releaseIPLabelImport(); ipLabelEditRetryBusy = false;
     syncIPLabelRetryControls();
     if (LABEL_EDITOR_OWNERS.get(labelEditor) === labelInstance) LABEL_EDITOR_OWNERS.delete(labelEditor);
+    const analysis = doc.querySelector('#analysis-report');
+    const findingState = FINDING_ACCORDIONS.get(analysis);
+    if (diagnosticsPresentationOwnerCheck && findingState?.isCurrent === diagnosticsPresentationOwnerCheck) {
+      closeFindingPanel(findingState); FINDING_ACCORDIONS.delete(analysis);
+    }
+    diagnosticsPresentationOwnerCheck = undefined;
     activeInstance = false;
     ipLabelImportGeneration++;
     lifecycle.abort('destroy');

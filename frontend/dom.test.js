@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
-import { createApp, LABEL_PAGE, MAX_DOCUMENT_ELEMENTS } from './app.js';
+import { createApp, LABEL_PAGE, MAX_DOCUMENT_ELEMENTS, MAX_TARGETS } from './app.js';
 import { label as lexLabel, SYMPTOM_PRESETS } from './lexicon.js';
 
 const markup = await readFile(new URL('./index.html', import.meta.url), 'utf8');
@@ -1853,6 +1853,233 @@ test('all 24 coverage issues combine their fixed private label and category with
   }
 });
 
+// WEB-02 uses the real admitted form and unchanged producer bytes, not a reduced
+// document. Traverse every finding through the actual page/evidence controls.
+test('WEB-02 maximum target form retains the maximum producer report within the document budget', async t => {
+  const serialized = await readFile(new URL('../testdata/maximum-analysis-report.json', import.meta.url), 'utf8');
+  const maximum = JSON.parse(serialized);
+  const { parseResponse } = await import('./state.js');
+  const accepted = parseResponse(response(serialized), serialized);
+  assert.equal(accepted.ok, true, 'committed producer bytes must pass the real response parser');
+  assert.equal(MAX_TARGETS, 20);
+  assert.equal(MAX_DOCUMENT_ELEMENTS, 1200, 'do not repair presentation by raising the cap');
+  assert.equal(maximum.results.length, MAX_TARGETS);
+  assert.equal(maximum.analysis.findings.length, 40);
+  const targets = maximum.results.map(item => ({ kind: item.kind, address: item.address, expected_status: item.details.expected_status }));
+  const requests = [];
+  const successor = deferred(); const cancelled = deferred();
+  const { dom, document, app } = setup(async (url, init) => {
+    requests.push({ url, method: init.method, payload: JSON.parse(init.body), signal: init.signal });
+    assert.ok(requests.length <= 4, 'presentation must not fetch another report');
+    if (requests.length === 3) return successor.promise;
+    if (requests.length === 4) return cancelled.promise;
+    return response(serialized);
+  });
+  const downloads = [];
+  const restores = [];
+  let peak = 0; let traversalComplete = false;
+  const budget = label => {
+    const count = document.querySelectorAll('*').length;
+    peak = Math.max(peak, count);
+    assert.ok(peak <= MAX_DOCUMENT_ELEMENTS, `${label}: document peak=${peak}, current=${count}`);
+  };
+  // Observe synchronous publication, not just MutationObserver's eventual view
+  // after an over-budget subtree might already have been removed.
+  const observeMounts = () => {
+    for (const [prototype, name] of [[dom.window.Element.prototype, 'append'], [dom.window.Element.prototype, 'replaceChildren'],
+      [dom.window.Node.prototype, 'appendChild'], [dom.window.Node.prototype, 'insertBefore']]) {
+      const original = prototype[name];
+      prototype[name] = function (...args) {
+        const value = original.apply(this, args);
+        if (this.isConnected) peak = Math.max(peak, document.querySelectorAll('*').length);
+        return value;
+      };
+      restores.push(() => { prototype[name] = original; });
+    }
+  };
+  const rows = () => [...document.querySelectorAll('#targets .target-row')];
+  const root = document.querySelector('#analysis-report');
+  const form = document.querySelector('#check-form');
+  const assertOwner = ownerId => {
+    const lane = app.getState().diagnostics;
+    assert.equal(lane.phase, 'ready', `schema-valid maximum report must retain its owner, not ${lane.error?.code || lane.phase}`);
+    assert.equal(lane.result.ownerId, ownerId);
+    assert.equal(lane.result.inputSignature, lane.inputSignature);
+    assert.equal(app.getOwnedReport('diagnostics'), lane.result.report);
+    assert.deepEqual(lane.result.report, accepted.report, 'presentation must not trim retained raw facts');
+    assert.equal(document.querySelector('#download').disabled, false);
+    assert.equal(document.querySelector('#download-human').disabled, false);
+    assert.equal(document.querySelector('#report-section').hidden, false);
+    assert.equal(rows().length, MAX_TARGETS);
+    budget('retained report');
+  };
+  const assertNoExport = label => {
+    assert.equal(app.getOwnedReport('diagnostics'), null, label);
+    const before = downloads.length;
+    for (const selector of ['#download', '#download-human']) {
+      const button = document.querySelector(selector);
+      assert.equal(button.disabled, true, label);
+      // Deliver a queued event as well as checking the disabled public control.
+      button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    }
+    assert.equal(downloads.length, before, `${label}: old export handler must be inert`);
+    assert.equal(root.querySelectorAll('.finding-panel').length, 0, label);
+    budget(label);
+  };
+  try {
+    await flush(); await flush(); // Finish startup/hidden-view microtasks BEFORE adding maximum inputs.
+    budget('startup'); observeMounts();
+    const add = document.querySelector('#add-target');
+    for (let count = rows().length; count < MAX_TARGETS; count++) {
+      add.click();
+      assert.equal(rows().length, count + 1, 'each real target row must be admitted');
+      budget('target admission');
+    }
+    assert.equal(add.disabled, true);
+    rows().forEach((row, index) => {
+      const target = targets[index];
+      const select = row.querySelector('select'); select.value = target.kind;
+      select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      for (const [selector, value] of [['input:not(.expected)', target.address], ['.expected', String(target.expected_status)]]) {
+        const input = row.querySelector(selector); input.value = value;
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      }
+      assert.equal(row.querySelector('.expected').disabled, false);
+      budget('configured target');
+    });
+    assert.equal(form.checkValidity(), true, 'all 20 real rows must satisfy native constraints');
+    assert.equal(requests.length, 0);
+    dom.window.Blob = class { constructor(parts, options) { downloads.push({ text: parts.join(''), type: options.type }); } };
+    dom.window.URL.createObjectURL = () => 'blob:web02'; dom.window.URL.revokeObjectURL = () => {};
+    const originalAnchorClick = dom.window.HTMLAnchorElement.prototype.click;
+    dom.window.HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute('download')) { downloads.at(-1).filename = this.download; return; }
+      return originalAnchorClick.call(this);
+    };
+    restores.push(() => { dom.window.HTMLAnchorElement.prototype.click = originalAnchorClick; });
+    form.requestSubmit(document.querySelector('#run'));
+    const firstOwner = app.getState().diagnostics.active?.ownerId;
+    await flush();
+    assert.equal(requests.length, 1, 'the valid form must actually submit');
+    assert.deepEqual(requests[0].payload, { targets, timeout_ms: 5000 });
+    assert.equal(requests[0].method, 'POST');
+    assert.equal(requests[0].url, 'http://localhost:9090/api/v1/reports?geo_details=1');
+    budget('first response');
+    assertOwner(firstOwner); // Expected current-tree RED: unsupported_presentation_contract.
+
+    const seen = new Set(); let pageCount = 0;
+    const firstCheckbox = root.querySelector('.finding input[type="checkbox"]');
+    assert.ok(firstCheckbox); firstCheckbox.click(); assert.equal(firstCheckbox.checked, true);
+    const checkedID = firstCheckbox.id;
+    for (;;) {
+      const toggles = [...root.querySelectorAll('.finding-toggle')];
+      assert.ok(toggles.length > 0, 'retain a usable finding page, not only an export button');
+      assert.ok(++pageCount <= maximum.analysis.findings.length, 'bounded forward traversal');
+      let previousPanel;
+      for (const toggle of toggles) {
+        const index = Number(toggle.dataset.findingIndex);
+        assert.equal(seen.has(index), false, 'page ranges must not duplicate findings'); seen.add(index);
+        assert.equal(toggle.closest('article').dataset.presentationKey, `finding.${maximum.analysis.findings[index].code}`);
+        toggle.focus(); toggle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        const panel = document.getElementById(toggle.getAttribute('aria-controls'));
+        assert.ok(panel?.isConnected, `finding ${index} must expose its complete evidence`);
+        assert.equal(document.activeElement, toggle);
+        assert.equal(root.querySelectorAll('.finding-panel').length, 1);
+        assert.ok(panel.querySelector('tbody tr'), 'producer evidence must remain available');
+        assert.deepEqual([...toggle.closest('article').querySelectorAll('[data-semantic-key]')].map(node => node.dataset.semanticKey),
+          ['cause', 'next_action', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation']);
+        if (previousPanel) assert.equal(previousPanel.isConnected, false);
+        previousPanel = panel; budget(`evidence ${index}`);
+      }
+      const next = root.querySelector('#finding-page-next');
+      if (!next || next.disabled) { toggles.at(-1).click(); break; }
+      const previous = root.querySelector('#finding-page-previous');
+      assert.equal(previous.disabled, pageCount === 1);
+      assert.equal(root.querySelector('#finding-page-status').getAttribute('aria-live'), 'polite');
+      next.click();
+      assert.equal(previousPanel.isConnected, false, 'page change retires its open panel');
+      assert.equal(root.querySelectorAll('.finding-panel').length, 0);
+      const focused = root.querySelector('.finding-toggle');
+      assert.equal(document.activeElement, focused);
+      const pageText = root.querySelector('#finding-page-status').textContent;
+      next.click(); previous.click(); toggles[0].click();
+      assert.equal(root.querySelector('#finding-page-status').textContent, pageText, 'retired page controls cannot navigate');
+      assert.equal(document.activeElement, focused, 'retired controls cannot steal focus');
+      assert.equal(root.querySelectorAll('.finding-panel').length, 0);
+      assertOwner(firstOwner);
+    }
+    assert.deepEqual([...seen].sort((a, b) => a - b), maximum.analysis.findings.map((_, index) => index));
+    traversalComplete = true;
+    let backwards = 0;
+    while (root.querySelector('#finding-page-previous') && !root.querySelector('#finding-page-previous').disabled) {
+      assert.ok(++backwards < pageCount, 'bounded backward traversal');
+      root.querySelector('#finding-page-previous').click();
+      assert.equal(document.activeElement, root.querySelector('.finding-toggle'));
+      assertOwner(firstOwner);
+    }
+    assert.equal(document.getElementById(checkedID).checked, true, 'checklist selection survives page retirement');
+    budget('collapsed evidence');
+    assert.equal(root.querySelectorAll('.finding-panel').length, 0);
+    document.querySelector('#download').click();
+    assert.deepEqual(JSON.parse(downloads.at(-1).text), JSON.parse(JSON.stringify(accepted.report)));
+    document.querySelector('#download-human').click();
+    const human = downloads.at(-1);
+    assert.equal(human.filename, 'checknetwork-human-report.md');
+    assert.equal(human.type, 'text/markdown;charset=utf-8');
+    for (const key of ['cause', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation', 'next_action']) {
+      assert.deepEqual(human.text.split('\n').filter(line => line.startsWith(`### ${key} [`)),
+        maximum.analysis.findings.map(finding => `### ${key} [finding.${finding.code}]`), `complete export: ${key}`);
+    }
+    for (const view of ['topology', 'ip-labels']) {
+      const retiredViewToggle = root.querySelector('.finding-toggle');
+      document.querySelector(`[data-view-link="${view}"]`).click(); await flush(); budget(view);
+      assert.equal(app.getState().diagnostics.result.ownerId, firstOwner);
+      assert.equal(root.children.length, 0, 'inactive report must not retain mounted cards');
+      document.querySelector('[data-view-link="diagnostics"]').click(); await flush();
+      assertOwner(firstOwner);
+      retiredViewToggle.click();
+      assert.equal(root.querySelectorAll('.finding-panel').length, 0, 'retired navigation controls are inert');
+    }
+    assert.equal(requests.length, 1, 'details, exports and view round trips must not refetch');
+
+    const stale = root.querySelector('.finding-toggle');
+    const timeout = document.querySelector('#timeout'); timeout.value = '6000';
+    timeout.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    stale.click(); assertNoExport('input changed');
+    form.requestSubmit(document.querySelector('#run')); await flush();
+    const recoveredOwner = app.getState().diagnostics.result?.ownerId;
+    assertOwner(recoveredOwner); assert.notEqual(recoveredOwner, firstOwner);
+    const replacedToggle = root.querySelector('.finding-toggle');
+    form.requestSubmit(document.querySelector('#run')); await flush();
+    assert.equal(requests.length, 3);
+    const successorOwner = app.getState().diagnostics.active.ownerId;
+    assert.notEqual(successorOwner, recoveredOwner);
+    assertNoExport('successor pending');
+    successor.resolve(response(serialized)); await flush();
+    assertOwner(successorOwner);
+    replacedToggle.click(); assert.equal(root.querySelectorAll('.finding-panel').length, 0);
+    const cancelledToggle = root.querySelector('.finding-toggle');
+    form.requestSubmit(document.querySelector('#run')); await flush();
+    assert.equal(requests.length, 4);
+    document.querySelector('#cancel-diagnostics').click();
+    assert.equal(requests[3].signal.aborted, true);
+    assertNoExport('cancelled');
+    cancelled.resolve(response(serialized)); await flush();
+    cancelledToggle.click();
+    assert.equal(app.getState().diagnostics.phase, 'cancelled');
+    assertNoExport('late cancelled response');
+    assert.equal(requests.length, 4);
+    for (const request of requests.slice(1)) assert.deepEqual(request.payload, { targets, timeout_ms: 6000 });
+    assert.equal(JSON.stringify(maximum), JSON.stringify(JSON.parse(serialized)), 'fixture must remain unchanged');
+  } finally {
+    successor.resolve(response(serialized)); cancelled.resolve(response(serialized));
+    app.destroy(); await flush();
+    for (const restore of restores.reverse()) restore();
+    dom.window.close();
+    t.diagnostic(`WEB-02 document peak=${peak}; requests=${requests.length}; complete finding traversal=${traversalComplete}`);
+  }
+});
+
 test('maximum producer report lazily owns one bounded finding panel and rejects an oversized atomic commit', async t => {
   const maximum = JSON.parse(await readFile(new URL('../testdata/maximum-analysis-report.json', import.meta.url), 'utf8'));
   const poison = 'MAXIMUM_PRIVATE_PROSE_CANARY';
@@ -1933,24 +2160,131 @@ test('maximum producer report lazily owns one bounded finding panel and rejects 
   for (let index = 0; index < 1100; index++) ballast.append(guarded.createElement('i'));
   guarded.body.append(ballast);
   const { presentReport } = await import('./app.js');
-  assert.throws(() => presentReport(guarded, maximum), error => error.code === 'unsupported_presentation_contract');
+  // Capacity refusal is distinct from semantic rejection, but remains atomic.
+  const priorRoots = ['#summary', '#results', '#analysis-report'].map(selector => guarded.querySelector(selector).firstChild);
+  const foreignNodes = [...ballast.children];
+  assert.throws(() => presentReport(guarded, maximum), error => error.code === 'presentation_capacity_exceeded');
   assert.equal(guarded.querySelector('#summary').textContent, 'old summary');
   assert.equal(guarded.querySelector('#results').textContent, 'old results');
   assert.equal(guarded.querySelector('#analysis-report').textContent, 'old analysis');
+  assert.deepEqual(['#summary', '#results', '#analysis-report'].map(selector => guarded.querySelector(selector).firstChild), priorRoots);
+  assert.deepEqual([...ballast.children], foreignNodes, 'capacity planning must not remove foreign content');
+  const unsupported = structuredClone(maximum); unsupported.analysis.findings[0].code = 'unsupported_canary';
+  assert.throws(() => presentReport(guarded, unsupported), error => error.code === 'unsupported_presentation_contract');
+  assert.deepEqual(['#summary', '#results', '#analysis-report'].map(selector => guarded.querySelector(selector).firstChild), priorRoots);
 
-  const guardedRuntime = setup(async () => response(JSON.stringify(maximum)), {
+  let runtimeResponse = maximum; let runtimeRequests = 0; let foreign;
+  const guardedRuntime = setup(async () => { runtimeRequests++; return response(JSON.stringify(runtimeResponse)); }, {
     configureWindow(win) {
       const extra = win.document.createElement('div');
       for (let index = 0; index < 1200; index++) extra.append(win.document.createElement('i'));
-      win.document.body.append(extra);
+      win.document.body.append(extra); foreign = extra;
     }
   });
+  const beforeRuntime = guardedRuntime.document.querySelectorAll('*').length;
+  const runtimeForeignNodes = [...foreign.children];
   await guardedRuntime.app.start('diagnostics');
-  assert.equal(guardedRuntime.app.getState().diagnostics.phase, 'error');
+  assert.equal(runtimeRequests, 1);
+  assert.equal(guardedRuntime.app.getState().diagnostics.phase, 'ready');
+  assert.equal(guardedRuntime.app.getOwnedReport('diagnostics').id, maximum.id);
+  assert.equal(guardedRuntime.document.querySelector('#diagnostics-workspace').dataset.state, 'render-limited');
   assert.equal(guardedRuntime.document.querySelector('#analysis-report').hidden, true);
-  assert.match(guardedRuntime.document.querySelector('#request-alert').textContent, /cannot be presented safely/i);
+  assert.equal(guardedRuntime.document.querySelector('#download').disabled, false);
+  assert.equal(guardedRuntime.document.querySelector('#download-human').disabled, false);
+  assert.equal(guardedRuntime.document.querySelector('#request-alert').hidden, true);
+  assert.ok(guardedRuntime.document.querySelectorAll('*').length <= beforeRuntime, 'already-over-cap foreign DOM cannot be deleted or enlarged');
+  assert.deepEqual([...foreign.children], runtimeForeignNodes);
   assert.doesNotMatch(guardedRuntime.document.body.textContent, new RegExp(poison));
+  runtimeResponse = structuredClone(maximum); runtimeResponse.summary.total++;
+  await guardedRuntime.app.start('diagnostics');
+  assert.equal(runtimeRequests, 2);
+  assert.equal(guardedRuntime.app.getState().diagnostics.phase, 'error', 'contradictory report must not use the capacity exception');
+  assert.equal(guardedRuntime.app.getOwnedReport('diagnostics'), null);
+  assert.equal(guardedRuntime.document.querySelector('#download').disabled, true);
+  assert.equal(guardedRuntime.document.querySelector('#download-human').disabled, true);
+  assert.deepEqual([...foreign.children], runtimeForeignNodes);
+  guardedRuntime.app.destroy(); guardedRuntime.dom.window.close();
   t.diagnostic(`maximum report DOM elements: initial=${initialElements}, peak=${peakElements}, findings=${toggles.length}`);
+});
+
+test('WEB-02 one complete finding fits at the exact bound and capacity-only retirement preserves exports', async t => {
+  const contract = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
+  const producer = contract.scenarios.find(item => item.name === 'finding.dns_resolution_failed').report;
+  assert.equal(producer.analysis.findings.length, 1);
+  const serialized = JSON.stringify(producer);
+  const { parseResponse } = await import('./state.js');
+  const accepted = parseResponse(response(serialized), serialized); assert.equal(accepted.ok, true);
+  let requests = 0; const downloads = [];
+  const { app, dom, document } = setup(async () => { requests++; return response(serialized); });
+  const count = () => document.querySelectorAll('*').length;
+  let completeElements;
+  try {
+    await flush(); await flush();
+    const baseline = count();
+    await app.start('diagnostics');
+    assert.equal(app.getState().diagnostics.phase, 'ready');
+    const initialToggle = document.querySelector('.finding-toggle'); assert.ok(initialToggle); initialToggle.click();
+    assert.equal(document.querySelectorAll('.finding-panel').length, 1);
+    completeElements = count() - baseline;
+    assert.ok(completeElements > 0);
+    app.invalidate('diagnostics'); assert.equal(count(), baseline);
+    const ballast = document.createElement('div');
+    const spare = MAX_DOCUMENT_ELEMENTS - baseline - completeElements;
+    assert.ok(spare > 1);
+    for (let index = 1; index < spare; index++) ballast.append(document.createElement('i'));
+    document.body.append(ballast);
+    const foreignNodes = [...ballast.children];
+    await app.start('diagnostics');
+    assert.equal(app.getState().diagnostics.phase, 'ready');
+    assert.notEqual(document.querySelector('#diagnostics-workspace').dataset.state, 'render-limited');
+    const toggle = document.querySelector('.finding-toggle'); assert.ok(toggle); toggle.click();
+    assert.equal(document.querySelectorAll('.finding-panel').length, 1);
+    assert.equal(count(), MAX_DOCUMENT_ELEMENTS, 'reserve exactly one complete evidence panel');
+    const owner = app.getState().diagnostics.result.ownerId;
+    toggle.click(); assert.equal(document.querySelectorAll('.finding-panel').length, 0);
+    ballast.append(document.createElement('i'));
+    assert.ok(count() <= MAX_DOCUMENT_ELEMENTS, 'foreign growth itself stays inside the hard cap');
+    toggle.click();
+    assert.equal(document.querySelector('#diagnostics-workspace').dataset.state, 'render-limited');
+    assert.equal(document.querySelectorAll('.finding-toggle, .finding-panel').length, 0);
+    assert.equal(app.getState().diagnostics.result.ownerId, owner);
+    assert.deepEqual(app.getOwnedReport('diagnostics'), accepted.report);
+    assert.ok(count() <= MAX_DOCUMENT_ELEMENTS);
+    assert.deepEqual([...ballast.children].slice(0, -1), foreignNodes);
+    dom.window.Blob = class { constructor(parts) { downloads.push(parts.join('')); } };
+    dom.window.URL.createObjectURL = () => 'blob:capacity'; dom.window.URL.revokeObjectURL = () => {};
+    const originalClick = dom.window.HTMLAnchorElement.prototype.click;
+    dom.window.HTMLAnchorElement.prototype.click = function () { if (!this.hasAttribute('download')) return originalClick.call(this); };
+    for (const selector of ['#download', '#download-human']) {
+      assert.equal(document.querySelector(selector).disabled, false); document.querySelector(selector).click();
+    }
+    assert.deepEqual(JSON.parse(downloads[0]), JSON.parse(JSON.stringify(accepted.report)));
+    assert.match(downloads[1], /### supporting_evidence \[finding\.dns_resolution_failed\]/);
+    // A fresh response with the same one-element deficit also uses the explicit
+    // limited path; it must not preserve the previous request's authority.
+    await app.start('diagnostics');
+    assert.notEqual(app.getState().diagnostics.result.ownerId, owner);
+    assert.equal(document.querySelector('#diagnostics-workspace').dataset.state, 'render-limited');
+    assert.deepEqual(app.getOwnedReport('diagnostics'), accepted.report);
+    document.querySelector('[data-view-link="topology"]').click(); await flush();
+    ballast.lastChild.remove(); // Only this test removes its own added deficit.
+    document.querySelector('[data-view-link="diagnostics"]').click(); await flush();
+    assert.notEqual(document.querySelector('#diagnostics-workspace').dataset.state, 'render-limited');
+    assert.ok(document.querySelector('.finding-toggle'));
+    assert.equal(requests, 3, 'remount uses the retained current report, not another request');
+    toggle.click(); initialToggle.click();
+    assert.equal(document.querySelectorAll('.finding-panel').length, 0, 'retired controls stay inert after recovery');
+    app.invalidate('diagnostics');
+    for (const selector of ['#download', '#download-human']) {
+      assert.equal(document.querySelector(selector).disabled, true);
+      document.querySelector(selector).dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    }
+    assert.equal(downloads.length, 2); assert.equal(app.getOwnedReport('diagnostics'), null);
+    assert.deepEqual([...ballast.children], foreignNodes);
+  } finally {
+    app.destroy(); dom.window.close();
+    t.diagnostic(`WEB-02 measured complete single-finding elements=${completeElements}; requests=${requests}`);
+  }
 });
 
 test('all 26 finding families render and export only six stable local semantic sections with safe facts', async () => {
