@@ -245,17 +245,19 @@ public final class LocalProbeTransport {
         InputStream in=socket.getInputStream();int[] budget={4096};
         try {
             for(int i=0;i<8;i++) {
-                String text=line(in,512,budget,socket,deadline);
+                int before=budget[0];
+                String text=line(in,512,budget,socket,deadline,kind==CheckKind.SSH&&i==0);
                 switch(kind) {
                     case SSH:
-                        // The shared reader strips CRLF; SSH's 255-byte limit includes it.
-                        if(text.startsWith("SSH-"))return text.length()+2<=255&&text.matches("SSH-2\\.0-[!-~]+( [ -~]*)?");
+                        // Count the actual ending; only SSH 2.0 permits prelines.
+                        if(text.startsWith("SSH-"))return before-budget[0]<=255
+                            &&(i==0||text.startsWith("SSH-2.0-"))&&text.matches("SSH-(2\\.0|1\\.99)-[!-~]+( [ -~]*)?");
                         break;
                     case SMTP:case SUBMISSION:case SMTPS:
-                        if(text.startsWith("220 "))return true;
+                        if(text.equals("220")||text.startsWith("220 "))return true;
                         if(!text.startsWith("220-"))return false;
                         break;
-                    case IMAP:case IMAPS:return text.equals("* OK")||text.startsWith("* OK ")||text.equals("* PREAUTH")||text.startsWith("* PREAUTH ");
+                    case IMAP:case IMAPS:return imapGreetingToken(text,"* OK")||imapGreetingToken(text,"* PREAUTH");
                     case POP3:case POP3S:return text.equals("+OK")||text.startsWith("+OK ");
                     default:return false;
                 }
@@ -263,6 +265,15 @@ public final class LocalProbeTransport {
         } catch(SocketTimeoutException e){throw e;}
           catch(IOException e){remaining(deadline);return false;}
         return false;
+    }
+    private static boolean imapGreetingToken(String text,String prefix) {
+        if(text.length()<prefix.length())return false;
+        for(int i=0;i<prefix.length();i++) {
+            char value=text.charAt(i);
+            if(value>='a'&&value<='z')value=(char)(value-'a'+'A');
+            if(value!=prefix.charAt(i))return false;
+        }
+        return text.length()==prefix.length()||text.charAt(prefix.length())==' ';
     }
     private InetAddress[] resolve(String host,Scope scope) throws IOException {
         scope.check();
@@ -342,10 +353,18 @@ public final class LocalProbeTransport {
         return (int)Math.min(Integer.MAX_VALUE,Math.max(1,(nanos+999_999)/1_000_000));
     }
     private static String line(InputStream in,int max,int[] budget,Socket socket,long deadline) throws IOException {
+        return line(in,max,budget,socket,deadline,false);
+    }
+    private static String line(InputStream in,int max,int[] budget,Socket socket,long deadline,boolean sshCompatibilityLF) throws IOException {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();boolean cr=false;int consumed=0;
         while(consumed++<max&&budget[0]>0) {
             socket.setSoTimeout(remaining(deadline));int b=in.read();if(b<0)throw new BadHeaders();budget[0]--;
             if(cr) {if(b!='\n')throw new BadHeaders();return new String(bytes.toByteArray(),StandardCharsets.US_ASCII);}
+            if(b=='\n'&&sshCompatibilityLF) {
+                String text=new String(bytes.toByteArray(),StandardCharsets.US_ASCII);
+                if(text.startsWith("SSH-1.99-"))return text;
+                throw new BadHeaders();
+            }
             if(b=='\r')cr=true;else {if(b<32&&b!='\t'||b==127||b=='\n')throw new BadHeaders();bytes.write(b);}
         }
         throw new BadHeaders();
