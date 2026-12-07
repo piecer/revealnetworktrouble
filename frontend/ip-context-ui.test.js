@@ -50,6 +50,90 @@ test('native selected full-IP action is real in topology 2D/3D and Geo without i
  }finally{h.close();}
 });
 
+// WEB-04: exercise the real app callback, not mountIPContextView in isolation.
+// A replacement SELECT is allowed; focus must belong to the current control,
+// rather than requiring the original DOM node to survive the Geo redraw.
+for(const address of ['1.1.1.1','8.8.8.8','2606:4700:4700::1111'])test(`WEB-04 Geo SELECT retains focus and chosen IP without querying: ${address}`,async()=>{
+ const h=await harness();try{
+  await h.app.start('topology');h.drain();
+  assert.equal(h.app.getState().topology.phase,'ready');
+  const report=h.app.getOwnedReport('topology'),before=JSON.stringify(report);
+  const node=report.compact_topology.nodes.find(n=>n.address===address);assert.ok(node);
+  // Start from a different, eligible IP through the existing public control.
+  const seed=h.document.querySelector('[data-ip-context-select]');
+  seed.value='9.9.9.9';seed.dispatchEvent(new h.win.Event('change',{bubbles:true}));
+  await h.view('geo-map');
+  const select=h.document.querySelector('#geo-map-view [data-ip-context-select]');
+  assert.ok(select);assert.equal(select.tagName,'SELECT');assert.equal(select.disabled,false);
+  assert.notEqual(select.value,address);assert.ok([...select.options].some(o=>o.value===address));
+  select.focus();assert.equal(h.document.activeElement,select);
+  select.value=address;select.dispatchEvent(new h.win.Event('change',{bubbles:true}));
+  h.drain();await tick();h.drain();
+  const current=h.document.querySelector('#geo-map-view [data-ip-context-select]');
+  assert.ok(current?.isConnected);assert.equal(current.tagName,'SELECT');assert.equal(current.value,address);
+  assert.equal(h.document.querySelectorAll('[data-ip-context-select]').length,1);
+  assert.equal(h.document.querySelector('[data-ip-context-address]').textContent,address);
+  assert.equal(h.document.querySelector('.topology-geo-canvas').dataset.selectedNodeId,node.id);
+  assert.ok(h.document.querySelector('#geo-node-detail').textContent.startsWith(address));
+  assert.equal(h.document.querySelector('[data-ip-context-query]').disabled,false);
+  assert.equal(h.requests.length,1,'Geo selection must not fetch another report or IP context');
+  assert.equal(JSON.stringify(report),before);
+  assert.equal(h.document.activeElement.tagName,'SELECT','Geo selection must not drop focus to BODY');
+  assert.equal(h.document.activeElement,current,'focus belongs to the current Geo selector, including an owner-checked replacement');
+ }finally{h.close();}
+});
+
+test('WEB-04 deferred Geo selection work cannot steal focus after the user moves to query',async()=>{
+ const h=await harness();try{
+  await h.app.start('topology');h.drain();await h.view('geo-map');
+  const select=h.document.querySelector('#geo-map-view [data-ip-context-select]');
+  select.focus();select.value='1.1.1.1';select.dispatchEvent(new h.win.Event('change',{bubbles:true}));
+  // Move focus before queued rendering completes. Do not activate the query.
+  const query=h.document.querySelector('#geo-map-view [data-ip-context-query]');
+  assert.ok(query);assert.equal(query.disabled,false);query.focus();assert.equal(h.document.activeElement,query);
+  h.drain();await tick();h.drain();
+  const currentQuery=h.document.querySelector('#geo-map-view [data-ip-context-query]');
+  assert.ok(currentQuery?.isConnected);
+  assert.equal(h.document.activeElement,currentQuery,'late focus restoration must not override a newer focus choice');
+  assert.equal(h.document.querySelector('#geo-map-view [data-ip-context-select]').value,'1.1.1.1');
+  assert.equal(h.document.querySelector('[data-ip-context-address]').textContent,'1.1.1.1');
+  assert.equal(h.requests.length,1,'focusing query is not consent to query');
+ }finally{h.close();}
+});
+
+test('WEB-04 retired Geo SELECT callbacks cannot change successor identity or steal query focus',async()=>{
+ const h=await harness();try{
+  await h.app.start('topology');h.drain();await h.view('geo-map');
+  const report=h.app.getOwnedReport('topology'),before=JSON.stringify(report);
+  const retired=h.document.querySelector('#geo-map-view [data-ip-context-select]');
+  retired.focus();retired.value='1.1.1.1';retired.dispatchEvent(new h.win.Event('change',{bubbles:true}));
+  // Keep old rendering callbacks queued across real navigation. The harness's
+  // no-op scheduler cancellation deliberately delivers even retired work.
+  h.document.querySelector('[data-view-link="topology"]').click();await tick();
+  h.document.querySelector('[data-view-link="geo-map"]').click();await tick();
+  const successor=h.document.querySelector('#geo-map-view [data-ip-context-select]');
+  const query=h.document.querySelector('#geo-map-view [data-ip-context-query]');
+  assert.equal(retired.isConnected,false,'navigation retired the old control');
+  assert.ok(successor?.isConnected);assert.equal(successor.value,'1.1.1.1');
+  assert.ok(query);assert.equal(query.disabled,false);query.focus();assert.equal(h.document.activeElement,query);
+  // Dispatch the actual listener retained by the old control, not a fabricated
+  // callback. It must not select another IP, remount the successor or query.
+  retired.value='9.9.9.9';retired.dispatchEvent(new h.win.Event('change',{bubbles:true}));
+  assert.equal(h.document.activeElement,h.document.querySelector('#geo-map-view [data-ip-context-query]'));
+  h.drain();await tick();h.drain();
+  const currentQuery=h.document.querySelector('#geo-map-view [data-ip-context-query]');
+  assert.ok(currentQuery?.isConnected);
+  assert.equal(h.document.activeElement,currentQuery,'retired selection/render callbacks cannot restore focus into the successor');
+  assert.equal(h.document.querySelector('#geo-map-view [data-ip-context-select]').value,'1.1.1.1');
+  assert.equal(h.document.querySelector('[data-ip-context-address]').textContent,'1.1.1.1');
+  const node=report.compact_topology.nodes.find(n=>n.address==='1.1.1.1');
+  assert.equal(h.document.querySelector('.topology-geo-canvas').dataset.selectedNodeId,node.id);
+  assert.ok(h.document.querySelector('#geo-node-detail').textContent.startsWith('1.1.1.1'));
+  assert.equal(h.document.querySelectorAll('[data-ip-context-panel]').length,1);
+  assert.equal(h.requests.length,1);assert.equal(JSON.stringify(report),before);
+ }finally{h.close();}
+});
+
 test('eligible compact/full positive-hop facts include missing Geo and exclude execution failures, private and synthetic nodes',()=>{
  for(const form of ['full','compact']){
   const raw=readFileSync(new URL(`../testdata/geo-details-rich-${form}-report.json`,import.meta.url),'utf8');
