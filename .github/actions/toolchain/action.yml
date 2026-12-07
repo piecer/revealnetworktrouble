@@ -35,3 +35,14 @@ runs:
         cmdline-tools-version: '12266719'
         packages: 'platforms;android-37.0 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1'
         log-accepted-android-sdk-licenses: false
+    - name: Select pinned Android native tools
+      if: inputs.android == 'true'
+      shell: bash
+      run: |
+        # Runner defaults can point at a different side-by-side NDK.
+        export ANDROID_NDK_HOME="${ANDROID_HOME:?}/ndk/27.2.12479018"
+        export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+        export ANDROID_CMAKE_HOME="$ANDROID_HOME/cmake/3.22.1"
+        python3 scripts/android-native-tools.py --sdk "$ANDROID_HOME"
+        printf 'ANDROID_NDK_HOME=%s\nANDROID_NDK_ROOT=%s\nANDROID_CMAKE_HOME=%s\n' \
+          "$ANDROID_NDK_HOME" "$ANDROID_NDK_ROOT" "$ANDROID_CMAKE_HOME" >> "${GITHUB_ENV:?}"
