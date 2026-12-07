@@ -21,7 +21,9 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Spinner;
 import android.widget.TextView;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.checknetwork.app.core.ApiError;
 import com.checknetwork.app.core.CheckCapabilities;
 import com.checknetwork.app.core.CheckKind;
@@ -113,6 +115,17 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState){
         super.onCreate(savedInstanceState);setContentView(R.layout.activity_main);bindViews();
+        View scroll=findViewById(R.id.scroll);
+        // Capture this view's baseline once, never padding from a previous dispatch.
+        final int left=scroll.getPaddingLeft(),top=scroll.getPaddingTop(),right=scroll.getPaddingRight(),bottom=scroll.getPaddingBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(scroll,(view,insets)->{
+            Insets safe=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(left+safe.left,top+safe.top,right+safe.right,bottom+safe.bottom);
+            // Keep IME handling separate and leave insets available to descendants.
+            return insets;
+        });
+        // Posting on the inflated root defers the initial request until attachment.
+        scroll.post(()->ViewCompat.requestApplyInsets(scroll));
         ViewCompat.setAccessibilityHeading(findViewById(R.id.hero_heading),true);
         ViewCompat.setAccessibilityHeading(findViewById(R.id.targets_heading),true);
         Object previous=getLastNonConfigurationInstance();
@@ -477,7 +490,7 @@ public final class MainActivity extends Activity {
             android.widget.ScrollView scroll = findViewById(R.id.scroll);
             android.graphics.Rect anchor = new android.graphics.Rect();
             scroll.offsetDescendantRectToMyCoords(overview, anchor);
-            scroll.scrollTo(0, Math.max(0, anchor.top - report.getPaddingTop()));
+            scroll.scrollTo(0, Math.max(0, anchor.top - scroll.getPaddingTop() - report.getPaddingTop()));
         };
         if (overview.isLaidOut()) overview.post(reveal);
         else overview.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
