@@ -4,26 +4,29 @@
 
 워크플로는 `.github/workflows/ci.yml`과 `release.yml`이다. 모든 외부 Actions는 커밋 SHA로 고정하며 토큰 권한은 `contents: read`, checkout credential 보존은 비활성화한다. PR에서 secret이나 쓰기 권한을 쓰는 `pull_request_target`은 사용하지 않는다.
 
-| 이벤트 | Quick | Full | Security | 필수 완료 판정 |
-|---|---|---|---|---|
-| 모든 PR | 실행 | 의도적으로 skip | 실행 | Quick·Security 성공 + Full의 의도된 skip만 허용 |
-| main push | 실행 | 실행 | 실행 | 세 작업 전부 성공 |
-| merge_group | 실행 | 실행 | 실행 | 세 작업 전부 성공 |
-| 주간 schedule / 수동 CI 실행 | 실행 | 실행 | 실행 | 세 작업 전부 성공 |
-| v* tag / 수동 release 후보 | release job에서 전체 아카이브·보안·릴리스 검증 | 포함 | 포함 | 후보 job의 모든 게이트 성공 |
+아래는 현재 workflow 소스의 필수 작업 계약이며, 새 SHA의 hosted 실행 완료나 branch protection 활성화를 뜻하지 않는다.
 
-`CI required` 작업은 `if: always()`로 선행 작업 실패 후에도 결과를 검사한다. `scripts/ci-status.py`는 누락·실패·취소·예기치 않은 skip을 실패로 반환한다. 워크플로 자체에는 paths 필터를 두지 않아 문서 PR에서도 필수 상태가 누락되지 않는다. gate 스크립트는 실제 종료 코드를 보존하고, Bash의 pipefail로 `tee`가 검사 실패를 숨기지 않게 한다.
+| 이벤트 | Quick | Full | Security | Minimum Go | Android PR | Browser | 필수 완료 판정 |
+|---|---|---|---|---|---|---|---|
+| 모든 PR | 실행 | 의도적으로 skip | 실행 | 실행 | 실행 | 실행 | Quick·Security·Minimum Go·Android PR·Browser 성공; Full만 의도된 skip 허용 |
+| main push | 실행 | 실행 | 실행 | 실행 | 의도적으로 skip | 실행 | Quick·Full·Security·Minimum Go·Browser 성공; Android PR만 의도된 skip 허용 |
+| merge_group | 실행 | 실행 | 실행 | 실행 | 의도적으로 skip | 실행 | main push와 동일 |
+| 주간 schedule / 수동 CI 실행 | 실행 | 실행 | 실행 | 실행 | 의도적으로 skip | 실행 | main push와 동일 |
+
+`Minimum Go declared by go.mod`는 `go.mod`에서 버전을 읽어 build·vet를 실행한다. Android PR은 `make android-check`, non-PR Full은 기존 `make ci`의 Android 경로를 사용한다. Browser는 모든 CI 이벤트에서 별도 `make ci-browser`를 실행한다. Full/Android PR은 상호 보완하며 Browser를 대신하지 않는다. `v*` tag와 수동 release 후보는 별도 `release.yml`의 보안·clean archive·production release verifier 계약을 따르며 위 Browser job을 실행한 것으로 간주하지 않는다.
+
+`CI required` 작업은 `if: always()`로 선행 작업 실패 후에도 결과를 검사한다. `scripts/ci-status.py`는 누락·실패·취소·예기치 않은 skip을 실패로 반환한다. 비활성 Full/Android PR도 결과가 필요하며 success 또는 해당 모드에서 허용한 skipped만 수용한다. 위 표의 skip은 실제 workflow의 실행 조건이다. 워크플로 자체에는 paths 필터를 두지 않아 문서 PR에서도 필수 상태가 누락되지 않는다. gate 스크립트는 실제 종료 코드를 보존하고, Bash의 pipefail로 `tee`가 검사 실패를 숨기지 않게 한다.
 
 ## 로컬 실행
 
-Git, Docker CLI/Compose, Python 3, Go 및 Node가 필요하다. 기존 Go 테스트 중 Compose config 계약은 daemon 변경 없이 Docker Compose CLI를 사용한다. Full에는 Linux 호스트 C11 컴파일러·링커/개발 헤더, JDK 17, Android platform 37.0/build-tools 36.0.0, NDK 27.2.12479018 및 CMake 3.22.1이 추가로 필요하다. host JNI 검증을 포함한 [전체 Android 필수 환경](../android/README.md)을 따른다.
+Git, Docker CLI/Compose, Python 3, Go 및 Node가 필요하다. `make ci`의 Compose 통합 교차 검증은 daemon 변경 없이 Docker Compose CLI를 사용한다. 기본 `make test`의 Compose 구성 계약은 순수 Go로 검사하므로 Docker CLI가 없어도 강제된다. Full/Android PR에는 Linux 호스트 C11 컴파일러·링커/개발 헤더, JDK 17, Android platform 37.0/build-tools 36.0.0, NDK 27.2.12479018 및 CMake 3.22.1이 추가로 필요하다. host JNI 검증을 포함한 [전체 Android 필수 환경](../android/README.md)을 따른다.
 
 ```sh
 # GitHub와 같은 수정 Go 툴체인만 해당 명령에 적용한다. 시스템 Go를 변경하지 않는다.
 export GOTOOLCHAIN=go1.26.11
-export JAVA_HOME="$HOME/.local/java/temurin-17"
-export ANDROID_HOME="$HOME/.local/share/checknetwork-android/sdk"
-export ANDROID_SDK_ROOT="$ANDROID_HOME"
+# 설치된 system JDK 17과 SDK는 Make의 자동 탐색을 사용한다.
+# 별도 설치를 선택할 때만 유효한 JAVA_HOME/ANDROID_HOME을 명시한다.
+make android-env
 # 검사 로그와 scanner binary는 저장소 밖에 둔다.
 export CI_EVIDENCE_DIR="$(mktemp -d "${TMPDIR:?}/checknetwork-ci.XXXXXX")"
 export CI_TOOLS_DIR="${TMPDIR}/checknetwork-ci-tools"
@@ -33,9 +36,30 @@ make ci-security
 ```
 
 - `ci-quick`: 기존 `frontend-deps`, `test`, `web-test-syntax`, `vet`, `build` 재사용.
-- `ci-policy`: stdlib Python unittest로 필수 작업 상태 조합, 보안 게이트 실패 주입, release 입력, 워크플로 계약, 검토된 npm 보안 수정의 최소 버전 및 release base 준비를 검증한다. `make test`와 `make ci`에도 포함된다.
+- `ci-policy`: stdlib Python unittest로 필수 작업 상태 조합, browser entrypoint·toolchain·receipt·process ownership, 보안 게이트 실패 주입, release 입력, 워크플로 계약, 검토된 npm 보안 수정의 최소 버전 및 release base 준비를 검증한다. `make test`와 `make ci`에도 포함되지만 실제 Chromium 실행을 대신하지 않는다.
 - `ci-workflows`: actionlint 1.7.12로 GitHub 표현식·스키마·실행 스크립트를 검사한다.
 - `ci-security`: 도구를 고정 버전으로 준비한 뒤 `security-test`, `go-vuln`, `npm-audit`, `secret-scan`을 모두 실행한다. 하나가 실패해도 나머지 결과를 수집하지만 최종 성공으로 처리하지 않는다.
+
+### Canonical Chromium 준비와 실행
+
+Linux·Python 3와 준비된 Go/Node가 필요하다. Playwright는 `frontend/package.json`/lock의 검증용 dev dependency `1.64.1`이며 Chromium/headless-shell revision `1248` (`156.0.8078.4`)을 사용한다. 아래 설치 단계는 네트워크와 필요 시 OS dependency 설치 권한을 사용한다. 검증 단계와 분리하며 제품 runtime 의존성이나 자동 fallback으로 만들지 않는다.
+
+```sh
+# 저장소 루트; 설치 단계 (네트워크 허용, 별도 승인된 환경)
+unset PLAYWRIGHT_PATH IP_CONTEXT_CHROMIUM NODE_OPTIONS NODE_PATH PWDEBUG
+# PW_TEST_* 변수가 있다면 그것도 제거한 환경을 사용한다.
+export CI_EVIDENCE_DIR="${CI_EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:?}/checknetwork-browser.XXXXXX")}"
+make frontend-deps
+export PLAYWRIGHT_BROWSERS_PATH="$(mktemp -d "${TMPDIR:?}/checknetwork-playwright.XXXXXX")"
+node frontend/node_modules/playwright/cli.js install --with-deps chromium
+go mod download
+
+# 같은 shell; 검증 단계에는 설치하지 않으며 준비된 package/cache를 사용한다.
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
+  make ci-browser BROWSER_OUTPUT_DIR="$CI_EVIDENCE_DIR"
+```
+
+`make ci-browser`는 현재 바이너리를 빌드하고 `scripts/ci-browser.sh all`을 호출한다. local `frontend/node_modules`의 exact locked package를 요구하며 symlink package 경로·caller-selected Playwright/browser override를 거부한다. 위 Go 설정은 toolchain/module 자동 다운로드를 막는 것이지 OS 네트워크 격리 보장은 아니다. canonical launcher는 npm/Chromium 설치를 수행하지 않는다. 실제 실행 목록·fixture 대 real-handler provenance·receipt/정리 계약과 별도 선택 gate는 [테스트 기준](TESTING.md)에 있다. `make test`/`make ci`만으로 이 Chromium 경로가 실행되지는 않는다.
 
 ## 버전과 보안 검사 범위
 
@@ -76,13 +100,13 @@ GitHub Release 작성, container registry push, 배포, 태그 생성은 없다.
 
 ## 로그 보존
 
-Quick/Security/Full은 성공·실패 모두 runner temp 아래 증거를 artifact로 보관한다(14일). Full에는 Android test XML/lint report도 포함한다. release 로그와 성공 후보는 30일 보관한다. 후보 artifact 업로드는 기본 success 조건을 사용하며, 앞선 gate나 로그 업로드가 실패하면 실행되지 않는다. Secret scanner는 redacted 로그만 보존하고 credential 자체를 산출물로 남기지 않는다.
+Quick/Security/Full/Minimum Go/Android PR/Browser는 성공·실패 모두 증거 업로드를 시도한다(14일). Full과 Android PR에는 Android test XML/lint report도 포함한다. Browser는 고유 실행 디렉터리의 source manifest, command/검증 receipt, 로그와 생성된 capture를 보존하며 hidden staging 파일도 업로드한다. 설치·실행 실패로 생성되지 않은 receipt/capture를 성공으로 대체하지 않는다. release 로그와 성공 후보는 30일 보관한다. 후보 artifact 업로드는 기본 success 조건을 사용하며, 앞선 gate나 로그 업로드가 실패하면 실행되지 않는다. Secret scanner는 redacted 로그만 보존하고 credential 자체를 산출물로 남기지 않는다.
 
 ## Merge 차단 활성화 — 관리자 작업
 
 저장소 파일만으로 GitHub branch protection을 바꿀 수는 없다. 워크플로 반영 후 실제 PR의 `CI required` check가 생성되는지 확인하고, main ruleset/branch protection의 required status checks에 이 check를 지정해야 한다. strict/up-to-date 요구와 관리자 우회 여부도 저장소 정책에 맞춰 설정한다. merge queue를 사용하면 merge_group 이벤트 결과까지 확인한다.
 
-2026-11-07 로컬 재개 시 read-only API 조회는 `Branch not protected (HTTP 404)`를 반환했다. 따라서 현재 merge 차단을 활성화했다고 주장하지 않는다. 워크플로 push, 의도적인 실패 PR, branch protection readback은 별도 승인 후 수행해야 한다.
+2026-11-07 로컬 재개 시 read-only API 조회는 `Branch not protected (HTTP 404)`를 반환했다. 이는 과거 readback이며 현재 설정의 재검증이나 merge 차단 활성화 증거가 아니다. 워크플로 push, 의도적인 실패 PR, branch protection readback은 별도 승인 후 수행해야 한다.
 
 ## 취약점 대응 기준
 

@@ -1,6 +1,6 @@
 # 현재 프로젝트 검토 및 개선 계획
 
-> 상태: 2026-12-07 사용자 승인으로 단계별 구현·검증·커밋 시작. 푸시·관리자 설정·배포·실기기/시험망 작업 및 선택 기능 확대는 별도 승인 범위다.
+> 상태: 2026-12-07 사용자 승인으로 단계별 구현·검증·커밋 시작. 2026-12-08 현재 A–C와 D/GATE-02 코드는 로컬 검증 후 커밋됐고 DOC-01 문서 정합성은 이 변경에 반영했다. 새 SHA의 hosted 수용은 아직 수행하지 않았다. 초기 감사 상태와 현재 실행은 아래에서 구분한다. 푸시·관리자 설정·배포·실기기/시험망 작업 및 선택 기능 확대는 별도 승인 범위다.
 > 실행 원칙: 항목별 RED → 최소 수정 → GREEN → 독립 검토. 서로 다른 제품 결함을 한 번의 대규모 리팩터링으로 묶지 않는다.
 
 ## 1. 목표와 기준점
@@ -9,11 +9,11 @@
 
 **구조:** 기존 Go API/진단 생산자, Web ESM/Canvas, Android Java/JNI 구조와 폐쇄형 보고서 계약을 유지한다. 새로운 플랫폼이나 화면 대체물을 만들지 않고 실제 입력 → 생산자 → 응답 → 화면/내보내기 경로를 수리한다.
 
-**검토 기준:** 2026-12-07, `main`, commit `1e4376281caadd5cddba9a07274d0776fb5c10ff`, tree `4736110097bfe161d8a37bbca59933afd9fef5d6`. 감사 시작과 최종 소스 확인 시 tracked 작업 트리는 clean이었다. 아래 코드 위치는 이 기준점의 줄 번호다.
+**검토 기준:** 2026-12-07, `main`, commit `1e4376281caadd5cddba9a07274d0776fb5c10ff`, tree `4736110097bfe161d8a37bbca59933afd9fef5d6`. 감사 시작과 최종 소스 확인 시 tracked 작업 트리는 clean이었다. 아래 초기 감사/수정 계약의 코드 위치는 이 기준점의 줄 번호다. §2의 상태 표와 §8은 초기 감사 이력이며 현재 진행 상태는 §9의 승인된 실행 기록을 따른다.
 
 - 저장소의 루트 Markdown 진입 문서 한도는 `backend/diagnostic/documentation_contract_test.go:34-40`에 있다. 이를 완화하거나 기존 문서를 이동하지 않고 요청한 `PLAN.md`를 `docs/PLAN.md`에 둔다.
 - 현재 소스에서 P0 결함은 확인하지 못했다. 이는 전체 보안·운영 환경의 무결함 보증이 아니다.
-- 현재 CI가 실패 중인 것은 아니다. 동일 SHA의 GitHub CI run `47825175394`에서 Quick, Full, Security, Minimum Go, CI required가 모두 success임을 조회했다. 이 결과는 아래 신규 경계 사례나 production release gate의 성공을 뜻하지 않는다.
+- 초기 감사 기준 SHA의 CI가 실패 중인 것은 아니었다. 동일 SHA의 GitHub CI run `47825175394`에서 Quick, Full, Security, Minimum Go, CI required가 모두 success임을 조회했다. 이 결과는 아래 신규 경계 사례나 production release gate의 성공을 뜻하지 않는다.
 - 기존 구현을 재구현 과제로 잡지 않는다: 내장 Web, strict full/compact 계약, SSRF 재검증, admission/응답 상한, Android 로컬 진단·native traceroute, 폼 안내·draft 보존, route 비교, rich 2D/3D 그래프, Unknown 접기, 오프라인 Geo 지도는 이미 있다. 이전 Android 숫자 주소의 DNS fallback 및 CI NDK 선택 문제도 현재 코드에서 다시 미해결로 분류하지 않는다.
 
 ### 근거 등급
@@ -29,7 +29,9 @@
 
 P1은 데이터 보존 또는 릴리스/병합 통제에 우선 대응할 항목, P2는 도달 가능한 진단·요청·표시 오류 또는 중요한 검증 공백, P3는 국소 접근성·문서 정합성이다. 관리자·실기기 작업은 제품 결함과 별도 완료 상태를 갖는다.
 
-| ID | 우선순위 | 분류 | 개선 내용 | 상태 |
+**초기 감사 상태(2026-12-07):** 아래 미착수/승인 필요 표기는 원래 계획의 기준선이다. 이미 통합한 항목을 다시 미해결로 분류하지 않으며, 현재 상태는 §9에서 갱신한다.
+
+| ID | 우선순위 | 분류 | 개선 내용 | 초기 상태 |
 |---|---|---|---|---|
 | REL-01 | P1 | artifact 확인 | nginx에 없는 `wget`을 호출하는 Web health/release smoke | 미착수 |
 | WEB-01 | P1 | 실행 재현 | 저장 실패가 기존 IP 라벨을 삭제하거나 저장 성공으로 표시 | 미착수 |
@@ -131,7 +133,7 @@ P1은 데이터 보존 또는 릴리스/병합 통제에 우선 대응할 항목
 
 ### GATE-02 — PR Android와 실제 브라우저의 필수 자동 수용
 
-- 현재 정책: `.github/workflows/ci.yml:41-56,120-137`과 `scripts/ci-status.py`는 PR의 Full skip을 의도적으로 허용한다. Quick은 Android build/test를 실행하지 않는다. Full의 Web 부분도 `scripts/ci-inner.sh:32-46` 기준 Node/jsdom이며 Chromium을 실행하지 않는다. 이것은 CI 고장이 아니라 현재의 검증 범위다.
+- 초기 감사 시 정책(기준 SHA): `.github/workflows/ci.yml:41-56,120-137`과 `scripts/ci-status.py`는 PR의 Full skip을 의도적으로 허용한다. Quick은 Android build/test를 실행하지 않는다. Full의 Web 부분도 `scripts/ci-inner.sh:32-46` 기준 Node/jsdom이며 Chromium을 실행하지 않는다. 이것은 당시 CI 고장이 아니라 당시 검증 범위다. D 후보의 변경된 현재 source 계약은 §9와 [CI 표](CI.md)에 따로 기록한다.
 - 제안된 고정 event matrix: PR은 기존 Quick/Security/Minimum Go + 별도 Android PR job + Browser job 성공을 요구하고 Full skip만 허용한다. main push/merge_group/schedule/workflow_dispatch는 기존 Full + Browser 성공을 요구하고 Android PR job의 의도된 skip만 허용한다. 누락/실패/취소/unexpected skip은 `CI required`에서 실패한다.
 - Android PR job은 기존 toolchain action의 `android: true`와 `make android-check`를 재사용한다. non-PR Full에 동일 작업을 중복 추가하지 않는다. JDK/NDK/CMake의 strict local override 검증은 유지한다.
 - Browser job의 필수 범위는 기존 `make web-test-browser`와 `make web-test-embedded-browser`, 이번 Web 입력/저장/최대-report/focus 회귀다. Playwright/Chromium은 검토한 exact version/revision을 검증용으로 고정하고 production runtime에 끌어들이지 않는다. 설치 실패·timeout·missing receipt는 실패이며 screenshot/receipt는 성공과 실패 모두 보존한다.
@@ -180,7 +182,7 @@ P1은 데이터 보존 또는 릴리스/병합 통제에 우선 대응할 항목
 
 ## 7. 실행 시 검증 기준
 
-아래는 향후 구현의 gate이며 이번 감사에서 전부 실행했다는 뜻이 아니다. clean exact-SHA가 필요한 명령은 미커밋 작업 트리에 억지로 적용하지 않는다.
+아래는 구현 시 적용할 gate이며 초기 감사에서 전부 실행했다는 뜻이 아니다. 항목별 후속 실행 여부는 §9와 source-bound receipt를 따른다. clean exact-SHA가 필요한 명령은 미커밋 작업 트리에 억지로 적용하지 않는다.
 
 ```sh
 # Go/Web 및 정책 변경의 기본 회귀
@@ -196,9 +198,9 @@ make ci-policy ci-workflows
 # Android 변경: canonical launcher와 양 variant, native/lint/APK 포함
 make android-check
 
-# 검증용 pinned Playwright/Chromium 준비 후, 소유한 loopback 자원만 사용
-make web-test-browser
-make web-test-embedded-browser
+# docs/CI.md의 local locked Playwright/Chromium 설치를 별도로 완료한 뒤 실행
+# canonical caller에는 PLAYWRIGHT_PATH 등 override를 전달하지 않는다.
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off make ci-browser
 
 # 최종 문서 수정 뒤 반드시 새로 실행
 # 캐시된 이전 성공이나 APK hash만으로 문서 변경을 검증했다고 하지 않는다.
@@ -211,7 +213,7 @@ git diff --check
 
 수용 receipt에는 source SHA/overlay, 명령·종료 코드, runtime/toolchain, 실제 실행 범위, artifact hash, 남은 제한을 함께 기록한다. 환경 설치 실패, 원하는 동작의 RED, 현재 결함을 확인한 characterization exit 0을 서로 다른 결과로 분류한다.
 
-## 8. 이번 감사에서 실제로 확인한 것과 하지 않은 것
+## 8. 초기 감사에서 실제로 확인한 것과 하지 않은 것 (2026-12-07)
 
 ### 확인한 것
 
@@ -251,8 +253,8 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 |---|---|---|
 | A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
 | B — API-01 / API-02 / PROTO-01 | 완료 | API-01 `8fae347`, API-02 `8b1e843`, PROTO-01 `5d06f24`; 통합 gate·커밋 bytes 확인 |
-| C — Web 입력/표시/focus / Android inset | 항목별 통합 진행 중 | WEB-03 `40a37bd`, WEB-02 `d795c02`, AND-01 `aff0b0a`; WEB-04 통합 검증 중, device 판정 별도 |
-| D — CI / 현재 문서 | 대기 | 로컬 gate와 아직 실행하지 않은 hosted gate를 분리 |
+| C — Web 입력/표시/focus / Android inset | 로컬 구현·커밋 완료 | WEB-03 `40a37bd`, WEB-02 `d795c02`, AND-01 `aff0b0a`, WEB-04 `92610da`; device 판정 별도 |
+| D — CI / 현재 문서 | GATE-02 로컬 코드 커밋 완료; DOC-01 문서 정합성 반영 | GATE-02 `557a0d3`; precommit frozen bytes의 통합 gate와 커밋 blob 일치 확인. 문서 커밋은 uncached 계약 검사 후 기록; 새 SHA hosted 수용은 미수행 |
 | E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
 | F — 선택 기능 / 추가 측정 | 보류 | 별도 필요성·범위 승인 전 구현하지 않음 |
 
@@ -365,3 +367,25 @@ Geo 선택만 바뀌는 redraw에는 정확히 현재 소유한 context view를 
 격리 후보의 `make test test-race vet build web-test-syntax`, 새 browser script의 개별 syntax와 Chromium 검증, 독립 소스/회귀 검토가 통과했다. 실행은 부모가 수행했고 reviewer는 source와 보존된 증거만 검토했다. 통합 checkout에서도 전체 필수 gate를 새로 통과한 경우에만 단계 커밋한다. `frontend/geo-focus.browser.cjs`의 상시 browser/syntax inventory 편입은 D/GATE-02에 남겨 둔다.
 
 원래 RED·후속 GREEN·source 및 통합 receipt는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/web04-evidence/`에 보존한다. 좁은 viewport는 Chromium viewport 변경이지 실제 모바일 IME나 접근성 도구 검증이 아니다.
+
+2026-12-08 통합 기록: WEB-04를 `92610da5b98f8a369f5bac1179e3851ade77139a`로 로컬 커밋했다. 이로써 C의 구현 커밋은 완료됐으며 Android 기기·screen reader·hosted/배포 수용은 별도다.
+
+### D / GATE-02 — 필수 작업 행렬과 source-bound browser 수용
+
+2026-12-08 통합 결과: 격리 후보의 검증·독립 소스 검토 뒤 root에 통합했고, 부모가 frozen precommit source bytes의 프로젝트·browser·Android 전체 host gate를 새로 통과한 뒤 receipt/artifact/source hash를 재대조했다. GATE-02는 `557a0d32365c5bd76cb3df9a28b8253a2e8f931a` (tree `12d01e5897e1243d1e7958ad4c2ddc951c57236c`)로 로컬 커밋했으며 검토·검증한 bytes와 커밋 blob이 일치한다. 빌드는 커밋 전 실행했으므로 산출물의 VCS metadata가 새 커밋을 지칭한다고 주장하지 않는다. `integration/acceptance.json`의 당시 commit-pending 기록과 후속 `integration/committed.json`을 함께 보존한다. 이 기록은 GATE-02 코드 커밋 당시의 수용이며 DOC-01 문서 검증은 아래의 별도 범위다. 푸시·새 SHA hosted 실행은 수행하지 않았다.
+
+현재 workflow 소스는 Quick/Security/Minimum Go/Browser를 모든 CI 이벤트에서 요구한다. PR에는 Android PR의 `make android-check` 성공과 Full의 의도된 skip을, non-PR에는 Full의 `make ci` 성공과 Android PR의 의도된 skip을 적용한다. 누락·실패·취소·unexpected skip은 `CI required` 실패다. Browser는 `make ci`와 분리된 `make ci-browser`이며 exact locked Playwright와 준비된 Chromium을 사용한다. 설치 단계, source-bound receipt 검증과 원래 owner의 종료/retirement를 분리하고 timeout이나 누락된 capture를 PASS로 바꾸지 않는다. 정확한 필수/선택 script 목록은 [테스트 기준](TESTING.md), event matrix와 설치 절차는 [CI 문서](CI.md)에 있다.
+
+원래 Android canonical 실행은 `trace_jni_loopback`의 `successor isolated timeout` 단언에서 실패했고 뒤의 unit/lint/APK 단계에는 도달하지 못했다. 그 실행은 실제 반환 observation/status를 출력하지 않아 **원인은 여전히 불명**이다. 별도 관측 실행의 TIMEOUT 성공은 NO_REPRO 진단이지 원래 실패의 원인 규명이나 canonical 실패 면제가 아니다.
+
+사용자는 이후 successor **fixture admission만** IPv4/IPv6 각각 **총 호출 최대 3회**로 바꾸는 것을 승인했다. 매 호출 40ms와 CTest 20초는 그대로다. 취소 worker 종료·잔여 packet 없음 확인 후, 주소 없음/scope 0/RTT -1/errno·origin·type·code 0/correlation NONE/quoted bytes 0인 정확한 `NOT_SENT`와 bounded receiver의 no-packet 증거일 때만 다음 호출을 허용한다. 성공은 같은 빈 packet facts를 가진 실제 production JNI `TIMEOUT`과 예상 loopback peer의 실제 16-byte successor datagram 하나, 추가 packet 없음이 모두 성립해야 한다. 다른 status·예외·malformed facts·잘못되거나 누락/추가된 packet·상한 소진은 재시도 없이 실패한다. 첫 호출 성공 보장은 이 승인으로 바뀐 검증 범위이며 `NOT_SENT` 자체를 성공으로 수용하지 않는다.
+
+변경은 host-test helper/CMake/control library에 한정된다. production `trace_core.c`, `trace_jni.c`, `NativeTraceProbe.java`나 app 동작을 바꾸지 않는다. Synthetic policy 대조군, 실제 native delayed-setup의 zero-send/recovery/exhaustion 증거, 후속 격리 canonical `make android-check`와 독립 검토를 각각 보존한다. 후속 host native/JVM·unit·lint·debug/minified unsigned APK 성공은 원래 raw 실패를 지우거나 기기/서명 배포 수용을 증명하지 않는다.
+
+증거 루트는 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/gate02-evidence/`다. `android-fresh.log`, `android-failure-diagnosis.json`, `jni-fixture-contract-review.json`의 원래 실패·당시 승인 대기 판정은 그대로 남기고 `jni-admission/authorization.json`, native/policy 대조군, `jni-admission/canonical-android.json` 및 `review-accepted.json`을 후속 기록으로 구분한다. browser 초기 receipt/namespace·embedded HTML 변환·필수 capture 거부와 후속 성공도 별도 보존한다. 이 scratch는 자동 정리 가능한 임시 증거이며 영구 hosted artifact가 아니다.
+
+### D / DOC-01 — 현재 계약과 역사적 pending 분리
+
+현재 CI 표에 Minimum Go와 상호 보완 Android/Full 및 별도 Browser를 반영하고, canonical local package-lock 설치·필수 inventory·receipt/cleanup·offline 설정의 한계를 문서에 반영했다. Gradle companion은 legacy 또는 modern 완전 집합만 허용하고 subset/혼합은 거부한다. 과거 pending/실패는 해당 단계의 기록으로 남기며 변동하는 inventory 수량은 live 문서 대신 XML/receipt와 기존 archive에 둔다. 최종 문서 반영 뒤 uncached documentation contract와 diff 검사를 새로 통과한 경우에만 DOC-01을 별도 커밋한다. 코드 gate의 수용과 문서 gate의 수용을 구분하며 최종 검증·커밋 identity는 Git 이력과 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/doc01-evidence/`에 기록한다.
+
+기존 Web dirty-edit에 focus한 임의 `requestSubmit()`의 owner-invalidation 동작은 이번 native-validation 수정이나 Browser inventory 편입으로 해결하지 않았다. 새 SHA의 hosted PR/non-PR jobs/artifacts, branch protection/실패 PR, signed release·실기기·외부/liveservice acceptance를 완료로 표시하지 않는다. E의 관리자/배포·기기 수용과 F의 선택 기능은 계속 별도 승인 범위다.
