@@ -1,6 +1,6 @@
 # 현재 프로젝트 검토 및 개선 계획
 
-> 상태: 2026-12-07 사용자 승인으로 단계별 구현·검증·커밋 시작. 2026-12-08 현재 A–C와 D/GATE-02 코드는 로컬 검증 후 커밋됐고 DOC-01 문서 정합성은 이 변경에 반영했다. 새 SHA의 hosted 수용은 아직 수행하지 않았다. 초기 감사 상태와 현재 실행은 아래에서 구분한다. 푸시·관리자 설정·배포·실기기/시험망 작업 및 선택 기능 확대는 별도 승인 범위다.
+> 상태: 2026-12-08, A–D 구현은 PR #27로 main에 반영됐고 병합 후 SHA `2f20f9b11ce63acd80f0d0d96c8474d210f47cfa`의 hosted non-PR CI까지 수용했다. E/GATE-01은 승인된 main 보호 설정과 REST·GraphQL 재조회까지 완료했다. 실제 실패 PR 병합 차단·성공 PR 수용 시험, 최종 SHA의 릴리스·배포·실기기/시험망 검증과 F 선택 기능은 아직 미수행이며 별도 승인·환경이 필요하다. 아래 과거 단계의 로컬-only 기록은 당시 이력으로 보존하며, 후속 실행은 §9 마지막 갱신을 따른다.
 > 실행 원칙: 항목별 RED → 최소 수정 → GREEN → 독립 검토. 서로 다른 제품 결함을 한 번의 대규모 리팩터링으로 묶지 않는다.
 
 ## 1. 목표와 기준점
@@ -254,8 +254,8 @@ scratch는 영구 CI artifact가 아니며 자동 정리될 수 있다. 구현 �
 | A — REL-01 / WEB-01 | 완료 | REL-01 `c1cb8cf`, WEB-01 `2a78185`; 각 수용 gate와 커밋 bytes 확인 |
 | B — API-01 / API-02 / PROTO-01 | 완료 | API-01 `8fae347`, API-02 `8b1e843`, PROTO-01 `5d06f24`; 통합 gate·커밋 bytes 확인 |
 | C — Web 입력/표시/focus / Android inset | 로컬 구현·커밋 완료 | WEB-03 `40a37bd`, WEB-02 `d795c02`, AND-01 `aff0b0a`, WEB-04 `92610da`; device 판정 별도 |
-| D — CI / 현재 문서 | GATE-02 로컬 코드 커밋 완료; DOC-01 문서 정합성 반영 | GATE-02 `557a0d3`; precommit frozen bytes의 통합 gate와 커밋 blob 일치 확인. 문서 커밋은 uncached 계약 검사 후 기록; 새 SHA hosted 수용은 미수행 |
-| E — 관리자 / 배포·기기 수용 | 별도 승인·환경 필요 | 미완료를 완료로 표시하지 않음 |
+| D — CI / 현재 문서 | 구현 및 명시된 SHA의 PR/non-PR hosted 수용 완료 | 원래 코드 `557a0d3`·문서 `285392c`, 후속 CI 수정 `479f2b7`; PR run `48033248602`와 병합 후 main `2f20f9b`의 run `48055125504` attempt 2 및 산출물 확인. 이 후속 문서 변경의 원격 실행은 별도 |
+| E — 관리자 / 배포·기기 수용 | main 보호 설정·API 확인 완료; 실제 정책 시험·배포·기기 수용 미완료 | PR 필수, GitHub Actions의 `CI required`, 최신화·관리자 강제, force push·삭제 금지 확인. 실제 병합 시도와 배포·기기는 승인 범위에 포함하지 않았음 |
 | F — 선택 기능 / 추가 측정 | 보류 | 별도 필요성·범위 승인 전 구현하지 않음 |
 
 ### A / REL-01 — 수정 및 선행 검증
@@ -388,4 +388,43 @@ Geo 선택만 바뀌는 redraw에는 정확히 현재 소유한 context view를 
 
 현재 CI 표에 Minimum Go와 상호 보완 Android/Full 및 별도 Browser를 반영하고, canonical local package-lock 설치·필수 inventory·receipt/cleanup·offline 설정의 한계를 문서에 반영했다. Gradle companion은 legacy 또는 modern 완전 집합만 허용하고 subset/혼합은 거부한다. 과거 pending/실패는 해당 단계의 기록으로 남기며 변동하는 inventory 수량은 live 문서 대신 XML/receipt와 기존 archive에 둔다. 최종 문서 반영 뒤 uncached documentation contract와 diff 검사를 새로 통과한 경우에만 DOC-01을 별도 커밋한다. 코드 gate의 수용과 문서 gate의 수용을 구분하며 최종 검증·커밋 identity는 Git 이력과 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/doc01-evidence/`에 기록한다.
 
-기존 Web dirty-edit에 focus한 임의 `requestSubmit()`의 owner-invalidation 동작은 이번 native-validation 수정이나 Browser inventory 편입으로 해결하지 않았다. 새 SHA의 hosted PR/non-PR jobs/artifacts, branch protection/실패 PR, signed release·실기기·외부/liveservice acceptance를 완료로 표시하지 않는다. E의 관리자/배포·기기 수용과 F의 선택 기능은 계속 별도 승인 범위다.
+DOC-01 로컬 커밋 당시에는 새 SHA의 hosted PR/non-PR jobs/artifacts와 branch protection/실패 PR, signed release·실기기·외부/liveservice acceptance가 미수행이었다. 이 당시 상태를 아래 후속 수용과 구분한다. 기존 Web dirty-edit에 focus한 임의 `requestSubmit()`의 owner-invalidation 동작은 native-validation 수정이나 Browser inventory 편입으로 해결하지 않았으며 별도 후속 항목으로 남는다.
+
+### D / 후속 갱신 — PR 및 병합 후 hosted 수용
+
+2026-12-08: 사용자 승인으로 PR #27을 게시하고 hosted CI에서 드러난 ShellCheck SC2155를 수정했다. command substitution을 `export`와 분리해 browser cache 할당 실패가 성공으로 가려지지 않게 했으며 실제 workflow shell의 실패 전파 회귀와 독립 검토를 거쳐 `479f2b7de62fe86f69149eb8f6200c513af79cb1`을 게시했다. 원래 실패 run `48026241968`은 후속 성공으로 대체하거나 삭제하지 않았다.
+
+PR run `48033248602` attempt 1은 Quick·Security·Minimum Go·Android PR·Browser·`CI required`가 성공했고 Full만 PR 정책대로 skip했다. 실제 checkout인 synthetic merge `e4425fa818417ba71ea1ea9ba5b7c22e907038d6`와 PR head의 tree·source binding을 확인했다. PR #27은 이후 main에 반영됐으며 최종 SHA는 `2f20f9b11ce63acd80f0d0d96c8474d210f47cfa`다. 원래 PR head와 이 main의 tree는 `740eec01307fb6fa4bf731ba484e2e5669f24cb2`로 같다. 앞선 A–D의 단계별 커밋은 당시 원브랜치 이력으로 보존한다.
+
+병합 후 main run `48055125504` attempt 1은 native 검증을 통과한 뒤 Android unit runtime dependency인 `org.robolectric:nativeruntime-dist-compat:1.0.20` 다운로드에서 Maven Central HTTP 429로 실패했다. 해당 단위 테스트 본문과 뒤의 lint/APK 완료를 이 시도로 주장하지 않는다. 원래 로그·산출물을 hash 검증해 보존한 뒤 코드나 gate를 바꾸지 않고 동일 SHA의 전체 workflow를 한 번 재실행했다.
+
+attempt 2에서는 Quick·Full·Security·Minimum Go·Browser·`CI required`가 성공했고 Android PR만 non-PR 정책대로 skip했다. 새 실행의 산출물은 run/SHA, producer job, 생성 시각과 archive digest를 대조했다. 실제 전달된 browser source manifest·command retirement·capture hash, Full의 Go/Web·race·vet·build·Android unit/lint/assemble 결과와 archived XML을 확인했다. Full API binary의 VCS revision은 위 main SHA이고 modified=false이며 Browser의 embedded binary hash와도 일치했다. 이 확인은 산출물 재조회이며 브라우저나 Android native 실행을 로컬에서 새로 반복했다는 뜻이 아니다.
+
+hosted Android에서는 `CHECKNETWORK_GREETING_WIRE_CORPUS`가 공급되지 않아 선택적인 `exactGoHandlerWireManifestIsReplayedWhenProvided`가 명시적으로 skip됐다. 항상 실행되는 공통 local-transport corpus와 구분하며, 앞선 manifest-supplied 로컬 실행의 무-skip 결과를 hosted 실행으로 옮겨 적지 않는다. 위 hosted 수용은 명시한 SHA에 한정되고 이 후속 문서 변경의 새 커밋을 원격에서 실행한 증거는 아니다. release workflow, 기존 서비스 재배포, 서명 APK 설치·기기 수용도 포함하지 않는다.
+
+보존된 증거는 기존 임시 루트 `/home/piecer/.hermes/cache/scratch/plan-remediation-93_qpgi_/`의 `pr27-ci-fix-48026241968/hosted-artifact-readback.json`, `postmerge-2f20f9b/attempt1-preserved.json`, `postmerge-2f20f9b/attempt2-acceptance.json`에 있다. 테스트 inventory 수량은 이 receipt/XML에 두며 live 계획에 복제하지 않는다. scratch는 자동 정리될 수 있고 hosted artifact도 [CI 문서](CI.md)의 보관 기간을 따른다.
+
+### E / GATE-01 — 승인된 설정과 실제 정책 시험의 경계
+
+2026-12-08: 사용자가 main 보호 설정과 API 확인만 승인했다. 이전 `main.protected=false` 및 비어 있던 inherited ruleset 목록을 보존하고, 정확히 main에 classic branch protection을 적용했다. REST와 GraphQL을 각각 재조회해 다음 설정을 확인했다.
+
+- PR 경유를 요구하되 `required_approving_review_count=0`으로 추가 리뷰 승인은 요구하지 않는다.
+- required check는 GitHub Actions 앱 `15368`의 정확한 `CI required`이며, strict/up-to-date를 요구한다.
+- 관리자에게도 정책을 강제하고 force push와 브랜치 삭제를 허용하지 않는다.
+- PR 및 force push bypass 허용 목록은 비어 있다.
+- main은 protected=true이고 위 `2f20f9b11ce63acd80f0d0d96c8474d210f47cfa`에서 변경되지 않았다. 정책 적용은 소스 변경·추가 커밋·실제 merge를 수반하지 않았다.
+
+설정 요청의 deprecated `contexts`/`checks` 동시 전송과 개인 저장소의 조직 전용 bypass 목록 필드는 API에서 거부됐다. 각각 GET으로 보호가 아직 생성되지 않았음을 확인해 실패 증거를 보존했으며, 지원되지 않는 요청 형식만 정정했다. required check의 provider binding이나 관리자 강제를 느슨하게 하지 않았다. 설정 전후와 검증 기록은 위 임시 루트의 `gate01-main-protection/completed.json` 및 인접 request/readback 파일에 있다.
+
+이 결과는 **설정·API 확인 완료**이지 §4의 **일반 권한으로 실제 실패 PR 병합 거부 및 성공 PR 수용 완료**가 아니다. 현재 사용한 계정의 저장소 권한은 admin이며, 관리자 강제 상태로 수행하는 시험과 별도 일반 권한 계정의 시험도 구분해야 한다. 실제 실패/성공 PR의 merge 시도, direct/force push·삭제 시도, 배포·서명·실기기 작업은 승인 범위에서 제외했고 실행하지 않았다.
+
+### 다음 작업 — E 수용 진입 조건
+
+| 순서 / 범위 | 현재 상태 | 다음 실행의 필수 조건 |
+|---|---|---|
+| E / 실제 병합 정책 시험 | 미수행; 설정 확인만 완료 | 시험 PR의 생성·게시, 실패 시 merge 거부 확인과 성공 후 실제 merge 범위를 별도 승인. 일반 권한 계정 준비 또는 관리자 강제 시험만 수행한다는 제한을 명시. 보호 결함이 있으면 시험 문서가 main에 병합될 수 있음을 포함해 허용 범위를 확정 |
+| E / 최종 SHA 릴리스·배포 수용 | 미수행; REL-01의 과거 SHA 검증과 구분 | 검증할 exact SHA·artifact와 소유 자원 범위를 지정. release 후보 검증과 실제 registry 게시·배포 권한을 분리하고 기존 서비스·base/cache를 보존 |
+| E / 서명 APK·기기·시험망 수용 | 미수행 | 대상 기기/API/ABI, 승인된 APK hash·서명 경로 및 통제된 시험망을 지정. 비밀값을 문서·채팅·저장소에 기록하지 않으며 host/Robolectric 성공으로 대체하지 않음 |
+| F / samples·retained facts·GeoIP 종료·성능 | 보류 | 원하는 항목과 작은 계약·예산·검증 범위를 먼저 선택. E의 환경 공백을 이유로 임의 기능 확대를 시작하지 않음 |
+
+위 실제 정책 시험의 범위가 확정되기 전에는 추가 원격 쓰기나 merge를 하지 않는다. 이 후속 기록 변경은 문서 정합성 작업으로 별도 검증·로컬 커밋하며, 미수행 수용 항목을 완료로 바꾸지 않는다.
