@@ -22,13 +22,16 @@
 Git, Docker CLI/Compose, Python 3, Go 및 Node가 필요하다. `make ci`의 Compose 통합 교차 검증은 daemon 변경 없이 Docker Compose CLI를 사용한다. 기본 `make test`의 Compose 구성 계약은 순수 Go로 검사하므로 Docker CLI가 없어도 강제된다. Full/Android PR에는 Linux 호스트 C11 컴파일러·링커/개발 헤더, JDK 17, Android platform 37.0/build-tools 36.0.0, NDK 27.2.12479018 및 CMake 3.22.1이 추가로 필요하다. host JNI 검증을 포함한 [전체 Android 필수 환경](../android/README.md)을 따른다.
 
 ```sh
+set -e
 # GitHub와 같은 수정 Go 툴체인만 해당 명령에 적용한다. 시스템 Go를 변경하지 않는다.
 export GOTOOLCHAIN=go1.26.11
+command -v shellcheck >/dev/null
 # 설치된 system JDK 17과 SDK는 Make의 자동 탐색을 사용한다.
 # 별도 설치를 선택할 때만 유효한 JAVA_HOME/ANDROID_HOME을 명시한다.
 make android-env
 # 검사 로그와 scanner binary는 저장소 밖에 둔다.
-export CI_EVIDENCE_DIR="$(mktemp -d "${TMPDIR:?}/checknetwork-ci.XXXXXX")"
+CI_EVIDENCE_DIR="$(mktemp -d "${TMPDIR:?}/checknetwork-ci.XXXXXX")"
+export CI_EVIDENCE_DIR
 export CI_TOOLS_DIR="${TMPDIR}/checknetwork-ci-tools"
 make ci-quick ci-workflows
 make ci
@@ -37,7 +40,7 @@ make ci-security
 
 - `ci-quick`: 기존 `frontend-deps`, `test`, `web-test-syntax`, `vet`, `build` 재사용.
 - `ci-policy`: stdlib Python unittest로 필수 작업 상태 조합, browser entrypoint·toolchain·receipt·process ownership, 보안 게이트 실패 주입, release 입력, 워크플로 계약, 검토된 npm 보안 수정의 최소 버전 및 release base 준비를 검증한다. `make test`와 `make ci`에도 포함되지만 실제 Chromium 실행을 대신하지 않는다.
-- `ci-workflows`: actionlint 1.7.12로 GitHub 표현식·스키마·실행 스크립트를 검사한다.
+- `ci-workflows`: actionlint 1.7.12로 GitHub 표현식·스키마·실행 스크립트를 검사한다. CI와 같은 셸 분석을 하려면 ShellCheck가 PATH에 있어야 한다. 없으면 actionlint가 해당 분석을 생략하므로 위 예제는 먼저 존재 여부를 확인한다.
 - `ci-security`: 도구를 고정 버전으로 준비한 뒤 `security-test`, `go-vuln`, `npm-audit`, `secret-scan`을 모두 실행한다. 하나가 실패해도 나머지 결과를 수집하지만 최종 성공으로 처리하지 않는다.
 
 ### Canonical Chromium 준비와 실행
@@ -45,12 +48,15 @@ make ci-security
 Linux·Python 3와 준비된 Go/Node가 필요하다. Playwright는 `frontend/package.json`/lock의 검증용 dev dependency `1.64.1`이며 Chromium/headless-shell revision `1248` (`156.0.8078.4`)을 사용한다. 아래 설치 단계는 네트워크와 필요 시 OS dependency 설치 권한을 사용한다. 검증 단계와 분리하며 제품 runtime 의존성이나 자동 fallback으로 만들지 않는다.
 
 ```sh
+set -e
 # 저장소 루트; 설치 단계 (네트워크 허용, 별도 승인된 환경)
 unset PLAYWRIGHT_PATH IP_CONTEXT_CHROMIUM NODE_OPTIONS NODE_PATH PWDEBUG
 # PW_TEST_* 변수가 있다면 그것도 제거한 환경을 사용한다.
-export CI_EVIDENCE_DIR="${CI_EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:?}/checknetwork-browser.XXXXXX")}"
+CI_EVIDENCE_DIR="${CI_EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:?}/checknetwork-browser.XXXXXX")}"
+export CI_EVIDENCE_DIR
 make frontend-deps
-export PLAYWRIGHT_BROWSERS_PATH="$(mktemp -d "${TMPDIR:?}/checknetwork-playwright.XXXXXX")"
+PLAYWRIGHT_BROWSERS_PATH="$(mktemp -d "${TMPDIR:?}/checknetwork-playwright.XXXXXX")"
+export PLAYWRIGHT_BROWSERS_PATH
 node frontend/node_modules/playwright/cli.js install --with-deps chromium
 go mod download
 
