@@ -55,7 +55,8 @@ REVISION ?= $(shell git rev-parse HEAD 2>/dev/null)
 	android-assemble android-check ci-inner ci ci-clean-archive release verify-release \
 	verify-release-real verify-api-archive-real verify-web-archive-real verify-archives-real
 
-.PHONY: web-test-deployment web-test-deployment-live web-test-embedded-browser
+.PHONY: web-test-deployment web-test-deployment-live web-test-embedded-browser ci-browser
+export BROWSER_OUTPUT_DIR
 
 test: android-env-bootstrap-test ci-policy
 	go test ./...
@@ -75,15 +76,17 @@ web-test-syntax:
 	npm --prefix frontend run test:syntax
 
 web-test-browser:
-	node frontend/browser-gates.cjs $(if $(BROWSER_OUTPUT_DIR),"$(BROWSER_OUTPUT_DIR)")
-	$(MAKE) web-test-cors-browser
+	sh scripts/ci-browser.sh browser
 
-# Optional real-binary acceptance; PLAYWRIGHT_PATH can select a matching external installation.
+# All entrypoints use the locked local package and the same evidence/custody gate.
 web-test-embedded-browser: build
-	node frontend/embedded-ui.browser.cjs "$(abspath bin/checknetwork-api)" $(if $(BROWSER_OUTPUT_DIR),"$(BROWSER_OUTPUT_DIR)")
+	sh scripts/ci-browser.sh embedded
 
 web-test-cors-browser:
-	CHECKNETWORK_RUN_BROWSER_TESTS=1 go test ./backend/api -run '^TestCORSRetryAfterBrowser$$' -count=1 -v
+	sh scripts/ci-browser.sh cors
+
+ci-browser: build
+	sh scripts/ci-browser.sh all
 
 web-test-deployment:
 	CHECKNETWORK_RUN_INTEGRATION_TESTS=1 node --test frontend/deployment.test.js

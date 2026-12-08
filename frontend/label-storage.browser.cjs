@@ -225,6 +225,9 @@ const server = http.createServer((req, res) => {
         await page.reload();
         await page.waitForFunction(() => document.querySelector('#ip-labels-view').dataset.state === 'ready');
         assert.equal((await stored(page)).length, 2);
+        if (receipt.cases.every(item => item === record || item.passed)) {
+          await page.screenshot({ path: path.join(output, 'success.png'), fullPage: true });
+        }
       } finally { await page.close(); }
     });
     assert.deepEqual(sourceHashes(), receipt.source_sha256, 'source must remain unchanged during browser acceptance');
