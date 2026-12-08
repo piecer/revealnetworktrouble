@@ -126,6 +126,62 @@ class PipelineDefinitionTests(unittest.TestCase):
         self.assertIn('include-hidden-files: true', browser)
         self.assertIn("if: github.event_name != 'pull_request'", jobs['full'])
 
+    def test_browser_install_preserves_cache_creation_failure(self):
+        # Run the actual workflow shell with synthetic installers, not the SDK.
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        step = workflow.split('      - name: Install locked browser tooling before verification\n', 1)[1]
+        block = re.search(r'^        run: \|\n((?:          [^\n]*\n)*)', step, re.M)
+        if block is None:
+            self.fail('browser installer shell must be present')
+        script = '\n'.join(line[10:] for line in block.group(1).splitlines()) + '\n'
+        bash, mktemp = shutil.which('bash'), shutil.which('mktemp')
+        if bash is None or mktemp is None:
+            self.fail('bash and mktemp are required for workflow shell controls')
+        shim = ('#!' + sys.executable + '\n'
+                'import json, os, sys\nfrom pathlib import Path\n'
+                'name = Path(sys.argv[0]).name\n'
+                'with open(os.environ["TRACE"], "a") as stream:\n'
+                '    stream.write(json.dumps([name, os.environ.get("PLAYWRIGHT_BROWSERS_PATH")]) + "\\n")\n'
+                'if name == "mktemp":\n'
+                '    if os.environ["FAIL_MKTEMP"] == "yes":\n'
+                '        sys.exit(73)\n'
+                '    os.execv(os.environ["REAL_MKTEMP"], ["mktemp", *sys.argv[1:]])\n')
+        for fail in (True, False):
+            with self.subTest(mktemp_fails=fail), tempfile.TemporaryDirectory(
+                    prefix='ci-browser-cache-', dir=os.environ.get('TMPDIR')) as temporary:
+                root = Path(temporary)
+                tools = root / 'tools'; tools.mkdir()
+                runner = root / 'runner temporary'; runner.mkdir()
+                borrowed = root / 'prior cache'; borrowed.mkdir()
+                marker = borrowed / 'keep'; marker.write_bytes(b'unchanged')
+                for name in ('make', 'mktemp', 'node', 'go'):
+                    executable = tools / name
+                    executable.write_text(shim); executable.chmod(0o700)
+                environment = root / 'github environment'; environment.write_bytes(b'PRESERVED=yes\n')
+                trace = root / 'calls.jsonl'
+                env = dict(PATH=str(tools) + os.pathsep + os.defpath, RUNNER_TEMP=str(runner),
+                           CI_EVIDENCE_DIR=str(root / 'evidence'), GITHUB_ENV=str(environment),
+                           TRACE=str(trace), REAL_MKTEMP=mktemp, FAIL_MKTEMP='yes' if fail else 'no',
+                           PLAYWRIGHT_BROWSERS_PATH=str(borrowed))
+                result = subprocess.run([bash, '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
+                                        env=env, capture_output=True, timeout=10, check=False)
+                calls = [json.loads(line) for line in trace.read_text().splitlines()]
+                self.assertEqual(marker.read_bytes(), b'unchanged')
+                if fail:
+                    self.assertEqual(result.returncode, 73, result.stderr)
+                    self.assertEqual([row[0] for row in calls], ['make', 'mktemp'])
+                    self.assertEqual(environment.read_bytes(), b'PRESERVED=yes\n')
+                    self.assertEqual(list(runner.iterdir()), [])
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual([row[0] for row in calls], ['make', 'mktemp', 'node', 'go'])
+                    caches = list(runner.iterdir()); self.assertEqual(len(caches), 1)
+                    self.assertTrue(caches[0].is_dir() and not caches[0].is_symlink())
+                    self.assertEqual(calls[2][1], str(caches[0]))
+                    self.assertEqual(calls[3][1], str(caches[0]))
+                    self.assertEqual(environment.read_text(),
+                                     'PRESERVED=yes\nPLAYWRIGHT_BROWSERS_PATH=' + str(caches[0]) + '\n')
+
     def test_workflow_result_environment_reaches_the_real_status_cli(self):
         # Synthetic job outcomes, but actual YAML bindings and actual CLI consumer.
         body = (ROOT / '.github/workflows/ci.yml').read_text().split('\n  required:\n', 1)[1]

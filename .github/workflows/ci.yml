@@ -157,7 +157,8 @@ jobs:
         run: |
           mkdir -p "$CI_EVIDENCE_DIR"
           make frontend-deps 2>&1 | tee "$CI_EVIDENCE_DIR/browser-install.log"
-          export PLAYWRIGHT_BROWSERS_PATH="$(mktemp -d "$RUNNER_TEMP/checknetwork-playwright.XXXXXX")"
+          PLAYWRIGHT_BROWSERS_PATH="$(mktemp -d "$RUNNER_TEMP/checknetwork-playwright.XXXXXX")"
+          export PLAYWRIGHT_BROWSERS_PATH
           printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           node frontend/node_modules/playwright/cli.js install --with-deps chromium 2>&1 | tee -a "$CI_EVIDENCE_DIR/browser-install.log"
           go mod download 2>&1 | tee -a "$CI_EVIDENCE_DIR/browser-install.log"
