@@ -1,14 +1,25 @@
 // Run through make web-test-cors-browser: real Go handlers, no intercepted API traffic.
 const assert = require('node:assert/strict');
-const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
-const urls = JSON.parse(process.argv[2]);
-const watchdog = setTimeout(() => { console.error('CORS browser gate timed out'); process.exit(1); }, 50000);
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
+const output = process.env.BROWSER_GATE_OUTPUT
+  ? path.resolve(process.env.BROWSER_GATE_OUTPUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'checknetwork-cors-'));
+if (process.env.BROWSER_GATE_OUTPUT) fs.mkdirSync(output, { recursive: false });
+const receipt = { schema: 'checknetwork.cors-browser.v1', passed: false, results: [], deniedOriginBlocked: false,
+  errors: [], browser: null, source: {}, cleanup: { browserClosed: false } };
 (async () => {
-  let browser;
+  let browser, page, watchdog, failure, timedOut = false;
   try {
+    const urls = JSON.parse(process.argv[2]);
+    const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+    receipt.source['state.js'] = crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'state.js'))).digest('hex');
+    watchdog = setTimeout(() => {
+      timedOut = true; receipt.errors.push('watchdog_timeout');
+      void browser?.close().catch(() => {});
+    }, 50000);
     browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage();
-    const errors = []; page.on('pageerror', error => errors.push(error.message));
+    receipt.browser = browser.version();
+    page = await browser.newPage();
+    const errors = []; page.on('pageerror', error => { errors.push(error.message); if (receipt.errors.length < 8) receipt.errors.push('page_error'); });
     await page.goto(urls.ui);
     const results = await page.evaluate(async urls => {
       const { parseResponse } = await import('/state.js');
@@ -26,6 +37,7 @@ const watchdog = setTimeout(() => { console.error('CORS browser gate timed out')
       }
       return results;
     }, urls);
+    receipt.results = results;
     for (const result of results) {
       assert.equal(result.status, result.name === 'draining' ? 503 : 429);
       assert.match(result.retryAfter, /^[1-9][0-9]*$/, 'native fetch must expose Retry-After');
@@ -42,9 +54,22 @@ const watchdog = setTimeout(() => { console.error('CORS browser gate timed out')
       catch (error) { return error instanceof TypeError; }
     }, urls.draining);
     assert.equal(blocked, true, 'a disallowed second origin must remain blocked');
-    console.log(JSON.stringify({ results, deniedOriginBlocked: blocked }));
+    receipt.deniedOriginBlocked = blocked;
+    await page.screenshot({ path: path.join(output, 'success.png') });
+    receipt.passed = true;
+  } catch (error) {
+    failure = error; receipt.errors.push('execution_failed');
+    if (page) await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => { receipt.errors.push('screenshot_failed'); });
   } finally {
-    if (browser) await browser.close();
     clearTimeout(watchdog);
+    try { if (browser) await browser.close(); }
+    catch (error) { receipt.errors.push('browser_cleanup_failed'); failure ||= error; }
+    receipt.cleanup.browserClosed = !browser || !browser.isConnected();
+    receipt.passed = receipt.passed && !timedOut && receipt.errors.length === 0 && receipt.cleanup.browserClosed;
+    try { fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx' }); }
+    catch (error) { failure ||= error; }
   }
+  if (failure) throw failure;
+  assert.equal(receipt.passed, true, 'CORS browser completion failed');
+  console.log(JSON.stringify(receipt));
 })().catch(error => { console.error(error); process.exitCode = 1; });

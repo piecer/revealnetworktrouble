@@ -1,6 +1,5 @@
 // Optional acceptance for the real embedded API binary; no production service is restarted.
 // PLAYWRIGHT_PATH=/path/to/playwright make web-test-embedded-browser [BROWSER_OUTPUT_DIR=/path]
-const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,12 +7,19 @@ const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
+const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const binary = path.resolve(process.argv[2] || path.join(root, 'bin/checknetwork-api'));
 const parent = process.argv[3] || os.tmpdir();
-fs.mkdirSync(parent, { recursive: true });
-const output = fs.mkdtempSync(path.join(parent, 'checknetwork-embedded-'));
-const receipt = { passed: false, binary, cases: [], localization: [], errors: [], output };
+let output;
+if (process.env.BROWSER_GATE_OUTPUT) {
+  output = path.resolve(process.env.BROWSER_GATE_OUTPUT); fs.mkdirSync(output, { recursive: false });
+} else {
+  fs.mkdirSync(parent, { recursive: true }); output = fs.mkdtempSync(path.join(parent, 'checknetwork-embedded-'));
+}
+const receipt = { schema: 'checknetwork.embedded-browser.v1', passed: false, binary, binarySHA256: null,
+  cases: [], localization: [], errors: [], output, browser: null, origin: null, source: {}, children: [],
+  cleanup: { browserClosed: false, fixtureClosed: false, childrenClosed: false } };
 const children = new Set();
 
 async function startAPI(mode = 'trusted-local') {
@@ -44,21 +50,29 @@ async function startAPI(mode = 'trusted-local') {
 }
 
 (async () => {
-  // Preflight the matching package/browser before provisioning any API resources.
-  const browser = await chromium.launch();
-  receipt.browser = browser.version();
-  const fixture = http.createServer((request, response) => {
-    if (request.url === '/warning') response.statusCode = 503;
-    response.end('owned local TCP/HTTP fixture');
-  });
-  let fixtureOpen = false;
+  let browser, fixture, currentPage, failure;
   try {
-    await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve)); fixtureOpen = true;
+    // Keep setup inside the receipt boundary, before any API resource exists.
+    const { expectedEmbeddedAsset } = require('./embedded-assets.cjs');
+    const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+    browser = await chromium.launch(); receipt.browser = browser.version();
+    receipt.binarySHA256 = crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
+    fixture = http.createServer((request, response) => {
+      if (request.url === '/warning') response.statusCode = 503;
+      response.end('owned local TCP/HTTP fixture');
+    });
+    await new Promise((resolve, reject) => { fixture.once('error', reject); fixture.listen(0, '127.0.0.1', resolve); });
     const target = `127.0.0.1:${fixture.address().port}`;
     const base = await startAPI(); receipt.origin = base;
+    for (const name of ['index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js', 'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'geo-map.js']) {
+      const expected = expectedEmbeddedAsset(name, fs.readFileSync(path.join(root, 'frontend', name)));
+      const served = Buffer.from(await (await fetch(`${base}/${name}`)).arrayBuffer());
+      assert.deepEqual(served, expected, `embedded asset bytes: ${name}`);
+      receipt.source[name] = crypto.createHash('sha256').update(served).digest('hex');
+    }
     const topology = fs.readFileSync(path.join(root, 'testdata/geo-details-rich-compact-report.json'), 'utf8');
     for (const width of [1440, 375]) {
-      const page = await browser.newPage({ viewport: { width, height: 1000 } });
+      const page = currentPage = await browser.newPage({ viewport: { width, height: 1000 } });
       const errors = [], requests = [];
       page.on('pageerror', error => errors.push(error.message));
       page.on('request', request => requests.push(request.url()));
@@ -174,10 +188,10 @@ async function startAPI(mode = 'trusted-local') {
       }, `http://${target}/blocked-by-csp`);
       assert.equal(blocked, true, 'CSP blocks inline scripts and cross-origin fetch');
       await page.waitForFunction(() => window.cspViolations.some(v => v.directive === 'connect-src') && window.cspViolations.some(v => v.directive === 'script-src-elem'));
-      await page.close();
+      await page.close(); currentPage = null;
     }
     const publicBase = await startAPI('public');
-    const page = await browser.newPage();
+    const page = currentPage = await browser.newPage();
     await page.goto(publicBase);
     assert.equal(await page.locator('#api-base-url').inputValue(), publicBase);
     const auth = await page.evaluate(async () => {
@@ -187,25 +201,46 @@ async function startAPI(mode = 'trusted-local') {
     });
     assert.deepEqual(auth, { denied: 401, allowed: 200 });
     receipt.cases.push({ view: 'public-mode', source: 'real API, public UI and preserved API Bearer auth', ...auth });
-    await page.close();
+    await page.close(); currentPage = null;
     assert.equal(receipt.cases.length, 13, 'all viewports/views plus public auth must execute');
     assert.equal(receipt.localization.length, 4, 'both languages at both viewport widths must execute');
     receipt.passed = true;
+  } catch (error) {
+    failure = error; receipt.errors.push('execution_failed');
+    if (currentPage) await currentPage.screenshot({ path: path.join(output, 'failure.png') }).catch(() => { receipt.errors.push('screenshot_failed'); });
   } finally {
-    await browser.close();
-    if (fixtureOpen) { fixture.closeAllConnections(); await new Promise(resolve => fixture.close(resolve)); }
-    receipt.children = [];
-    for (const child of children) {
-      child.kill('SIGTERM');
-      let timer;
+    // Start every finalizer before awaiting any: one failed/hung browser close
+    // must not prevent stopping the fixture and the originally owned API handles.
+    const recordFailure = (error, code) => { failure ||= error; receipt.errors.push(code); };
+    const apiClose = [...children].map(async child => {
+      let timer, cleanupTimedOut = false;
       try {
-        const result = await Promise.race([child.done, new Promise(resolve => { timer = setTimeout(() => { child.kill('SIGKILL'); resolve({ cleanupTimedOut: true }); }, 5000); })]);
-        receipt.children.push(result);
-        if (result.code !== 0) receipt.passed = false;
-      } finally { clearTimeout(timer); }
-    }
-    fs.writeFileSync(path.join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
-    console.log(JSON.stringify(receipt, null, 2));
-    assert.ok(receipt.children.every(result => result.code === 0), 'all owned API processes must stop normally');
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+        timer = setTimeout(() => { cleanupTimedOut = true; child.kill('SIGKILL'); }, 5000);
+        const result = await child.done; // KILL request is not a close acknowledgement.
+        if (result.code !== 0 || cleanupTimedOut) recordFailure(new Error('owned API shutdown failed'), 'api_cleanup_failed');
+        return { ...result, cleanupTimedOut };
+      } catch (error) { recordFailure(error, 'api_cleanup_failed'); return { code: null, signal: null, cleanupTimedOut }; }
+      finally { clearTimeout(timer); }
+    });
+    const browserClose = (async () => {
+      try { if (browser) await browser.close(); receipt.cleanup.browserClosed = !browser || !browser.isConnected(); }
+      catch (error) { recordFailure(error, 'browser_cleanup_failed'); }
+    })();
+    const fixtureClose = (async () => {
+      try {
+        if (fixture?.listening) { fixture.closeAllConnections(); await new Promise((resolve, reject) => fixture.close(error => error ? reject(error) : resolve())); }
+        receipt.cleanup.fixtureClosed = !fixture?.listening;
+      } catch (error) { recordFailure(error, 'fixture_cleanup_failed'); }
+    })();
+    receipt.children = await Promise.all(apiClose);
+    receipt.cleanup.childrenClosed = receipt.children.every(result => result.code === 0 && result.cleanupTimedOut === false);
+    await Promise.all([browserClose, fixtureClose]);
+    receipt.passed = receipt.passed && receipt.errors.length === 0 && Object.values(receipt.cleanup).every(value => value === true);
+    try { fs.writeFileSync(path.join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx' }); }
+    catch (error) { failure ||= error; }
   }
+  if (failure) throw failure;
+  assert.equal(receipt.passed, true, 'embedded browser completion failed');
+  console.log(JSON.stringify(receipt, null, 2));
 })().catch(error => { console.error(error); process.exitCode = 1; });

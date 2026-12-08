@@ -135,6 +135,10 @@ function fixture(payload) {
                 assert.deepEqual(record.requests.at(-1), { targets: [{ kind: active, address: addresses[active], expected_status: value }], timeout_ms: 5000 });
                 assert.deepEqual((await probe()).invalid, []);
               }
+              if (mode === 'enter' && invalid === '600' && inactive === 'tcp' && active === 'https'
+                  && receipt.cases.every(item => item === record || item.passed)) {
+                await page.screenshot({ path: path.join(output, 'success.png'), fullPage: true });
+              }
               record.passed = true;
             } catch (error) {
               record.error = String(error.stack || error);

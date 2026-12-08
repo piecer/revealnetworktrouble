@@ -68,8 +68,12 @@ public final class TraceJniSmoke {
                     sink.setSoTimeout(1500); sink.receive(new DatagramPacket(new byte[32],32)); stop.set(true);
                     check(task.get(750,TimeUnit.MILLISECONDS).status()==NativeTraceProbe.Status.CANCELLED,"JNI cancellation");
                 } finally { stop.set(true); worker.join(1500); check(!worker.isAlive(),"native worker leaked"); }
-                check(NativeTraceProbe.probe(address,sink.getLocalPort(),1,40,new AtomicBoolean()).status()==NativeTraceProbe.Status.TIMEOUT,"successor isolated timeout");
+                // At most three total calls; only proved pre-send expiry admits
+                // another. Success still requires real TIMEOUT and one packet.
+                SuccessorAdmission.run(address,sink.getLocalPort(),NativeTraceProbe::probe,
+                    SuccessorAdmission.receiver(sink),System.out);
                 check(NativeTraceProbe.probe(address,sink.getLocalPort(),1,40,new AtomicBoolean(true)).status()==NativeTraceProbe.Status.CANCELLED,"precancel");
+                SuccessorAdmission.requireEmpty(SuccessorAdmission.receiver(sink),System.out,"precancel");
             }
         }
         System.out.println("JNI byte-address/typed-record/cancellation real loopback PASS");

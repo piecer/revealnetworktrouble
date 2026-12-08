@@ -3,16 +3,24 @@
 import json
 import os
 
+RESULT_NAMES = ("QUICK", "SECURITY", "FULL", "MINGO", "ANDROID_PR", "BROWSER")
+
+
+def assess(full_required, results):
+    # One validated mode bit chooses the complementary Android/Full requirement.
+    # Inactive jobs must still report success or their explicitly allowed skip.
+    return (full_required in ("true", "false")
+            and all(results.get(name) == "success" for name in ("QUICK", "SECURITY", "MINGO", "BROWSER"))
+            and (results.get("FULL") == "success"
+                 or (full_required == "false" and results.get("FULL") == "skipped"))
+            and (results.get("ANDROID_PR") == "success"
+                 or (full_required == "true" and results.get("ANDROID_PR") == "skipped")))
+
 
 def main():
     required = os.environ.get("FULL_REQUIRED")
-    results = {name: os.environ.get(name + "_RESULT", "") for name in ("QUICK", "SECURITY", "FULL", "MINGO")}
-    # The minimum-version job is never optional: it runs on every PR and merge group,
-    # so a skip there is a hole in the gate, not a pass.
-    passed = (required in ("true", "false")
-              and results["QUICK"] == results["SECURITY"] == results["MINGO"] == "success"
-              and (results["FULL"] == "success"
-                   or (required == "false" and results["FULL"] == "skipped")))
+    results = {name: os.environ.get(name + "_RESULT", "") for name in RESULT_NAMES}
+    passed = assess(required, results)
     print(json.dumps({"passed": passed, "full_required": required, "results": results}))
     return 0 if passed else 1
 

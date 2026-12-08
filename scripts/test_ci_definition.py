@@ -7,6 +7,8 @@ import unittest
 import os
 import shutil
 import tempfile
+import subprocess
+import sys
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,10 +74,11 @@ class PipelineDefinitionTests(unittest.TestCase):
             self.assertNotIn("paths:", body)
         ci = workflows[0].read_text()
         for required in ("pull_request:", "merge_group:", "schedule:", "name: CI required",
-                         "needs: [quick, full, security, min_go]", "make ci-quick ci-workflows", "make ci-security",
+                         "needs: [quick, full, security, min_go, android_pr, browser]", "make ci-quick ci-workflows", "make ci-security",
                          "FULL_REQUIRED: ${{ github.event_name != 'pull_request' }}",
                          "if: github.event_name != 'pull_request'", "python3 scripts/ci-status.py",
-                         "go-version-file: go.mod", "MINGO_RESULT: ${{ needs.min_go.result }}"):
+                         "go-version-file: go.mod", "MINGO_RESULT: ${{ needs.min_go.result }}",
+                         "ANDROID_PR_RESULT: ${{ needs.android_pr.result }}", "BROWSER_RESULT: ${{ needs.browser.result }}"):
             self.assertIn(required, ci)
         # The shared toolchain must not fall below the version go.mod declares.
         declared = re.search(r"^go ([0-9.]+)", (ROOT / "go.mod").read_text(), re.M)
@@ -95,6 +98,50 @@ class PipelineDefinitionTests(unittest.TestCase):
         for required in ("go-version: '1.26.11'", "node-version: '22.23.1'", "java-version: '17.0.21+9'",
                          "platforms;android-37.0 build-tools;36.0.0"):
             self.assertIn(required, toolchain)
+
+    def test_pr_android_and_independent_browser_jobs_use_canonical_gates(self):
+        body = (ROOT / '.github/workflows/ci.yml').read_text()
+        pairs = re.findall(r'^  ([a-z_]+):\n(.*?)(?=^  [a-z_]+:|\Z)', body.split('\njobs:\n', 1)[1], re.M | re.S)
+        jobs = dict(pairs)
+        self.assertEqual(len(pairs), len(jobs), 'no duplicate jobs')
+        for name in ('android_pr', 'browser', 'required'):
+            self.assertIn(name, jobs)
+        android = jobs['android_pr']
+        self.assertIn("if: github.event_name == 'pull_request'", android)
+        self.assertIn("android: 'true'", android)
+        browser = jobs['browser']
+        self.assertNotRegex(browser, r'(?m)^    (?:needs|if):', 'browser cannot inherit Full skipping')
+        for name, target in (('android_pr', 'android-check'), ('browser', 'ci-browser')):
+            block = jobs[name]
+            shells = re.findall(r'^        run: \|\n((?:          [^\n]*\n)*)', block, re.M)
+            active = [line.strip() for shell in shells for line in shell.splitlines()
+                      if line.strip() and not line.lstrip().startswith('#')]
+            self.assertTrue(any(line.startswith('make ' + target + ' ') for line in active), target)
+            self.assertIn('if: always()', block)
+            self.assertIn('if-no-files-found: error', block)
+        self.assertIn('make frontend-deps', browser)
+        self.assertIn('node frontend/node_modules/playwright/cli.js install --with-deps chromium', browser)
+        self.assertNotIn('npx', browser)
+        self.assertIn('PLAYWRIGHT_BROWSERS_PATH', browser)
+        self.assertIn('include-hidden-files: true', browser)
+        self.assertIn("if: github.event_name != 'pull_request'", jobs['full'])
+
+    def test_workflow_result_environment_reaches_the_real_status_cli(self):
+        # Synthetic job outcomes, but actual YAML bindings and actual CLI consumer.
+        body = (ROOT / '.github/workflows/ci.yml').read_text().split('\n  required:\n', 1)[1]
+        pairs = re.findall(r'^      ([A-Z_]+): \$\{\{ needs\.([a-z_]+)\.result \}\}$', body, re.M)
+        for mode, inactive in (('true', 'android_pr'), ('false', 'full')):
+            statuses = {job: 'success' for _, job in pairs}
+            statuses[inactive] = 'skipped'
+            env = {key: statuses[job] for key, job in pairs}
+            env['FULL_REQUIRED'] = mode
+            result = subprocess.run([sys.executable, '-I', '-S', str(ROOT / 'scripts/ci-status.py')],
+                                    env=env, capture_output=True, timeout=5, check=False)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIs(json.loads(result.stdout)['passed'], True)
+        self.assertEqual(dict(pairs), {'QUICK_RESULT': 'quick', 'SECURITY_RESULT': 'security',
+                         'FULL_RESULT': 'full', 'MINGO_RESULT': 'min_go',
+                         'ANDROID_PR_RESULT': 'android_pr', 'BROWSER_RESULT': 'browser'})
 
     def test_make_reuses_existing_gates_and_scanners_fail_closed(self):
         body = (ROOT / "Makefile").read_text()

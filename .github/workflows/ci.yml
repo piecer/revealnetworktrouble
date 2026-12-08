@@ -117,10 +117,70 @@ jobs:
           path: ${{ env.CI_EVIDENCE_DIR }}
           if-no-files-found: error
           retention-days: 14
+  android_pr:
+    name: Android PR
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+        with:
+          android: 'true'
+      - name: Canonical Android native, unit, lint and APK gates
+        run: |
+          mkdir -p "$CI_EVIDENCE_DIR"
+          make android-check 2>&1 | tee "$CI_EVIDENCE_DIR/android-pr.log"
+      - name: Preserve Android PR evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-pr-${{ github.sha }}
+          path: |
+            ${{ env.CI_EVIDENCE_DIR }}
+            android/app/build/test-results/
+            android/app/build/reports/
+          if-no-files-found: error
+          retention-days: 14
+  browser:
+    name: Browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - name: Install locked browser tooling before verification
+        run: |
+          mkdir -p "$CI_EVIDENCE_DIR"
+          make frontend-deps 2>&1 | tee "$CI_EVIDENCE_DIR/browser-install.log"
+          export PLAYWRIGHT_BROWSERS_PATH="$(mktemp -d "$RUNNER_TEMP/checknetwork-playwright.XXXXXX")"
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
+          node frontend/node_modules/playwright/cli.js install --with-deps chromium 2>&1 | tee -a "$CI_EVIDENCE_DIR/browser-install.log"
+          go mod download 2>&1 | tee -a "$CI_EVIDENCE_DIR/browser-install.log"
+      - name: Canonical fixture, real CORS and embedded-binary browser gates
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+        run: |
+          make ci-browser BROWSER_OUTPUT_DIR="$CI_EVIDENCE_DIR" 2>&1 | tee "$CI_EVIDENCE_DIR/browser.log"
+      - name: Preserve browser receipts, logs and captures even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-${{ github.sha }}
+          path: ${{ env.CI_EVIDENCE_DIR }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
   required:
     name: CI required
     if: always()
-    needs: [quick, full, security, min_go]
+    needs: [quick, full, security, min_go, android_pr, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -128,6 +188,8 @@ jobs:
       SECURITY_RESULT: ${{ needs.security.result }}
       FULL_RESULT: ${{ needs.full.result }}
       MINGO_RESULT: ${{ needs.min_go.result }}
+      ANDROID_PR_RESULT: ${{ needs.android_pr.result }}
+      BROWSER_RESULT: ${{ needs.browser.result }}
       FULL_REQUIRED: ${{ github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
