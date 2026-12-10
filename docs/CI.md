@@ -45,7 +45,7 @@ make ci-security
 
 ### Canonical Chromium 준비와 실행
 
-Linux·Python 3와 준비된 Go/Node가 필요하다. Playwright는 `frontend/package.json`/lock의 검증용 dev dependency `1.64.1`이며 Chromium/headless-shell revision `1248` (`156.0.8078.4`)을 사용한다. 아래 설치 단계는 네트워크와 필요 시 OS dependency 설치 권한을 사용한다. 검증 단계와 분리하며 제품 runtime 의존성이나 자동 fallback으로 만들지 않는다.
+Linux·Python 3와 준비된 Go/Node가 필요하다. Playwright는 `frontend/package.json`/lock의 검증용 dev dependency `1.65.2`이며 Chromium/headless-shell revision `1255` (`159.0.8154.6`)을 사용한다. 아래 설치 단계는 네트워크와 필요 시 OS dependency 설치 권한을 사용한다. 검증 단계와 분리하며 제품 runtime 의존성이나 자동 fallback으로 만들지 않는다.
 
 ```sh
 set -e
