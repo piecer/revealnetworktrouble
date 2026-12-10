@@ -7,6 +7,8 @@ import subprocess
 import unittest
 from unittest.mock import Mock
 
+import borrowed_base_identity
+import verify_api_archive
 import verify_web_archive
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +27,44 @@ def image(ref):
 
 
 class ReleaseBaseTests(unittest.TestCase):
+    def test_alpine_build_and_release_consumers_share_the_audited_pin(self):
+        # Keep this oracle independent of the producer's constants so updating
+        # only Dockerfile (or only the identity helper) cannot hide pin drift.
+        reference = "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+        config_id = "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd"
+        mod = module()
+        for consumer, actual, expected in (
+                ("prepared reference", mod.BASES[0], reference),
+                ("borrowed reference", borrowed_base_identity.BASES[0], reference),
+                ("classic config", borrowed_base_identity.CONFIG_IDS.get(reference), config_id),
+                ("archive index", verify_api_archive.PINNED_ALPINE_IMAGE_DIGEST, reference.split("@", 1)[1])):
+            with self.subTest(consumer=consumer):
+                self.assertEqual(actual, expected)
+        dockerfile = (ROOT / "Dockerfile").read_text().splitlines()
+        self.assertEqual([line for line in dockerfile if line.startswith("FROM alpine")],
+                         ["FROM " + reference + " AS traceroute", "FROM " + reference])
+        for name, required in (
+                ("scripts/verify-release.sh", "api_base=" + reference),
+                ("scripts/verify-release-resource-ownership-real-test.sh", "base=" + reference),
+                ("cmd/checknetwork-api/operations_contract_test.go",
+                 'const alpineDigest = "' + reference.split("@", 1)[1] + '"'),
+                ("cmd/checknetwork-api/operations_contract_test.go", "ARGS=image inspect " + reference),
+                ("cmd/checknetwork-api/release_lifecycle_fake_test.go", 'if ref == "' + reference + '":'),
+                ("cmd/checknetwork-api/release_lifecycle_fake_test.go", 'image_id = "' + config_id + '"')):
+            with self.subTest(path=name, required=required):
+                self.assertTrue(required in (ROOT / name).read_text(), name + ": Alpine pin drift")
+        for image_id in (reference.split("@", 1)[1], config_id):
+            with self.subTest(store_id=image_id):
+                inspected = image(reference)
+                inspected["Id"] = image_id
+                try:
+                    receipts = mod.prepare(Mock(side_effect=[
+                        "", json.dumps([inspected]), "", json.dumps([image(mod.BASES[1])]),
+                    ]))
+                except ValueError as exc:
+                    self.fail("Audited Alpine identity must be accepted: " + str(exc))
+                self.assertEqual(receipts[0], {"reference": reference, "id": image_id, "platform": "linux/amd64"})
+
     def test_nginx_build_and_release_consumers_share_the_pinned_base(self):
         mod = module()
         reference = mod.BASES[1]
@@ -44,7 +84,7 @@ class ReleaseBaseTests(unittest.TestCase):
         mod = module()
         # These config IDs are the linux/amd64 descriptors of the pinned indexes.
         config_ids = (
-            "sha256:3ea06e4cb95e726ea6c6cc4377570ac4c4050d78710004cbd631ca809daf7e8e",
+            "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
             "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b",
         )
         values = []
@@ -94,7 +134,7 @@ class ReleaseBaseTests(unittest.TestCase):
     def test_classic_identity_cannot_bypass_reference_platform_or_shape_checks(self):
         mod = module()
         config_ids = (
-            "sha256:3ea06e4cb95e726ea6c6cc4377570ac4c4050d78710004cbd631ca809daf7e8e",
+            "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
             "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b",
         )
         for index, ref in enumerate(mod.BASES):
