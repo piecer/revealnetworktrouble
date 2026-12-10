@@ -7,11 +7,11 @@ import sys
 # Registry indexes stay pinned. Classic stores expose the selected config ID;
 # containerd stores expose the index ID. Both identities describe linux/amd64.
 BASES = (
-    "alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc",
     "nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3",
 )
 CONFIG_IDS = {
-    BASES[0]: "sha256:3ea06e4cb95e726ea6c6cc4377570ac4c4050d78710004cbd631ca809daf7e8e",
+    BASES[0]: "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
     BASES[1]: "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b",
 }
 
