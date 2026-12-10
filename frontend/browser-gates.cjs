@@ -80,9 +80,9 @@ function preflight(frontend) {
   }
   const pkg = readJSON(path.join(frontend, 'package.json'));
   const lock = readJSON(path.join(frontend, 'package-lock.json'));
-  assert.equal(pkg.devDependencies?.playwright, '1.64.1', 'exact Playwright package pin required');
+  assert.equal(pkg.devDependencies?.playwright, '1.65.2', 'exact Playwright package pin required');
   assert.equal(lock.lockfileVersion, 3);
-  assert.equal(lock.packages?.['']?.devDependencies?.playwright, '1.64.1');
+  assert.equal(lock.packages?.['']?.devDependencies?.playwright, '1.65.2');
   let installedLock;
   try { installedLock = readJSON(path.join(modules, '.package-lock.json')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -90,12 +90,12 @@ function preflight(frontend) {
   for (const name of ['playwright', 'playwright-core']) {
     const key = 'node_modules/' + name, pinned = lock.packages?.[key];
     const installed = readJSON(path.join(modules, name, 'package.json'));
-    assert.equal(pinned?.version, '1.64.1', 'exact lock version required');
+    assert.equal(pinned?.version, '1.65.2', 'exact lock version required');
     assert.ok(typeof pinned.integrity === 'string' && /^sha512-[A-Za-z0-9+/]{86}==$/.test(pinned.integrity), 'lock integrity required');
     assert.equal(installed.name, name); assert.equal(installed.version, pinned.version);
     if (name === 'playwright') {
-      assert.equal(pinned.dependencies?.['playwright-core'], '1.64.1');
-      assert.equal(installed.dependencies?.['playwright-core'], '1.64.1');
+      assert.equal(pinned.dependencies?.['playwright-core'], '1.65.2');
+      assert.equal(installed.dependencies?.['playwright-core'], '1.65.2');
     }
     if (Object.hasOwn(installed, '_integrity')) assert.equal(installed._integrity, pinned.integrity);
     if (Object.hasOwn(installed, 'integrity')) assert.equal(installed.integrity, pinned.integrity);
@@ -109,7 +109,7 @@ function preflight(frontend) {
   for (const name of ['chromium', 'chromium-headless-shell']) {
     const matches = browsers.filter(browser => browser?.name === name);
     assert.equal(matches.length, 1, 'exact Chromium inventory required');
-    assert.equal(matches[0].revision, '1248'); assert.equal(matches[0].browserVersion, '156.0.8078.4');
+    assert.equal(matches[0].revision, '1255'); assert.equal(matches[0].browserVersion, '159.0.8154.6');
     assert.equal(matches[0].installByDefault, true);
     assert.ok(!Object.hasOwn(matches[0], 'revisionOverrides') || Object.keys(matches[0].revisionOverrides).length === 0,
       'Chromium revision overrides are not canonical');

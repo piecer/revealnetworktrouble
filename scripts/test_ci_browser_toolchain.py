@@ -2,14 +2,17 @@
 """Offline source contracts for reviewed browser verification dependencies."""
 import json
 from pathlib import Path
+import runpy
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.64.1"
+VERSION = "1.65.2"
+CHROMIUM_REVISION = "1255"
+BROWSER_VERSION = "159.0.8154.6"
 # Exact npm registry integrity values, verified independently of the lock writer.
 INTEGRITIES = {
-    "playwright": "sha512-HCrVhHr5QQuwYoswEUGTb7gGp522yflbv/ST8nF4sFWGuLjQCt17Q/EubpGGSNKYn1tsTCPZxqHhHCfVURu7UA==",
-    "playwright-core": "sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==",
+    "playwright": "sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==",
+    "playwright-core": "sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==",
 }
 
 
@@ -37,6 +40,15 @@ class BrowserToolchainTests(unittest.TestCase):
                 self.assertEqual(package["resolved"], f"https://registry.npmjs.org/{name}/-/{name}-{VERSION}.tgz")
                 self.assertIs(package["dev"], True)
         self.assertEqual(lock["packages"]["node_modules/playwright"]["dependencies"]["playwright-core"], VERSION)
+
+    def test_reviewed_chromium_receipt_identity(self):
+        verifier = runpy.run_path(str(ROOT / "scripts/verify-browser-receipts.py"))
+        self.assertEqual(verifier["BROWSER"], BROWSER_VERSION)
+
+    def test_live_browser_install_documentation_matches_reviewed_toolchain(self):
+        documentation = (ROOT / "docs/CI.md").read_text()
+        self.assertIn(f"dev dependency `{VERSION}`", documentation)
+        self.assertIn(f"Chromium/headless-shell revision `{CHROMIUM_REVISION}` (`{BROWSER_VERSION}`)", documentation)
 
 
 if __name__ == "__main__":
