@@ -22,6 +22,51 @@ const receipt = { schema: 'checknetwork.embedded-browser.v1', passed: false, bin
   cleanup: { browserClosed: false, fixtureClosed: false, childrenClosed: false } };
 const children = new Set();
 
+async function checkResultArrival(page) {
+  const arrival = await page.evaluate(() => ({
+    focus: document.activeElement.id,
+    titleTop: document.querySelector('#analysis-title').getBoundingClientRect().top,
+    verdictBottom: document.querySelector('.analysis-verdict strong').getBoundingClientRect().bottom,
+    height: innerHeight
+  }));
+  assert.equal(arrival.focus, 'analysis-title');
+  assert.ok(arrival.titleTop >= 0 && arrival.verdictBottom <= arrival.height, `result must arrive in view: ${JSON.stringify(arrival)}`);
+}
+
+async function checkSetupLayout(page, width) {
+  const original = page.viewportSize();
+  for (const size of width === 375 ? [320, 375] : [768, 1366]) {
+    await page.setViewportSize({ width: size, height: 768 });
+    const layout = await page.evaluate(() => {
+      const nav = document.querySelector('.main-nav');
+      const rows = [...document.querySelectorAll('#targets .target-row')];
+      const context = document.createElement('canvas').getContext('2d');
+      const fits = (field, text, arrow = 0) => {
+        const css = getComputedStyle(field);
+        context.font = css.font;
+        return field.clientWidth >= context.measureText(text).width + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight) + arrow;
+      };
+      return {
+        navFits: nav.scrollWidth <= nav.clientWidth && [...nav.children].every(link => link.offsetHeight >= 44),
+        runBottom: document.querySelector('#run').getBoundingClientRect().bottom,
+        checksFit: rows.every(row => {
+          const kind = row.querySelector('select'), address = row.querySelector('input');
+          return fits(kind, kind.selectedOptions[0].text, 18) && fits(address, address.value) && row.scrollWidth <= row.clientWidth;
+        }),
+        removeEdges: rows.map(row => row.querySelector('button').getBoundingClientRect().right),
+        expectation: document.querySelector('.expected:not([hidden])').labels[0]?.innerText,
+        presetFits: document.querySelector('#symptom-presets').scrollWidth <= document.querySelector('#symptom-presets').clientWidth
+      };
+    });
+    const evidence = `${size}: ${JSON.stringify(layout)}`;
+    assert.ok(layout.navFits && layout.presetFits && layout.checksFit, evidence);
+    assert.equal(new Set(layout.removeEdges).size, 1, evidence);
+    assert.match(layout.expectation, /기대 상태/, evidence);
+    if (size >= 768) assert.ok(layout.runBottom <= 768, evidence);
+  }
+  await page.setViewportSize(original);
+}
+
 async function startAPI(mode = 'trusted-local') {
   // Never inherit deployment overrides or real credentials into a disposable process.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CHECKNETWORK_')));
@@ -85,6 +130,9 @@ async function startAPI(mode = 'trusted-local') {
       assert.match(response.headers()['content-security-policy'], /connect-src 'self'/);
       assert.equal(await page.locator('#api-base-url').inputValue(), base);
       assert.equal(await page.locator('#api-base-url').getAttribute('readonly'), '');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.viewLink), 'diagnostics');
+      await checkSetupLayout(page, width);
       while (await page.locator('#targets .target-row').count() > 1) await page.locator('#targets .target-row').last().locator('button').click();
       const row = page.locator('#targets .target-row').first();
       await row.locator('select').selectOption('tcp');
@@ -97,14 +145,47 @@ async function startAPI(mode = 'trusted-local') {
       assert.equal(report.results[0].status, 'healthy');
       assert.equal(report.results[0].kind, 'tcp');
       await page.waitForFunction(() => document.querySelector('#diagnostics-workspace').dataset.state === 'ready');
+      await checkResultArrival(page);
+      for (const size of width === 375 ? [320, 375] : [768, 1440]) {
+        await page.setViewportSize({ width: size, height: 1000 });
+        const summary = await page.locator('#summary').evaluate(root => ({
+          width: root.clientWidth, scrollWidth: root.scrollWidth,
+          headline: root.querySelector('.status-line').clientWidth,
+          observation: root.querySelector('dl > div:nth-child(5) dd').clientWidth
+        }));
+        assert.ok(summary.width >= summary.scrollWidth && summary.headline >= summary.width * 0.8 && summary.observation > 180,
+          `readable result at ${size}: ${JSON.stringify(summary)}`);
+      }
       receipt.cases.push({ width, view: 'diagnostics', source: 'real Go API + owned local TCP endpoint', status: report.results[0].status });
       await page.screenshot({ path: path.join(output, `diagnostics-${width}.png`), fullPage: true });
+      const priorRequests = requests.length;
+      await page.locator('#preset-host').fill('example.test');
+      let dialogType;
+      page.once('dialog', async dialog => { dialogType = dialog.type(); await dialog.dismiss(); });
+      await page.locator('[data-symptom="website"]').click();
+      assert.equal(dialogType, 'confirm');
+      assert.equal(await row.locator('input').first().inputValue(), target);
+      assert.ok(await page.locator('#download').isEnabled());
+      await page.locator('#run').click();
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'preset-host');
+      assert.equal(requests.length, priorRequests, 'a pending preset must not submit previous targets');
       // Exercise translated facts from a real HTTP observation, not a mocked report.
       for (const lang of ['ko', 'en']) {
+        await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
         await page.goto(`${base}/?lang=${lang}`);
-        while (await page.locator('#targets .target-row').count() > 1) await page.locator('#targets .target-row').last().locator('button').click();
+        const previousRequests = requests.length;
+        const host = page.locator('#preset-host');
+        await host.fill('127.0.0.1');
+        await host.press('Enter');
+        await page.locator('[data-symptom="website"]').click();
+        const addresses = page.locator('#targets input:not(.expected)');
+        assert.deepEqual(await addresses.evaluateAll(inputs => inputs.map(i => i.value)), ['https://127.0.0.1', 'http://127.0.0.1']);
+        assert.ok(await addresses.first().evaluate(input => input === document.activeElement));
+        assert.equal(requests.length, previousRequests, 'preparing a preset is local only');
+        await page.locator('#targets .icon-button').first().click();
+        assert.ok(await page.locator('#targets .icon-button').isDisabled());
         const warningRow = page.locator('#targets .target-row').first();
-        await warningRow.locator('select').selectOption('http');
+        assert.equal(await warningRow.locator('select').inputValue(), 'http');
         await warningRow.locator('input').first().fill(`http://${target}/warning`);
         const responsePromise = page.waitForResponse(r => r.url() === `${base}/api/v1/reports?geo_details=1` && r.request().method() === 'POST');
         await page.locator('#run').click();
@@ -125,11 +206,32 @@ async function startAPI(mode = 'trusted-local') {
         await page.waitForFunction(() => ['ready', 'error'].includes(document.querySelector('#diagnostics-workspace').dataset.state));
         assert.equal(await page.locator('#diagnostics-workspace').getAttribute('data-state'), 'ready', JSON.stringify({ result: warning.results[0], screen: await page.locator('#diagnostics-workspace').textContent() }));
         const finding = page.locator('[data-presentation-key="finding.http_unexpected_status"]');
+        await checkResultArrival(page);
+        await page.setViewportSize({ width, height: 1000 });
+        assert.doesNotMatch(await page.locator('#summary').textContent(), /도달 불가|도달하지 못|could not be reached|observation was unreachable/);
         assert.match(await finding.locator('[data-semantic-key="cause"]').textContent(), lang === 'ko' ? /관측한 HTTP 상태 코드/ : /observed HTTP status/);
         assert.match(await finding.locator('[data-semantic-key="next_action"]').textContent(), lang === 'ko' ? /기대 상태 코드를 확인/ : /configured status expectation/);
+        const action = finding.locator('input[type="checkbox"]');
+        const alignment = await action.evaluate(input => {
+          const box = input.getBoundingClientRect();
+          const label = input.labels[0].getBoundingClientRect();
+          return { width: box.width, gap: label.left - box.right, offset: box.top - label.top };
+        });
+        assert.ok(alignment.width >= 18 && alignment.width <= 32 && alignment.gap >= 0 && alignment.gap <= 16 && Math.abs(alignment.offset) <= 12,
+          `next step checkbox should sit beside its label at ${width}/${lang}: ${JSON.stringify(alignment)}`);
+        await finding.locator('label').click();
+        assert.ok(await action.isChecked());
         await finding.locator('.finding-toggle').click();
+        assert.ok(await action.isChecked());
         assert.match(await finding.locator('[data-semantic-key="supporting_evidence"]').textContent(), lang === 'ko' ? /관측 HTTP 상태: 503/ : /Observed HTTP status: 503/);
         assert.match(await finding.locator('[data-semantic-key="coverage_limitation"]').textContent(), lang === 'ko' ? /종단 간 정상 여부/ : /end-to-end application health/);
+        const evidence = await finding.locator('.evidence-scroll').evaluate(scroller => {
+          const panel = scroller.closest('.finding-panel');
+          const box = scroller.getBoundingClientRect();
+          return { width: panel.clientWidth, content: panel.scrollWidth, right: box.right, edge: scroller.closest('article').getBoundingClientRect().right };
+        });
+        assert.ok(evidence.content <= evidence.width && evidence.right <= evidence.edge,
+          `expanded evidence must fit the finding at ${width}/${lang}: ${JSON.stringify(evidence)}`);
         assert.match(await page.locator('#summary').textContent(), lang === 'ko' ? /API 서버 실행 환경/ : /API server execution environment/);
         const layout = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth, elements: document.querySelectorAll('*').length }));
         assert.ok(layout.scrollWidth <= width, `localized result overflow at ${width}/${lang}`);
@@ -200,6 +302,22 @@ async function startAPI(mode = 'trusted-local') {
       return { denied: denied.status, allowed: allowed.status };
     });
     assert.deepEqual(auth, { denied: 401, allowed: 200 });
+    // Focus the next draft in the submitting task, before the real 401 can arrive.
+    const host = page.locator('#preset-host');
+    await host.fill('127.0.0.1');
+    await page.locator('[data-symptom="ssh"]').click();
+    await page.locator('#targets select').selectOption('tcp');
+    await page.locator('#targets input').first().fill(target);
+    await page.evaluate(() => {
+      document.querySelector('#check-form').addEventListener('submit', () => document.querySelector('#preset-host').focus(), { once: true });
+    });
+    const rejection = page.waitForResponse(r => r.url() === `${publicBase}/api/v1/reports?geo_details=1` && r.request().method() === 'POST');
+    await page.locator('#run').click();
+    assert.equal((await rejection).status(), 401);
+    await page.locator('#request-alert').waitFor({ state: 'visible' });
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'preset-host');
+    await page.keyboard.type('draft.example');
+    assert.equal(await host.inputValue(), 'draft.example');
     receipt.cases.push({ view: 'public-mode', source: 'real API, public UI and preserved API Bearer auth', ...auth });
     await page.close(); currentPage = null;
     assert.equal(receipt.cases.length, 13, 'all viewports/views plus public auth must execute');
