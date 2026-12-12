@@ -2,24 +2,125 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {LAND,GEO_LIMITS,fitGeo,wrappedEdge,mountGeoMap} from './geo-map.js';
+import * as geoMap from './geo-map.js';
 
-function selectionHarness({count=2, selectedNodeId, available=true, isActive=()=>true, extraNodes=[]}={}) {
- const dom=new JSDOM('<canvas></canvas><div id="list"></div><p id="detail"></p><p id="message"></p><button id="previous"></button><button id="next"></button><button id="pagePrevious"></button><button id="pageNext"></button><p id="pageStatus"></p>');
+test('3D globe projection shares a camera for visible surface points and rejects the hidden hemisphere',()=>{
+ assert.equal(typeof geoMap.projectGlobe,'function');
+ const width=800,height=600,view={longitude:0,latitude:0,zoom:1};
+ const front=geoMap.projectGlobe({x:0,y:0,z:1},view,width,height);
+ assert.equal(front.x,width/2);assert.equal(front.y,height/2);assert.equal(front.visible,true);
+ assert.equal(geoMap.projectGlobe({x:0,y:0,z:-1},view,width,height).visible,false);
+ const east=geoMap.projectGlobe({x:1,y:0,z:0},view,width,height);
+ assert.ok(east.x>front.x);assert.equal(east.y,front.y);
+ const north=geoMap.projectGlobe({x:0,y:1,z:0},view,width,height);
+ assert.equal(north.x,front.x);assert.ok(north.y<front.y);
+ const turned=geoMap.projectGlobe({x:0,y:0,z:-1},{...view,longitude:180},width,height);
+ assert.ok(Math.abs(turned.x-front.x)<1e-8);assert.equal(turned.visible,true);
+ // Elevated arcs behind the globe are visible only outside its opaque disk.
+ assert.equal(geoMap.projectGlobe({x:1.1,y:0,z:-.1},view,width,height).visible,true);
+ assert.equal(geoMap.projectGlobe({x:.5,y:0,z:-.9},view,width,height).visible,false);
+ for(const latitude of [-90,90])for(const longitude of [-180,180]){
+  const p=geoMap.projectGlobe({x:0,y:1,z:0},{longitude,latitude,zoom:8},375,300);
+  assert.ok([p.x,p.y,p.depth,p.radius].every(Number.isFinite));
+ }
+});
+
+test('3D routes are bounded lifted shortest great circles, including the seam and degenerate endpoints',()=>{
+ assert.equal(typeof geoMap.globeRoute,'function');
+ for(const direction of [-1,1]){
+  const from=Object.freeze({longitude:179*direction,latitude:0}),to=Object.freeze({longitude:-179*direction,latitude:0});
+  const points=geoMap.globeRoute(from,to);
+  assert.equal(points.length,25,'fixed work ceiling, no distance-sized tessellation');
+  assert.ok(points.every(p=>p.z<0),'never take the long route across Greenwich');
+  assert.ok(Math.hypot(points[12].x,points[12].y,points[12].z)>1,'raised, not a flat screen line');
+  assert.ok(Math.abs(points[0].x-Math.sin(from.longitude*Math.PI/180))<1e-10);
+  assert.ok(Math.abs(points.at(-1).x-Math.sin(to.longitude*Math.PI/180))<1e-10);
+  assert.deepEqual(points,geoMap.globeRoute(from,to));
+ }
+ for(const [from,to] of [[{longitude:0,latitude:0},{longitude:180,latitude:0}],
+   [{longitude:20,latitude:90},{longitude:-130,latitude:-90}],
+   [{longitude:120,latitude:20},{longitude:120,latitude:20}],
+   [{longitude:180,latitude:0},{longitude:-180,latitude:0}]]){
+  const before=JSON.stringify({from,to}),points=geoMap.globeRoute(from,to);
+  assert.equal(points.length,25);assert.equal(JSON.stringify({from,to}),before);
+  for(const p of points){assert.ok([p.x,p.y,p.z].every(Number.isFinite));assert.ok(Math.hypot(p.x,p.y,p.z)>=1-1e-9&&Math.hypot(p.x,p.y,p.z)<=1.31);}
+  for(const p of [points[0],points.at(-1)])assert.ok(Math.abs(Math.hypot(p.x,p.y,p.z)-1)<1e-9);
+ }
+ const p={longitude:2,latitude:3};const coincident=geoMap.globeRoute(p,p);
+ assert.ok(coincident.every(q=>Math.abs(Math.hypot(q.x,q.y,q.z)-1)<1e-9),'no invented loop at a shared coordinate');
+});
+
+function selectionHarness({count=2, selectedNodeId, available=true, isActive=()=>true, extraNodes=[],viewState={},segments=[],routes}={}) {
+ const dom=new JSDOM('<canvas></canvas><div id="list"></div><p id="detail"></p><p id="message"></p><button id="previous"></button><button id="next"></button><button id="pagePrevious"></button><button id="pageNext"></button><p id="pageStatus"></p><button id="mode2d"></button><button id="mode3d"></button><span id="hint"></span>');
  const win=dom.window,doc=win.document,canvas=doc.querySelector('canvas'),list=doc.querySelector('#list');
  const nodes=Array.from({length:count},(_,i)=>({id:`n${i}`,address:`2001:4860:1234:5678:90ab:cdef:0000:${i}`,public_ip:true,hop_min:1,hop_max:3,geolocation:{city:'Seoul',region:'Region',country:'Korea',latitude:0,longitude:i ? 179 : -179},...(i===0?{display_label:'<img src=x onerror=alert(1)> — '+ '별칭'.repeat(80),asn:{number:15169,organization:'Example <ISP>'},latency_ms_avg:0}:{})}));
- const geo={markers:nodes.map(n=>({node_id:n.id,latitude:n.geolocation.latitude,longitude:n.geolocation.longitude})),segments:[]};
+ const geo={markers:nodes.map(n=>({node_id:n.id,latitude:n.geolocation.latitude,longitude:n.geolocation.longitude})),segments};
  for(let i=0;i<Math.min(100,count);i++){const button=doc.createElement('button');button.disabled=true;list.append(button);}
- const controls=Object.fromEntries(['detail','message','previous','next','pagePrevious','pageNext','pageStatus'].map(id=>[id,doc.getElementById(id)]));
- const jobs=new Map();let id=0;const calls=[];const context=new Proxy({}, {get:(o,k)=>o[k]??((...args)=>calls.push([k,...args])),set:(o,k,v)=>(o[k]=v,true)});
+ const controls=Object.fromEntries(['detail','message','previous','next','pagePrevious','pageNext','pageStatus','mode2d','mode3d','hint'].map(id=>[id,doc.getElementById(id)]));
+ const jobs=new Map();let id=0;const calls=[];const context=new Proxy({
+  createRadialGradient:()=>({addColorStop(){}}),
+  getImageData:(x,y,width,height)=>({data:new Uint8ClampedArray(width*height*4)}),
+  createImageData:(width,height)=>({data:new Uint8ClampedArray(width*height*4),width,height})
+ }, {get:(o,k)=>o[k]??((...args)=>calls.push([k,...args])),set:(o,k,v)=>(o[k]=v,true)});
+ win.HTMLCanvasElement.prototype.getContext=()=>available?context:null;
  canvas.getContext=()=>available?context:null;canvas.getBoundingClientRect=()=>({left:50,top:20,width:720,height:360});
  const signal=new AbortController(),selections=[],before=JSON.stringify({nodes,geo});
- const dispose=mountGeoMap({canvas,geo,facts:{nodes:[...nodes,...extraNodes],routes:[{result_index:2,attempt:4,node_ids:nodes.map(n=>n.id)}]},list,controls,selectedNodeId,onSelect:id=>selections.push(id),isActive,signal:signal.signal,win,scheduler:{schedule(fn){jobs.set(++id,fn);return id;},cancel(id){jobs.delete(id);}}});
- return {win,doc,canvas,list,controls,nodes,geo,before,calls,selections,signal,dispose,jobs,flush(){while(jobs.size){const batch=[...jobs.values()];jobs.clear();batch.forEach(fn=>fn());}}};
+ const dispose=mountGeoMap({canvas,geo,facts:{nodes:[...nodes,...extraNodes],routes:routes||[{result_index:2,attempt:4,node_ids:nodes.map(n=>n.id)}]},list,controls,viewState,selectedNodeId,onSelect:id=>selections.push(id),isActive,signal:signal.signal,win,scheduler:{schedule(fn){jobs.set(++id,fn);return id;},cancel(id){jobs.delete(id);}}});
+ return {win,doc,canvas,list,controls,nodes,geo,before,calls,selections,signal,dispose,jobs,viewState,flush(){while(jobs.size){const batch=[...jobs.values()];jobs.clear();batch.forEach(fn=>fn());}}};
 }
+
+test('Geo 3D switch keeps the Canvas, facts and selected detail with independent retained cameras',()=>{
+ const h=selectionHarness();h.flush();const canvas=h.canvas,detail=h.controls.detail.textContent;
+ assert.equal(canvas.dataset.projection,'2d');
+ const plane=canvas.dataset.center;
+ h.controls.mode3d.focus();h.controls.mode3d.click();h.flush();
+ assert.equal(h.doc.querySelector('canvas'),canvas);assert.equal(h.doc.activeElement,h.controls.mode3d);
+ assert.equal(canvas.dataset.projection,'3d');assert.equal(h.controls.mode3d.getAttribute('aria-pressed'),'true');
+ assert.equal(h.controls.detail.textContent,detail);assert.equal(canvas.dataset.selectedNodeId,'n0');
+ assert.match(h.controls.hint.textContent,/회전/);assert.match(h.controls.message.textContent,/뒷면/);
+ assert.ok(h.calls.some(c=>c[0]==='drawImage'),'bounded shaded surface paints, not just a blank circle');
+ assert.ok(Number(canvas.dataset.surfacePixels)>0&&Number(canvas.dataset.surfacePixels)<=384*384);
+ assert.ok(Number(canvas.dataset.geometryProjections)<=10000);
+ const original=canvas.dataset.globeCenter;
+ canvas.dispatchEvent(new h.win.KeyboardEvent('keydown',{key:'ArrowRight'}));h.flush();
+ assert.notEqual(canvas.dataset.globeCenter,original);const turned=canvas.dataset.globeCenter;
+ h.controls.mode2d.click();h.flush();assert.equal(canvas.dataset.center,plane);
+ h.controls.mode3d.click();h.flush();assert.equal(canvas.dataset.globeCenter,turned);
+ assert.equal(h.jobs.size,0,'no continuous animation');
+ assert.equal(JSON.stringify({nodes:h.nodes,geo:h.geo}),h.before);
+ const state=JSON.stringify(h.viewState);h.signal.abort();h.controls.mode2d.click();h.flush();assert.equal(JSON.stringify(h.viewState),state);
+ assert.equal(h.controls.mode2d.disabled,true);h.win.close();
+});
 
 function pointer(h,type,x,y,id=1) {
  const event=new h.win.MouseEvent(type,{clientX:x,clientY:y,button:0,bubbles:true});Object.defineProperty(event,'pointerId',{value:id});h.canvas.dispatchEvent(event);
 }
+test('Geo globe rejects rear marker taps, reveals list choices and preserves unlocated and retired owners',()=>{
+ const viewState={mode:'3d',globe:{longitude:0,latitude:0,zoom:1},selectedNodeId:'n0'};
+ const h=selectionHarness({viewState,selectedNodeId:'n0'});h.flush();assert.equal(h.canvas.dataset.visibleMarkers,'0');
+ const marker=h.geo.markers[1],angle=marker.longitude*Math.PI/180;
+ const p=geoMap.projectGlobe({x:Math.sin(angle),y:0,z:Math.cos(angle)},viewState.globe,720,360),before=h.selections.length;
+ pointer(h,'pointerdown',50+p.x,20+p.y);pointer(h,'pointerup',50+p.x,20+p.y);h.flush();assert.equal(h.selections.length,before);
+ h.controls.next.click();h.flush();assert.equal(h.canvas.dataset.selectedNodeId,'n1');assert.ok(Number(h.canvas.dataset.visibleMarkers)>0);
+ const retained=JSON.stringify(viewState.globe);h.win.dispatchEvent(new h.win.Event('resize'));const stale=[...h.jobs.values()];
+ const dispose=mountGeoMap({canvas:h.canvas,geo:h.geo,facts:{nodes:[...h.nodes,{id:'missing',address:'10.0.0.1'}],routes:[]},list:h.list,controls:h.controls,viewState,selectedNodeId:'missing',signal:new AbortController().signal,win:h.win,scheduler:{schedule(fn){h.jobs.set(999,fn);return 999;},cancel(id){h.jobs.delete(id);}}});
+ assert.equal(JSON.stringify(viewState.globe),retained);assert.match(h.controls.detail.textContent,/좌표 미확인/);
+ const text=h.controls.detail.textContent;stale.forEach(f=>f());h.dispose();assert.equal(h.controls.detail.textContent,text);assert.equal(h.controls.mode3d.disabled,false);
+ h.controls.mode2d.click();h.flush();assert.equal(h.canvas.dataset.projection,'2d');assert.equal(viewState.mode,'2d');dispose();h.win.close();
+});
+
+test('Geo globe maximum workload has finite samples, backing, offscreen raster and no scheduled animation',()=>{
+ const h=selectionHarness({count:501,viewState:{mode:'3d'},segments:Array.from({length:1001},()=>({from:'n0',to:'n1'})),
+  routes:[2,5,7,28,42].map(result_index=>({result_index,attempt:1,node_ids:['n0','n1']}))});
+ h.canvas.getBoundingClientRect=()=>({left:0,top:0,width:1e9,height:1e9});Object.defineProperty(h.win,'devicePixelRatio',{value:100});
+ h.calls.length=0;h.win.dispatchEvent(new h.win.Event('resize'));h.win.dispatchEvent(new h.win.Event('resize'));assert.equal(h.jobs.size,1);h.flush();
+ assert.equal(h.canvas.dataset.markers,'500');assert.equal(h.canvas.dataset.segments,'1000');
+ assert.equal(h.canvas.dataset.routeSamples,'100000');assert.equal(h.canvas.dataset.laneCopies,'4000');
+ assert.ok(+h.canvas.dataset.geometryProjections<=10000);assert.ok(+h.canvas.dataset.labelProjections<=420);
+ assert.ok(+h.canvas.dataset.surfacePixels<=384*384);assert.equal(h.canvas.width*h.canvas.height,GEO_LIMITS.width*GEO_LIMITS.height*GEO_LIMITS.dpr**2);
+ assert.ok(h.calls.length<300000,'finite actual draw calls');assert.equal(h.jobs.size,0);h.dispose();h.win.close();
+});
+
 function markerPoint(h,index) {
  const r=h.canvas.getBoundingClientRect(),[lon,lat]=h.canvas.dataset.center.split(',').map(Number),scale=Number(h.canvas.dataset.scale),marker=h.geo.markers[index];
  const width=Math.min(GEO_LIMITS.width,r.width),height=Math.min(GEO_LIMITS.height,r.height);

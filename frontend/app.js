@@ -1300,6 +1300,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   let renderEmptyMessage = '';
   let finalTopologyPlan;
   const topologyViewState = { mode: '2d', transform: resetViewTransform() };
+  const geoViewState = { mode: '2d' };
+  let geoViewReport;
   for (const input of doc.querySelectorAll('input[name="topology-view-mode"]')) input.checked = input.value === topologyViewState.mode;
   doc.querySelector('#topology-view-status').textContent = '2D 그래프';
   let topologyResizeObserver = null;
@@ -1482,14 +1484,19 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     doc.querySelector('#geo-node-detail').textContent = '위치가 있는 경로를 불러오세요.';
     doc.querySelector('#geo-map-message').textContent = '';
     doc.querySelector('#geo-page-status').textContent = '0개 위치';
-    for (const id of ['geo-node-previous', 'geo-node-next', 'geo-page-previous', 'geo-page-next']) doc.getElementById(id).disabled = true;
+    for (const id of ['geo-node-previous', 'geo-node-next', 'geo-page-previous', 'geo-page-next','geo-mode-2d','geo-mode-3d']) doc.getElementById(id).disabled = true;
   }
   function drawGeo({ canvas, geo, facts, list, isActive, selectedNodeId, onSelect, signal }) {
     if (!canvas) return undefined;
-    return mountGeoMap({ canvas, geo, facts, list, isActive, selectedNodeId, onSelect, signal, win, scheduler: selectedScheduler,
+    if(geoViewReport!==currentTopologyReport){
+      geoViewReport=currentTopologyReport;
+      geoViewState.plane=null;geoViewState.globe=null;geoViewState.selectedNodeId=null;
+    }
+    return mountGeoMap({ canvas, geo, facts, list, isActive, selectedNodeId, onSelect, signal, win, scheduler: selectedScheduler,viewState:geoViewState,
       controls: { detail: doc.querySelector('#geo-node-detail'), previous: doc.querySelector('#geo-node-previous'), next: doc.querySelector('#geo-node-next'),
         pagePrevious: doc.querySelector('#geo-page-previous'), pageNext: doc.querySelector('#geo-page-next'), pageStatus: doc.querySelector('#geo-page-status'),
-        message: doc.querySelector('#geo-map-message'), zoomIn: doc.querySelector('#geo-zoom-in'), zoomOut: doc.querySelector('#geo-zoom-out'), fit: doc.querySelector('#geo-fit') } });
+        message: doc.querySelector('#geo-map-message'), zoomIn: doc.querySelector('#geo-zoom-in'), zoomOut: doc.querySelector('#geo-zoom-out'), fit: doc.querySelector('#geo-fit'),
+        mode2d:doc.querySelector('#geo-mode-2d'),mode3d:doc.querySelector('#geo-mode-3d'),hint:doc.querySelector('#geo-map-hint') } });
   }
   function startActiveTopologyRender(retainedContextView = null) {
     if (TARGET_FILTER_OWNERS.get(doc.querySelector(activeView === 'geo-map' ? '#geo-target-filter' : '#topology-target-filter')) !== targetFilterInstance) return;
@@ -1689,6 +1696,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       doc.querySelector('#topology-result-summary').replaceChildren();
       clearTargetFilter('#topology-target-filter'); clearTargetFilter('#geo-target-filter');
       currentTopologyReport = undefined; currentTopologyModel = undefined; selectedTopologyTargets = new Set();
+      geoViewReport=undefined;geoViewState.plane=null;geoViewState.globe=null;geoViewState.selectedNodeId=null;
       selectedNodeId = null;
       resetGeoDetail();
     }
@@ -2365,6 +2373,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     clearTargetFilter('#topology-target-filter');
     clearTargetFilter('#geo-target-filter');
     renderSource = undefined; currentReport = undefined; currentTopologyReport = undefined; currentTopologyModel = undefined;
+    geoViewReport=undefined;geoViewState.plane=null;geoViewState.globe=null;geoViewState.selectedNodeId=null;
     return true;
   }
   return { start, cancel, invalidate, destroy, getState, getOwnedReport: purpose => activeInstance && lanes[purpose]?.phase === 'ready' ? lanes[purpose].result?.report : null };

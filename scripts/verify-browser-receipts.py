@@ -581,21 +581,137 @@ def geo_focus(e, manifest, root):
     for node in fixture['compact_topology']['nodes']:
         need(type(node) is dict, 'shape')
         nodes[node.get('address')] = node['id']
+    # Independent hemisphere oracle uses only immutable producer coordinates,
+    # never renderer-reported marker identities or made-up positions.
+    locations = {node['address']: node['geolocation'] for node in fixture['compact_topology']['nodes']
+                 if node.get('public_ip') is True and 'geolocation' in node}
+
+    def center(point):
+        list_of(point, 2, 2); number(point[0], -180, 180); number(point[1], -90, 90)
+
+    def frame(item):
+        shape(item, 'center zoom radius markers visibleMarkers visibleAddresses routeSamples surfacePixels geometryProjections selectedNodeId rasterSHA256')
+        center(item['center']); number(item['zoom'], 0, 3); need(item['zoom'] >= .75)
+        number(item['radius'], 0, 6144); need(item['radius'] > 0)
+        same(item['markers'], len(locations)); integer(item['visibleMarkers'], 0, len(locations))
+        integer(item['routeSamples'], 0, 1000 * 4 * 25)
+        integer(item['surfacePixels'], 1, 384 * 384); integer(item['geometryProjections'], 0, 10000)
+        text(item['selectedNodeId'], 128, True); need(item['selectedNodeId'] in nodes.values())
+        digest(item['rasterSHA256'])
+        lon, lat = map(math.radians, item['center'])
+        visible = []
+        for address, geo in locations.items():
+            a, b = math.radians(geo['longitude']), math.radians(geo['latitude'])
+            depth = math.sin(b) * math.sin(lat) + math.cos(b) * math.cos(lat) * math.cos(a - lon)
+            if depth >= 0: visible.append(address)
+        same(item['visibleAddresses'], sorted(visible)); same(item['visibleMarkers'], len(visible))
+        # This frozen rich fixture has no directly connected located endpoints;
+        # zero sampled arcs is valid, not evidence of a missing renderer.
+        located_ids = {nodes[address] for address in locations}
+        if not any(link['from'] in located_ids and link['to'] in located_ids for link in fixture['compact_topology']['links']):
+            same(item['routeSamples'], 0)
+
+    def selected(before, after, address):
+        frame(before); frame(after)
+        same(after['selectedNodeId'], nodes[address])
+        same(before['zoom'], after['zoom']); same(before['radius'], after['radius'])
+        if address in locations:
+            need(address in after['visibleAddresses'])
+        else:
+            for field in ('center', 'markers', 'visibleMarkers', 'visibleAddresses'):
+                same(after[field], before[field])
+
+    def globe_contract(globe):
+        shape(globe, 'sameCanvas controlsMatched planarBefore planarAfter before after raster reveals remount')
+        same(globe['sameCanvas'], True); same(globe['controlsMatched'], True)
+        for name in ('planarBefore', 'planarAfter'):
+            shape(globe[name], 'center scale'); center(globe[name]['center']); number(globe[name]['scale'], 0, 100); need(globe[name]['scale'] > 0)
+        same(globe['planarAfter'], globe['planarBefore'])
+        frame(globe['before']); frame(globe['after']); same(globe['after'], globe['before'])
+        raster = globe['raster']; shape(raster, 'samplePixels opaquePixels uniqueColors center corner planarSHA256 globeSHA256')
+        same(raster['samplePixels'], 1024); same(raster['opaquePixels'], 1024); integer(raster['uniqueColors'], 8, 1024)
+        for name in ('center', 'corner'):
+            list_of(raster[name], 4, 4)
+            for channel in raster[name]: integer(channel, 0, 255)
+            same(raster[name][3], 255)
+        need(raster['center'] != raster['corner'])
+        digest(raster['planarSHA256']); same(raster['globeSHA256'], globe['after']['rasterSHA256'])
+        need(raster['planarSHA256'] != raster['globeSHA256'])
+        list_of(globe['reveals'], 2, 2)
+        for reveal, (method, address) in zip(globe['reveals'], [('list', '9.9.9.9'), ('native-select', '8.8.8.8')]):
+            shape(reveal, 'method address nodeId before after')
+            same(reveal['method'], method); same(reveal['address'], address); same(reveal['nodeId'], nodes[address])
+            selected(reveal['before'], reveal['after'], address)
+            need(address not in reveal['before']['visibleAddresses'])
+            need(reveal['before']['center'] != reveal['after']['center'])
+            need(reveal['before']['rasterSHA256'] != reveal['after']['rasterSHA256'])
+
+    def renderer_probe(probe):
+        shape(probe, 'kind case projection width height rasterPixels frontVisible backVisible routeSamples surfacePixels geometryProjections changedPixels offChordPixels maxChordDistance backChangedPixels strokeBands markerInk paintCount frontHit frontHitCount backHit backHitCount frontBaselineSHA256 frontArcSHA256 backBaselineSHA256 backArcSHA256 limb cleanup')
+        same(probe['kind'], 'synthetic shipped-renderer arc/occlusion probe; not API/provider acceptance')
+        same(probe['case'], 'two-point-directed-front-back-limb-v3'); same(probe['projection'], '3d')
+        same(probe['width'], 512); same(probe['height'], 384)
+        integer(probe['rasterPixels'], 512 * 384, 512 * 384 * 4)
+        same(probe['frontVisible'], 2); same(probe['backVisible'], 0); same(probe['routeSamples'], 25)
+        integer(probe['surfacePixels'], 1, 384 * 384); integer(probe['geometryProjections'], 0, 10000)
+        integer(probe['changedPixels'], 8, probe['rasterPixels']); integer(probe['offChordPixels'], 8, probe['changedPixels'])
+        number(probe['maxChordDistance'], 8, 640); need(probe['maxChordDistance'] > 8)
+        list_of(probe['strokeBands'], 2, 2)
+        for count in probe['strokeBands']: integer(count, 8, probe['offChordPixels'])
+        need(sum(probe['strokeBands']) <= probe['offChordPixels'])
+        list_of(probe['markerInk'], 2, 2)
+        for count in probe['markerInk']: integer(count, 4, 144)
+        integer(probe['paintCount'], 9, 9)
+        same(probe['backChangedPixels'], 0)
+        same(probe['frontHit'], 'probe-b'); same(probe['frontHitCount'], 1)
+        same(probe['backHit'], None); same(probe['backHitCount'], 0)
+        for key in ('frontBaselineSHA256', 'frontArcSHA256', 'backBaselineSHA256', 'backArcSHA256'): digest(probe[key])
+        need(probe['frontBaselineSHA256'] != probe['frontArcSHA256'])
+        same(probe['backBaselineSHA256'], probe['backArcSHA256'])
+        limb = probe['limb']; shape(limb, 'longitude roi samplePixels insidePixels outsidePixels visibleMarkers baselineSHA256 arcSHA256')
+        same(limb['longitude'], 124.25); same(limb['roi'], [116, 112, 152, 132])
+        integer(limb['samplePixels'], 720, 2880)
+        need(limb['samplePixels'] * 512 * 384 == probe['rasterPixels'] * 720)
+        integer(limb['insidePixels'], 0, 0); integer(limb['outsidePixels'], 1, limb['samplePixels'])
+        same(limb['visibleMarkers'], 1)
+        digest(limb['baselineSHA256']); digest(limb['arcSHA256']); need(limb['baselineSHA256'] != limb['arcSHA256'])
+        same(probe['cleanup'], dict(canvasDetached=True, pendingFrames=0, lateSelections=0,
+                                   positiveHit='probe-b', positiveHitCount=1, connectedAtRetirement=True))
+
     choices = [('Home', '1.1.1.1'), ('End', '9.9.9.9'), ('ArrowUp', '8.8.8.8'), ('ArrowUp', '2606:4700:4700::1111')]
-    for row in rows(value['runs'], 'width errors external unexpected posts delivered selections', ('width',), [(1440,), (375,)]):
+    matrix = [(width, mode) for width in (1440, 375) for mode in ('2d', '3d')]
+    for row in rows(value['runs'], 'width mode initialProjection errors external unexpected posts delivered selections globe probe', ('width', 'mode'), matrix):
+        same(row['initialProjection'], '2d')
+        if row['mode'] == '3d':
+            globe_contract(row['globe']); renderer_probe(row['probe'])
+        else:
+            same(row['globe'], None); same(row['probe'], None)
         for key in ('errors', 'external', 'unexpected'): same(row[key], [])
         bound_hashes(row['delivered'], ASSETS, manifest)
         list_of(row['posts'], 1, 1); post = row['posts'][0]; shape(post, 'url body')
         same(post['url'], owner['base'] + '/api/v1/reports?geo_details=1'); text(post['body'], 4096)
         same(strict_json(post['body'].encode('utf-8')), topology_payload(['example.com', '1.1.1.1', 'google.com'], 5))
         list_of(row['selections'], len(choices), len(choices))
+        previous = row['globe']['reveals'][-1]['after'] if row['mode'] == '3d' else None
         for observation, (key, address) in zip(row['selections'], choices):
-            shape(observation, 'key expectedAddress value activeTag activeIsCurrent address nodeId detail queryFocused')
+            shape(observation, 'key expectedAddress value activeTag activeIsCurrent address nodeId detail queryFocused projection before after')
+            same(observation['projection'], row['mode'])
+            if row['mode'] == '3d':
+                same(observation['before'], previous)
+                selected(observation['before'], observation['after'], address)
+                need(observation['before']['selectedNodeId'] != observation['after']['selectedNodeId'])
+                previous = observation['after']
+            else:
+                same(observation['before'], None); same(observation['after'], None)
             same(observation['key'], key)
             for field in ('expectedAddress', 'value', 'address'): same(observation[field], address)
             same(observation['activeTag'], 'SELECT'); same(observation['activeIsCurrent'], True); same(observation['queryFocused'], True)
             same(observation['nodeId'], nodes[address]); text(observation['detail'], 16384, True); need(observation['detail'].startswith(address))
-    e.pngs(['geo-select-focus-1440.png', 'geo-select-focus-375.png'])
+        if row['mode'] == '3d':
+            retained = row['globe']['remount']; shape(retained, 'sameCanvas planar before after')
+            same(retained['sameCanvas'], True); same(retained['planar'], row['globe']['planarBefore'])
+            same(retained['before'], previous); same(retained['after'], previous)
+    e.pngs([f'{prefix}-{width}.png' for width in (1440, 375) for prefix in ('geo-select-focus', 'geo-globe-focus')])
     return len(value['runs']) * len(choices)
 
 
