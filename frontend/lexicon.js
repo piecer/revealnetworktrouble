@@ -23,16 +23,25 @@ const KO = Object.freeze({
   'section.findings': '판정 항목',
   'section.coverage': '커버리지 한계',
   'section.analysis_unavailable': '자동 분석 불가',
+  'unavailable.findings': '이 보고서에는 자동 분석 결과가 없습니다. 검사 결과만으로 원인을 판단할 수 없습니다.',
+  'unavailable.evidence': '판정에 연결된 검증된 근거가 없습니다.',
+  'unavailable.actions': '자동 분석을 지원하는 API 서버에 연결한 뒤 진단을 다시 실행하세요.',
+  'unavailable.coverage': '실행한 검사의 상태와 건수만 요약할 수 있습니다.',
+  'findings.empty': '이번 검사 범위에서 주의가 필요한 항목은 발견되지 않았습니다. 서비스 전체가 정상이라는 뜻은 아닙니다.',
+  'raw.title': '원시 결과',
+  'raw.warning': '원시 결과에는 검사 대상 주소와 진단 세부 정보가 포함될 수 있습니다. 공유 전에 내용을 확인하세요.',
+  'raw.show': '원시 측정 결과 보기',
+  'raw.json': '원시 측정 결과 JSON',
 
   // Status one-liner. The scope qualifier is part of the wording: a healthy
   // status means the configured checks completed, never the whole service.
   'status.healthy': '정상 — 검사 범위 내 설정된 검사 완료 (서비스 전체 판정 아님)',
   'status.degraded': '주의 — 검사 범위 내 확인 필요한 관측 (서비스 전체 판정 아님)',
-  'status.unreachable': '주의 — 검사 범위 내 도달 불가 관측 (서비스 전체 판정 아님)',
+  'status.unreachable': '주의 — 검사 범위 내 모든 항목 실패',
 
   'summary.status.healthy': '설정된 모든 검사가 관측 범위 안에서 완료되었습니다. 서비스 전체의 정상 여부를 뜻하지 않습니다.',
   'summary.status.degraded': '하나 이상의 제한된 관측에서 품질 저하가 나타났습니다. 더 넓은 범위의 정상 여부는 판단하지 않았습니다.',
-  'summary.status.unreachable': '하나 이상의 제한된 관측에서 대상에 도달하지 못했습니다. 더 넓은 범위의 정상 여부는 판단하지 않았습니다.',
+  'summary.status.unreachable': '검사 실패만으로 네트워크 단절이나 서비스 전체 장애를 판단할 수 없습니다.',
   'summary.observation_point': 'API 서버 실행 환경이며, 현재 브라우저나 휴대전화가 아닙니다.',
   'summary.coverage_facts': '제한된 커버리지 사실: {count}건',
 
@@ -44,10 +53,10 @@ const KO = Object.freeze({
   // Per-check status and outcome.
   'result_status.healthy': '이 검사는 검사 범위 내 완료',
   'result_status.degraded': '이 검사에서 확인 필요한 관측',
-  'result_status.unreachable': '이 검사로 endpoint 도달성 확인 불가',
+  'result_status.unreachable': '이 검사는 성공 조건을 충족하지 못했습니다.',
   'outcome.healthy': '관측 완료',
   'outcome.degraded': '관측 주의',
-  'outcome.unreachable': '도달 불가',
+  'outcome.unreachable': '검사 실패',
 
   // Card labels.
   'metric.checks': '검사',
@@ -89,8 +98,14 @@ const KO = Object.freeze({
   corroborated: '교차 검증',
   limited: '한계 근거',
 
-  // U-3 symptom presets: the code is the stable key, only the button label.
+  // U-3 symptom presets: the code is the stable key.
   'symptom_presets': '증상 프리셋',
+  'preset.host': '도메인 또는 IP',
+  'preset.help': '주소를 한 번 입력하고 증상을 선택하면 아래 검사 목록이 채워집니다. 주소는 나중에 입력해도 됩니다.',
+  'preset.invalid': '도메인(영문) 또는 IP 한 개만 입력하세요. URL이나 포트가 필요하면 아래 검사 주소에 직접 입력하세요.',
+  'preset.pending': '증상을 선택해 주소를 적용하거나, 아래 목록으로 진단하려면 이 입력을 지워 주세요.',
+  'preset.replace': '현재 검사 목록을 바꿀까요? 진행 중인 진단은 중단되고 기존 결과는 사라집니다.',
+  'preset.limited': '화면 표시 한도로 검사 목록을 바꾸지 못했습니다. 기존 목록은 그대로 유지됩니다.',
   'symptom.website': '웹사이트',
   'symptom.mail': '메일',
   'symptom.ssh': 'SSH',
@@ -109,10 +124,19 @@ const EN = Object.freeze({
   'section.findings': 'Findings',
   'section.coverage': 'Coverage limitation',
   'section.analysis_unavailable': 'Automated analysis unavailable',
+  'unavailable.findings': 'The bounded report did not include a supported analysis object.',
+  'unavailable.evidence': 'No validated supporting evidence was linked.',
+  'unavailable.actions': 'Run the check against a producer that supplies the closed analysis contract.',
+  'unavailable.coverage': 'Only bounded result status and counts can be summarized.',
+  'findings.empty': 'No finding requiring attention was derived from the observed checks. This does not establish overall service health.',
+  'raw.title': 'Raw results',
+  'raw.warning': 'Raw results can contain targets and diagnostic details. Review them before sharing.',
+  'raw.show': 'View raw measurements',
+  'raw.json': 'Raw measurement JSON',
 
   'status.healthy': 'All configured checks completed within their observed scope.',
   'status.degraded': 'Some checks need attention within the observed scope.',
-  'status.unreachable': 'Some endpoints could not be reached within the observed scope.',
+  'status.unreachable': 'No configured check passed.',
 
   'verdict.healthy': 'No finding in the observed scope requires attention.',
   'verdict.attention': 'A finding in the observed scope requires attention.',
@@ -120,10 +144,10 @@ const EN = Object.freeze({
 
   'result_status.healthy': 'No issue reported in this check scope',
   'result_status.degraded': 'Observation requiring attention in this check',
-  'result_status.unreachable': 'Endpoint reachability cannot be confirmed by this check',
+  'result_status.unreachable': 'This check did not meet its success criteria.',
   'outcome.healthy': 'Observation completed',
   'outcome.degraded': 'Observation requires attention',
-  'outcome.unreachable': 'Endpoint reachability not confirmed',
+  'outcome.unreachable': 'Check failed',
 
   'metric.checks': 'Checks',
   'metric.passed': 'passed',
@@ -148,6 +172,12 @@ const EN = Object.freeze({
   limited: 'Limited evidence: independent corroboration is required before a conclusion.',
 
   'symptom_presets': 'Symptom presets',
+  'preset.host': 'Domain or IP',
+  'preset.help': 'Enter one host and choose a symptom to fill the checks below. You can also enter addresses later.',
+  'preset.invalid': 'Enter one ASCII domain or IP. For a URL or port, edit the check address below instead.',
+  'preset.pending': 'Choose a symptom to apply this host, or clear it to run the checks below.',
+  'preset.replace': 'Replace the current checks? This stops any running diagnosis and clears existing results.',
+  'preset.limited': 'The display limit prevents adding all checks. Your previous list is unchanged.',
   'symptom.website': 'Website',
   'symptom.mail': 'Mail',
   'symptom.ssh': 'SSH',
