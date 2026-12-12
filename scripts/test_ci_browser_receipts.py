@@ -256,6 +256,22 @@ class SyntheticReceipts(unittest.TestCase):
                       served_assets=sorted('/' + n for n in ASSETS), failure_state=dict(state='cancelled', elements=800, peak=1000, error=''))
         return result, result['screenshots']
 
+    def synthetic_geo_frame(self, center, selected) -> dict:
+        """Explicit SYNTHETIC globe observation, never renderer evidence."""
+        import math
+        fixture = json.loads((self.root / 'testdata/geo-details-rich-compact-report.json').read_bytes())
+        visible = []
+        for node in fixture['compact_topology']['nodes']:
+            geo = node.get('geolocation')
+            if not geo: continue
+            lon, lat = map(math.radians, center)
+            a, b = math.radians(geo['longitude']), math.radians(geo['latitude'])
+            if math.sin(b) * math.sin(lat) + math.cos(b) * math.cos(lat) * math.cos(a - lon) >= 0:
+                visible.append(node['address'])
+        return dict(center=center, zoom=1.4, radius=180, markers=2, visibleMarkers=len(visible),
+                    visibleAddresses=sorted(visible), routeSamples=0, surfacePixels=147456, geometryProjections=5143,
+                    selectedNodeId=selected, rasterSHA256=digest(('SYNTHETIC pixels ' + repr((center, selected))).encode()))
+
     def make_geo_focus(self, out):
         fixture = json.loads((self.root / 'testdata/geo-details-rich-compact-report.json').read_bytes())
         node_ids = {n.get('address'): n['id'] for n in fixture['compact_topology']['nodes']}
@@ -266,11 +282,48 @@ class SyntheticReceipts(unittest.TestCase):
                           harnessSHA256=self.manifest['files']['frontend/geo-focus.browser.cjs'])
         base = 'http://127.0.0.1:12345'
         runs = []
-        for width in (1440, 375):
-            selections = [dict(key=key, expectedAddress=a, value=a, activeTag='SELECT', activeIsCurrent=True,
-                               address=a, nodeId=node_ids[a], detail=a + '\nSYNTHETIC DETAIL CONTROL', queryFocused=True)
+        for width, mode in ((width, mode) for width in (1440, 375) for mode in ('2d', '3d')):
+            selections: list[dict] = [dict(key=key, expectedAddress=a, value=a, activeTag='SELECT', activeIsCurrent=True,
+                               address=a, nodeId=node_ids[a], detail=a + '\nSYNTHETIC DETAIL CONTROL', queryFocused=True, projection=mode)
                           for key, a in [('Home', '1.1.1.1'), ('End', '9.9.9.9'), ('ArrowUp', '8.8.8.8'), ('ArrowUp', '2606:4700:4700::1111')]]
-            runs.append(dict(width=width, errors=[], external=[], unexpected=[], posts=[dict(url=base + '/api/v1/reports?geo_details=1',
+            globe = None
+            previous = self.synthetic_geo_frame([0, 0], node_ids['8.8.8.8'])
+            for selection in selections:
+                selection['before'] = copy.deepcopy(previous) if mode == '3d' else None
+                address = selection['address']
+                center = {'8.8.8.8': [0, 0], '9.9.9.9': [127, 37.5]}.get(address, previous['center'])
+                previous = self.synthetic_geo_frame(center, node_ids[address])
+                selection['after'] = copy.deepcopy(previous) if mode == '3d' else None
+            if mode == '3d':
+                before = self.synthetic_geo_frame([20, 0], node_ids['8.8.8.8'])
+                hidden = self.synthetic_geo_frame([127, 37.5], node_ids['9.9.9.9'])
+                globe = dict(sameCanvas=True, controlsMatched=True,
+                             planarBefore=dict(center=[68, 18], scale=2), planarAfter=dict(center=[68, 18], scale=2),
+                             before=before, after=copy.deepcopy(before),
+                             raster=dict(samplePixels=1024, opaquePixels=1024, uniqueColors=128,
+                                         center=[40, 80, 100, 255], corner=[2, 6, 10, 255],
+                                         planarSHA256='a' * 64, globeSHA256=before['rasterSHA256']),
+                             reveals=[dict(method='list', address='9.9.9.9', nodeId=node_ids['9.9.9.9'],
+                                           before=copy.deepcopy(before), after=hidden),
+                                      dict(method='native-select', address='8.8.8.8', nodeId=node_ids['8.8.8.8'],
+                                           before=copy.deepcopy(hidden), after=self.synthetic_geo_frame([0, 0], node_ids['8.8.8.8']))],
+                             remount=dict(sameCanvas=True, planar=dict(center=[68, 18], scale=2),
+                                          before=copy.deepcopy(previous), after=copy.deepcopy(previous)))
+            probe = None if mode == '2d' else dict(
+                kind='synthetic shipped-renderer arc/occlusion probe; not API/provider acceptance',
+                case='two-point-directed-front-back-limb-v3', projection='3d', width=512, height=384,
+                rasterPixels=512 * 384, frontVisible=2, backVisible=0, routeSamples=25,
+                surfacePixels=384 * 384, geometryProjections=5143, changedPixels=800,
+                offChordPixels=400, maxChordDistance=40, backChangedPixels=0, strokeBands=[100, 100], markerInk=[28, 28], paintCount=9,
+                frontHit='probe-b', frontHitCount=1, backHit=None, backHitCount=0,
+                frontBaselineSHA256='a' * 64, frontArcSHA256='b' * 64,
+                backBaselineSHA256='c' * 64, backArcSHA256='c' * 64,
+                limb=dict(longitude=124.25, roi=[116, 112, 152, 132], samplePixels=720,
+                          insidePixels=0, outsidePixels=143, visibleMarkers=1,
+                          baselineSHA256='d' * 64, arcSHA256='e' * 64),
+                cleanup=dict(canvasDetached=True, pendingFrames=0, lateSelections=0,
+                             positiveHit='probe-b', positiveHitCount=1, connectedAtRetirement=True))
+            runs.append(dict(width=width, mode=mode, initialProjection='2d', globe=globe, probe=probe, errors=[], external=[], unexpected=[], posts=[dict(url=base + '/api/v1/reports?geo_details=1',
                              body=json.dumps(topology_payload(['example.com', '1.1.1.1', 'google.com'], 5)))], delivered=self.hashes(), selections=selections))
         self.save(out, 'ownership.json', dict(pid=123, output=str(out), tempRoot='/synthetic/gf-retired', base=base,
                                             executable='/synthetic/chromium', **provenance))
@@ -278,7 +331,135 @@ class SyntheticReceipts(unittest.TestCase):
                                           serverListening=False, tempRootExists=False))
         self.save(out, 'acceptance.json', dict(**provenance, browser=BROWSER, executable='/synthetic/chromium', executableSHA256='a' * 64, runs=runs))
         self.save(out, 'progress.json', dict(**provenance, runs=runs))
-        return dict(verdict='PASS', **provenance, runs=runs), ['geo-select-focus-1440.png', 'geo-select-focus-375.png']
+        return dict(verdict='PASS', **provenance, runs=runs), [
+            f'{prefix}-{width}.png' for width in (1440, 375) for prefix in ('geo-select-focus', 'geo-globe-focus')]
+
+    def save_geo_triplet(self, out, value):
+        """Mutate all agreeing receipt copies; do not test only copy mismatch."""
+        self.save(out, 'result.json', value)
+        for name in ('progress.json', 'acceptance.json'):
+            companion = json.loads((out / name).read_bytes())
+            companion['runs'] = copy.deepcopy(value['runs'])
+            self.save(out, name, companion)
+
+    def test_geo_focus_four_mode_width_rows(self):
+        out = self.fixture('geo-focus')
+        result = v.validate_gate('geo-focus', out, self.manifest, self.root)
+        self.assertEqual(result['cases'], 16)
+        self.assertEqual({name for name in result['artifact_sha256'] if name.endswith('.png')}, {
+            f'{prefix}-{width}.png' for width in (1440, 375) for prefix in ('geo-select-focus', 'geo-globe-focus')})
+
+    def test_geo_focus_consistent_triplet_matrix_mutations(self):
+        v.validate_gate('geo-focus', self.fixture('geo-focus'), self.manifest, self.root)
+        for mutation in ('absent-3d', 'duplicate-row', 'wrong-observed-mode', 'wrong-default', 'missing-globe-1440', 'missing-globe-375'):
+            with self.subTest(mutation=mutation):
+                out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus')
+                if mutation == 'absent-3d': value['runs'] = [row for row in value['runs'] if row['mode'] == '2d']
+                elif mutation == 'duplicate-row': value['runs'][-1] = copy.deepcopy(value['runs'][1])
+                elif mutation == 'wrong-observed-mode': value['runs'][1]['selections'][0]['projection'] = '2d'
+                elif mutation == 'wrong-default': value['runs'][1]['initialProjection'] = '3d'
+                else: (out / f'geo-globe-focus-{mutation.rsplit("-", 1)[-1]}.png').unlink()
+                self.save_geo_triplet(out, value)
+                self.reject('geo-focus', out)
+
+    def test_geo_focus_globe_consistent_triplet_assertions(self):
+        v.validate_gate('geo-focus', self.fixture('geo-focus'), self.manifest, self.root)
+        mutations = [
+            (('globe',), None), (('globe', 'sameCanvas'), False), (('globe', 'controlsMatched'), False),
+            (('globe', 'planarAfter', 'scale'), 3), (('globe', 'after', 'zoom'), 1.5),
+            (('globe', 'after', 'selectedNodeId'), 'n000003'),
+            (('globe', 'raster', 'uniqueColors'), 1), (('globe', 'raster', 'opaquePixels'), 0),
+            (('globe', 'raster', 'samplePixels'), 1025), (('globe', 'raster', 'center'), [2, 6, 10, 255]),
+            (('globe', 'raster', 'globeSHA256'), 'a' * 64),
+            (('globe', 'reveals'), []), (('globe', 'reveals', 1, 'method'), 'list'),
+            (('globe', 'reveals', 0, 'before', 'visibleAddresses'), ['8.8.8.8', '9.9.9.9']),
+            (('globe', 'reveals', 0, 'after', 'selectedNodeId'), 'n000002'),
+            (('selections', 0, 'after', 'center'), [1, 0]),
+            (('selections', 0, 'after', 'markers'), 3),
+            (('selections', 1, 'after', 'visibleMarkers'), 0),
+            (('selections', 1, 'after', 'routeSamples'), 100001),
+            (('selections', 1, 'after', 'surfacePixels'), 147457),
+            (('selections', 1, 'after', 'geometryProjections'), 10001),
+            (('selections', 1, 'after', 'zoom'), True),
+            (('selections', 1, 'after', 'radius'), 0),
+            (('selections', 1, 'after', 'rasterSHA256'), 'invalid'),
+            (('selections', 1, 'after', 'visibleAddresses'), ['9.9.9.9', '9.9.9.9']),
+            (('selections', 2, 'activeIsCurrent'), False), (('selections', 3, 'queryFocused'), False),
+        ]
+        for path, bad in mutations:
+            with self.subTest(path=path, bad=bad):
+                out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus')
+                target = value['runs'][1]
+                for key in path[:-1]: target = target[key]
+                target[path[-1]] = copy.deepcopy(bad)
+                self.save_geo_triplet(out, value); self.reject('geo-focus', out)
+        for mutation in ('unknown-globe-key', 'unknown-frame-key', 'planar-globe', 'missing-before', 'visible-not-hidden'):
+            with self.subTest(mutation=mutation):
+                out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus'); row = value['runs'][1]
+                if mutation == 'unknown-globe-key': row['globe']['extra'] = True
+                elif mutation == 'unknown-frame-key': row['selections'][0]['after']['extra'] = True
+                elif mutation == 'planar-globe': value['runs'][0]['globe'] = copy.deepcopy(row['globe'])
+                elif mutation == 'missing-before': del row['selections'][0]['before']
+                else: row['globe']['reveals'][0]['before'] = copy.deepcopy(row['globe']['reveals'][0]['after'])
+                self.save_geo_triplet(out, value); self.reject('geo-focus', out)
+
+    def test_geo_focus_post_selection_camera_retention(self):
+        v.validate_gate('geo-focus', self.fixture('geo-focus'), self.manifest, self.root)
+        for mutation in ('missing', 'planar-reset', 'globe-reset', 'new-canvas', 'foreign-selection'):
+            with self.subTest(mutation=mutation):
+                out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus')
+                globe = value['runs'][1]['globe']
+                if mutation == 'missing': del globe['remount']
+                elif mutation == 'planar-reset': globe['remount']['planar']['center'] = [0, 0]
+                elif mutation == 'globe-reset': globe['remount']['after']['zoom'] = 1
+                elif mutation == 'new-canvas': globe['remount']['sameCanvas'] = False
+                else: globe['remount']['before']['selectedNodeId'] = 'n000002'
+                self.save_geo_triplet(out, value); self.reject('geo-focus', out)
+
+    def test_geo_focus_limb_paint_contract(self):
+        v.validate_gate('geo-focus', self.fixture('geo-focus'), self.manifest, self.root)
+        for key, bad in [('insidePixels', 1), ('insidePixels', False), ('insidePixels', -1),
+                         ('outsidePixels', 0), ('outsidePixels', 721), ('samplePixels', 719),
+                         ('samplePixels', 2881), ('visibleMarkers', 0), ('longitude', 0),
+                         ('roi', [0, 0, 512, 384]), ('arcSHA256', 'd' * 64), ('extra', True),
+                         ('missing', None)]:
+            with self.subTest(key=key, bad=bad):
+                out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus')
+                probe = value['runs'][1]['probe']
+                if key == 'missing': del probe['limb']
+                else: probe['limb'][key] = bad
+                self.save_geo_triplet(out, value); self.reject('geo-focus', out)
+
+    def test_geo_focus_synthetic_renderer_probe_required(self):
+        v.validate_gate('geo-focus', self.fixture('geo-focus'), self.manifest, self.root)
+        mutations = [('kind', 'live API acceptance'), ('case', 'two-point-directed-front-back-v1'),
+                     ('case', 'two-point-directed-front-back-limb-v2'), ('strokeBands', [0, 100]),
+                     ('strokeBands', [100, 0]), ('strokeBands', [400, 400]), ('markerInk', [0, 28]),
+                     ('markerInk', [28, 0]), ('markerInk', [True, 28]), ('paintCount', 8), ('paintCount', 10),
+                     ('projection', '2d'), ('frontVisible', 0), ('backVisible', 1),
+                     ('routeSamples', 0), ('routeSamples', 100001), ('surfacePixels', 147457),
+                     ('geometryProjections', 10001), ('changedPixels', 0), ('offChordPixels', 0),
+                     ('offChordPixels', 801), ('maxChordDistance', 2), ('backChangedPixels', 1),
+                     ('frontHit', None), ('frontHitCount', 0), ('backHit', 'probe-b'), ('backHitCount', 1),
+                     ('frontArcSHA256', 'a' * 64), ('backArcSHA256', 'd' * 64),
+                     ('rasterPixels', 512 * 384 * 4 + 1), ('cleanup', dict(canvasDetached=False, pendingFrames=0, lateSelections=0))]
+        for key, bad in mutations:
+            with self.subTest(key=key, bad=bad):
+                out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus')
+                value['runs'][1]['probe'][key] = bad
+                self.save_geo_triplet(out, value); self.reject('geo-focus', out)
+        for key, bad in [('positiveHit', None), ('positiveHitCount', 0), ('connectedAtRetirement', False), ('lateSelections', 1)]:
+            with self.subTest(cleanup=key):
+                out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus')
+                value['runs'][1]['probe']['cleanup'][key] = bad
+                self.save_geo_triplet(out, value); self.reject('geo-focus', out)
+        for mutation in ('missing', 'unknown', 'planar-probe'):
+            with self.subTest(mutation=mutation):
+                out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus')
+                if mutation == 'missing': del value['runs'][1]['probe']
+                elif mutation == 'unknown': value['runs'][1]['probe']['extra'] = True
+                else: value['runs'][0]['probe'] = copy.deepcopy(value['runs'][1]['probe'])
+                self.save_geo_triplet(out, value); self.reject('geo-focus', out)
 
     def make_cors_retry(self, out):
         """SYNTHETIC cors-retry.browser.cjs/state.js success shape, not CORS execution."""

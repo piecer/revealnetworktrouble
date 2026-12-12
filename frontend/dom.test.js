@@ -1195,7 +1195,7 @@ test('maximum report navigation and budgeted label import stay within the docume
 
   await app.start('diagnostics'); observe();
   const initialElements = document.querySelectorAll('*').length;
-  assert.equal(initialElements, 1016, 'maximum valid report baseline including the static Geo target-selector root, the symptom-preset group, per-card visible next-action checklists shown once, the status one-liner, the folded interpretation guide, and both native label retry buttons');
+  assert.equal(initialElements, 1019, 'maximum valid report baseline including the static Geo target-selector root, the three-element Geo projection switch, the symptom-preset group, per-card visible next-action checklists shown once, the status one-liner, the folded interpretation guide, and both native label retry buttons');
   document.querySelector('[data-view-link="ip-labels"]').click();
   const imported = JSON.stringify(labelRows(500));
   const input = document.querySelector('#ip-label-import');
@@ -3563,6 +3563,40 @@ test('Geo and graph retain identity across switches, reset on reports and reconc
  await view('topology');document.querySelector('[data-filter-action="none"]').click();drain(queue);await view('geo-map');assert.doesNotMatch(document.querySelector('#geo-node-detail').textContent,/192\.0\.2\.1|selected alias/);
  await view('topology');await app.start('topology');drain(queue);assert.equal(document.querySelector('.topology-canvas').dataset.selectedNodeId,'','new reports cannot inherit reused node IDs');
  app.destroy();dom.window.close();
+});
+
+test('Geo globe controls retain camera on view remount, reset it on fresh reports and never refetch on mode changes', async () => {
+ const queue=[],calls=[],value=report('geo-globe',{results:[compactTraceResult('geo.example')],compact_topology:compactTopology()});
+ const {document,app,dom}=setup(async url=>{calls.push(url);return response(JSON.stringify(value));},{url:'https://ui.example.test/#topology',
+  scheduler:{schedule(fn){queue.push(fn);return fn;},cancel(){}},configureWindow(win){
+   win.CanvasRenderingContext2D=function(){};
+   win.HTMLCanvasElement.prototype.getContext=()=>new Proxy({
+    createRadialGradient:()=>({addColorStop(){}}),getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+    createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4),width:w,height:h}),measureText:()=>({width:40})
+   },{get:(o,k)=>o[k]??(()=>{}),set:(o,k,v)=>(o[k]=v,true)});
+  }});
+ try{
+  const mode2d=document.querySelector('#geo-mode-2d'),mode3d=document.querySelector('#geo-mode-3d');
+  assert.ok(mode2d&&mode3d,'actual app offers both projections');assert.equal(mode3d.disabled,true);
+  const view=async name=>{document.querySelector(`[data-view-link="${name}"]`).click();await flush();drain(queue);};
+  await flush();await app.start('topology');drain(queue);await view('geo-map');
+  const canvas=document.querySelector('.topology-geo-canvas'),detail=document.querySelector('#geo-node-detail').textContent;
+  mode3d.focus();mode3d.click();drain(queue);assert.equal(document.querySelector('.topology-geo-canvas'),canvas);
+  assert.equal(canvas.dataset.projection,'3d');assert.equal(document.activeElement,mode3d);
+  const initial=canvas.dataset.globeCenter;
+  for(let i=0;i<12;i++)canvas.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'ArrowRight'}));drain(queue);
+  const turned=canvas.dataset.globeCenter;assert.notEqual(turned,initial);
+  await view('topology');assert.equal(mode3d.disabled,true);await view('geo-map');
+  assert.equal(document.querySelector('.topology-geo-canvas').dataset.projection,'3d');
+  assert.equal(document.querySelector('.topology-geo-canvas').dataset.globeCenter,turned);
+  assert.equal(document.querySelector('#geo-node-detail').textContent,detail);assert.equal(calls.length,1);
+  mode2d.click();drain(queue);mode3d.click();drain(queue);assert.equal(calls.length,1);
+  assert.ok(document.querySelectorAll('*').length<=1200);
+  await view('topology');await app.start('topology');drain(queue);await view('geo-map');
+  assert.equal(document.querySelector('.topology-geo-canvas').dataset.projection,'3d');
+  assert.equal(document.querySelector('.topology-geo-canvas').dataset.globeCenter,initial);
+  assert.equal(calls.length,2);app.invalidate('topology');assert.equal(mode3d.disabled,true);
+ }finally{app.destroy();dom.window.close();}
 });
 
 test('Canvas Geo view does not request or store unused tile credentials', () => {

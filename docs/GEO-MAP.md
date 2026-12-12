@@ -4,7 +4,17 @@
 
 This is offline geographic context, not a router-location measurement or a deployment claim. Stage1 identity/detail access and Stage2 supplemental metadata remain separate from context labels. Independent acceptance/integration is recorded by the campaign owner, not inferred from this document.
 
-The existing ten production assets are unchanged as a set. The Geo renderer, DOM planner/materializer and styles provide target distinction using the existing topology route palette; embedded geography needs no runtime data asset, tiles, CDN, fonts, provider requests, or new dependency. Raw reports, exports, public-IP eligibility, topology RTT fill semantics, producer and Android contracts are unchanged.
+The existing production asset set is unchanged. The Geo renderer, DOM planner/materializer and styles provide target distinction using the existing topology route palette; embedded geography needs no runtime data asset, tiles, CDN, fonts, provider requests, or new dependency. Raw reports, exports, public-IP eligibility, topology RTT fill semantics, producer and Android contracts are unchanged.
+
+### 2D map and 3D globe
+
+The default **2D 지도** remains available beside **3D 지구본**. The globe adds a shaded ocean/land surface, atmospheric rim, real coastlines/borders and raised target-colored great-circle arcs. The arc height is decorative, not measured altitude, RTT or the actual packet trajectory. Exact antipodes use a deterministic display arc because their shortest geographic arc is not unique. Missing coordinates still create neither markers nor connections.
+
+Both modes share the same Canvas, original location identities, target colors and detail/list controls. Drag/arrow keys rotate the globe; wheel/+− zoom and Home/경로에 맞춤 reorient it. The opaque hemisphere hides rear markers and clips paths; list, bracket-key and native IP selection can reveal a located rear identity. Unlocated selection never rotates the camera or invents coordinates. The visible/total count explains that a worldwide route cannot all fit on one hemisphere.
+
+The app owns separate 2D/3D cameras. Mode switches and selection-only redraws retain them; fresh reports reset the cameras but retain the chosen mode. Switching modes does not fetch anything or replace/focus the native IP selector. Mobile 3D places the globe and bounded detail panel in separate rows rather than the legacy overlapping 2D dock; entering the globe or explicitly selecting a map/list location centers its workspace without changing keyboard focus.
+
+Land fill inverse-samples a bounded alpha mask rasterized from the unchanged Natural Earth rings, preserving holes and both polar/seam cases without closing front-only polygon vertices across the limb. The world mask is 1024×512; only its alpha bytes persist. The temporary world framebuffer is retired after creation. A per-mount shaded surface is at most 384×384 and is released on disposal. Vector coasts/borders retain their original coordinates; no image/texture download occurs.
 
 ### Pinned geography
 
@@ -34,7 +44,7 @@ World zoom considers countries with LABELRANK <=3; relative zoom >=2 considers a
 
 Only exact positions group, after longitude wrapping and signed-zero equivalence. Already canonical tiny coordinate differences are preserved; there is no jitter, rounding or proximity clustering. A group badge shows its count. Repeated taps cycle original marker order; detail identifies member/count and explains that shared coordinates do not imply the same device. Per-node fact caching does not cache the currently selected group member. All original identities remain reachable through the existing fixed list (at most 100 buttons), pagination and previous/next controls, including 500 coincident members or no available list slots. Singletons keep their prior selection ring. Unlocated selected nodes remain unlocated.
 
-Colors use the existing `routeColor`, `edgeRouteMemberships` and four-lane cap, based on original `result_index`, not attempts or filtered positions. Only existing `geo.segments` are drawn; route facts never create new geometry across missing-coordinate gaps. A selected node emphasizes segments in its retained routes; unrelated segments stay visible at 0.35 alpha. Shared edges display at most four original-result colors; complete route/attempt membership remains available in detail. Line and arrow use the same shortest wrapped endpoints, copies and lane offsets. Fact-free legacy renderer mounts retain a neutral fallback rather than inventing route identity.
+Colors use the existing `routeColor`, `edgeRouteMemberships` and four-lane cap, based on original `result_index`, not attempts or filtered positions. Only existing `geo.segments` are drawn; route facts never create new geometry across missing-coordinate gaps. A selected node emphasizes segments in its retained routes; unrelated segments stay visible at 0.35 alpha in 2D and 0.28 in 3D. Shared edges display at most four original-result colors; complete route/attempt membership remains available in detail. In 2D, line and arrow use the same shortest wrapped endpoints, copies and lane offsets. The globe instead samples a bounded shortest spherical arc once per lane, clips against the opaque sphere, and follows the same arc tangent for its arrow. Fact-free legacy renderer mounts retain a neutral fallback rather than inventing route identity.
 
 Geo marker colors identify check targets, **not RTT or status**. A single-target marker has its original target color. A shared IP or exact-coordinate group paints the sorted union of target memberships as equal sectors: at most four target colors plus one gray sector for additional or unknown membership. All memberships remain in accessible location/detail text, with explicit omitted-color counts; group detail distinguishes the selected node's targets from the union at the same coordinate. Unknown affiliation is neutral gray, never falsely assigned to the first target. Group numbers remain exact IP counts, tapping/keyboard cycling and the white selection ring are unchanged. At most five sector fills per bounded group copy are needed.
 
@@ -50,11 +60,11 @@ Only the active view mounts a target catalog. Hidden catalogs are cleared before
 
 Geo and topology build the complete selector in a detached fragment and admit its actual element cost atomically against the current document census, after removing owned predecessor content. When the catalog alone exactly fits, every control remains operable even though the Canvas cannot fit (one Geo target: 1189 existing + 11 catalog elements = 1200). With one fewer available slot (1190 existing) or no remaining slots, neither a partial catalog nor a map is published. Existing static filter/status roots explain the limit and recovery without adding elements; the report, selection and raw export remain intact. Releasing capacity and navigating away/back restores the complete catalog without refetching. The topology summary falls back to text in its existing root rather than taking the selector's last slot.
 
-The pre-existing mobile sticky detail dock can obscure content near the bottom of the viewport; page scrolling brings the legend above it, and native legend scrolling exposes every full name. Short-height map/dock occlusion (including 760×600 fullscreen and 667×375) is not repaired by the target-color or target-selection changes. The selector is above the map workspace, not inside the sticky detail dock.
+The pre-existing 2D mobile sticky detail dock can obscure content near the bottom of the viewport; page scrolling brings the legend above it, and native legend scrolling exposes every full name. Short-height 2D map/dock occlusion (including 760×600 fullscreen and 667×375) is not repaired by the target-color or target-selection changes. The 3D globe uses the separate mobile layout described above. The selector is above the map workspace, not inside the detail dock.
 
 ### Hard work bounds and ownership
 
-Each actual scheduled draw publishes counters on its Canvas, incremented where work occurs:
+Each actual scheduled draw publishes counters on its Canvas, incremented where work occurs. Existing 2D ceilings remain:
 
 | Work | Ceiling |
 | --- | ---: |
@@ -69,6 +79,10 @@ Each actual scheduled draw publishes counters on its Canvas, incremented where w
 | Document elements / insertion chunk / list buttons | 1200 / 100 / 100 |
 
 Resize, pan, zoom and selection coalesce scheduled work. There is no polling/animation loop. Abort, detached roots and stale detail owners cannot paint or mutate replacement controls; original Stage1 real-click visibility and Stage2 source/cache text remain retained gates.
+
+The 3D view uses one world copy, at most 10000 land/border/graticule projections, 420 label candidates, 64 labels, 500 group projections and 100000 route samples (1000 segments × four lanes × 25 fixed points). Spherical samples are cached per mount; clipping each chord has a fixed number of depth/circle intersections. The main Canvas extent, DPR, marker/segment and document/chunk/list limits above do not increase. The projection controls add exactly three static elements, charged to the same document budget.
+
+The canonical `geo-focus` browser gate covers both projections at desktop/mobile widths, native SELECT/Tab ownership, original fixture bytes and no implicit requests, plus explicitly synthetic renderer-only globe probes. These are UI/raster checks, not live GeoIP/provider or deployment acceptance. Its strict consumer and mutation fixtures must stay synchronized with the finite mode/PNG inventory; standalone screenshots do not replace canonical command ownership/retirement.
 
 ### Verification commands and evidence scope
 

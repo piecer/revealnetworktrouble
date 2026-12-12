@@ -7,6 +7,145 @@ export const GEO_LIMITS = Object.freeze({ vertices: 5143, copies: 3, markers: 50
 const MAX_MARKER_COLORS = 4;
 const NEUTRAL_MARKER = '#94a3b8';
 const DETAIL_OWNERS = new WeakMap();
+const RADIANS = Math.PI / 180;
+function globeProjector(view, width, height) {
+  const longitude = view.longitude * RADIANS, latitude = view.latitude * RADIANS;
+  const sinLon = Math.sin(longitude), cosLon = Math.cos(longitude);
+  const sinLat = Math.sin(latitude), cosLat = Math.cos(latitude);
+  const radius = Math.min(width * .38, height * .37) * Math.max(.75, Math.min(3, view.zoom));
+  return point => {
+    const x = point.x * cosLon - point.z * sinLon;
+    const meridian = point.x * sinLon + point.z * cosLon;
+    const y = point.y * cosLat - meridian * sinLat;
+    const depth = point.y * sinLat + meridian * cosLat;
+    return {x:width/2 + x*radius, y:height/2 - y*radius, depth, radius,
+      visible:depth >= 0 || x*x + y*y > 1 + 1e-9};
+  };
+}
+// The renderer and pointer tests use the same orthographic camera/occlusion.
+export function projectGlobe(point, view, width, height) {
+  return globeProjector(view, width, height)(point);
+}
+function spherePoint(longitude, latitude) {
+  const lon = longitude * RADIANS, lat = latitude * RADIANS, radius = Math.cos(lat);
+  return {x:radius*Math.sin(lon), y:Math.sin(lat), z:radius*Math.cos(lon)};
+}
+const GLOBE_ROUTE_STEPS = 24;
+export function globeRoute(from, to, lane = 0) {
+  const a = spherePoint(from.longitude, from.latitude), b = spherePoint(to.longitude, to.latitude);
+  const dot = Math.max(-1, Math.min(1, a.x*b.x + a.y*b.y + a.z*b.z));
+  const angle = Math.acos(dot);
+  let tangent = {x:b.x-a.x*dot, y:b.y-a.y*dot, z:b.z-a.z*dot};
+  let length = Math.hypot(tangent.x, tangent.y, tangent.z);
+  if (length < 1e-8) {
+    // Antipodes have no unique shortest arc. Pick a deterministic normal;
+    // the curve is presentation only, never an inferred observed hop.
+    const axis = ['x','y','z'].sort((u,v)=>Math.abs(a[u])-Math.abs(a[v]))[0];
+    tangent = {x:-a.x*a[axis], y:-a.y*a[axis], z:-a.z*a[axis]};
+    tangent[axis] += 1;
+    length = Math.hypot(tangent.x, tangent.y, tangent.z);
+  }
+  const height = angle < 1e-7 ? 0 : .035 + .22*angle/Math.PI + Math.max(0,Math.min(3,lane))*.012;
+  return Array.from({length:GLOBE_ROUTE_STEPS+1}, (_, index) => {
+    if (!index) return {...a};
+    if (index === GLOBE_ROUTE_STEPS) return {...b};
+    const t = index/GLOBE_ROUTE_STEPS, radius = 1 + height*Math.sin(Math.PI*t);
+    const cos = Math.cos(angle*t), sin = Math.sin(angle*t)/length;
+    return {x:(a.x*cos+tangent.x*sin)*radius, y:(a.y*cos+tangent.y*sin)*radius, z:(a.z*cos+tangent.z*sin)*radius};
+  });
+}
+const GLOBE_TEXTURE_WIDTH = 1024, GLOBE_TEXTURE_HEIGHT = 512, GLOBE_SURFACE_LIMIT = 384;
+let globeLandMask, globeGeometryCache;
+function globeGeometry() {
+  if (!globeGeometryCache) {
+    const convert = path => path.map(([lon,lat])=>spherePoint(lon,lat));
+    const grid = [];
+    for (let lon=-180;lon<180;lon+=30) grid.push(Array.from({length:37},(_,i)=>spherePoint(lon,-90+i*5)));
+    for (let lat=-60;lat<=60;lat+=30) grid.push(Array.from({length:73},(_,i)=>spherePoint(-180+i*5,lat)));
+    globeGeometryCache = {coasts:LAND.flat().map(convert), borders:BORDERS.map(convert), grid};
+  }
+  return globeGeometryCache;
+}
+function globeMask(doc) {
+  if (globeLandMask) return globeLandMask;
+  const texture = doc.createElement('canvas');
+  texture.width=GLOBE_TEXTURE_WIDTH;texture.height=GLOBE_TEXTURE_HEIGHT;
+  const context=texture.getContext('2d',{willReadFrequently:true});
+  if (!context) return null;
+  context.fillStyle='#ffffff';context.beginPath();
+  for (const polygon of LAND) for (const ring of polygon) {
+    ring.forEach(([lon,lat],index)=>{
+      const x=(lon+180)/360*texture.width, y=(90-lat)/180*texture.height;
+      if(index)context.lineTo(x,y);else context.moveTo(x,y);
+    });
+    context.closePath();
+  }
+  context.fill('evenodd');
+  const pixels=context.getImageData(0,0,texture.width,texture.height).data;
+  globeLandMask=new Uint8Array(GLOBE_TEXTURE_WIDTH*GLOBE_TEXTURE_HEIGHT);
+  for(let index=0;index<globeLandMask.length;index++)globeLandMask[index]=pixels[index*4+3]>127?1:0;
+  // Keep only the bounded alpha mask; no second persistent world framebuffer.
+  texture.width=0;texture.height=0;
+  return globeLandMask;
+}
+function paintGlobeSurface(ctx, doc, surface, view, width, height, radius) {
+  const mask=globeMask(doc);
+  if(!mask)return 0;
+  if(!surface.canvas){surface.canvas=doc.createElement('canvas');surface.context=surface.canvas.getContext('2d');}
+  if(!surface.context)return 0;
+  const size=Math.min(GLOBE_SURFACE_LIMIT,Math.max(96,Math.ceil(radius*2)));
+  if(surface.canvas.width!==size||surface.canvas.height!==size){
+    surface.canvas.width=size;surface.canvas.height=size;
+    surface.image=surface.context.createImageData(size,size);
+  }
+  const pixels=surface.image.data, sinLon=Math.sin(view.longitude*RADIANS),cosLon=Math.cos(view.longitude*RADIANS);
+  const sinLat=Math.sin(view.latitude*RADIANS),cosLat=Math.cos(view.latitude*RADIANS);
+  for(let row=0;row<size;row++)for(let column=0;column<size;column++){
+    const index=(row*size+column)*4, x=(column+.5)*2/size-1,y=1-(row+.5)*2/size, disk=x*x+y*y;
+    if(disk>1){pixels[index+3]=0;continue;}
+    const z=Math.sqrt(1-disk), worldY=y*cosLat+z*sinLat, meridian=z*cosLat-y*sinLat;
+    const longitude=Math.atan2(x*cosLon+meridian*sinLon,meridian*cosLon-x*sinLon);
+    const latitude=Math.asin(Math.max(-1,Math.min(1,worldY)));
+    const u=Math.min(GLOBE_TEXTURE_WIDTH-1,Math.max(0,Math.floor((longitude+Math.PI)/(2*Math.PI)*GLOBE_TEXTURE_WIDTH)));
+    const v=Math.min(GLOBE_TEXTURE_HEIGHT-1,Math.max(0,Math.floor((Math.PI/2-latitude)/Math.PI*GLOBE_TEXTURE_HEIGHT)));
+    const land=mask[v*GLOBE_TEXTURE_WIDTH+u], light=.42+.58*Math.max(0,-.4*x+.55*y+.7*z),rim=(1-z)**3;
+    pixels[index]=(land?40:9)*light+8*rim;
+    pixels[index+1]=(land?119:43)*light+22*rim;
+    pixels[index+2]=(land?132:76)*light+36*rim;
+    pixels[index+3]=255;
+  }
+  surface.context.putImageData(surface.image,0,0);
+  ctx.drawImage(surface.canvas,width/2-radius,height/2-radius,radius*2,radius*2);
+  return size*size;
+}
+// Clip each tessellated chord against the opaque sphere, not merely endpoint
+// visibility. Raised back-side curves can be seen outside the limb, never
+// through the planet. Surface coasts/borders use the same visibility rule.
+function traceGlobePath(ctx, points, width, height, radius, side='all') {
+  let drawn=0;
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i];
+    if(!a.visible&&!b.visible)continue;
+    const x=a.x-width/2,y=a.y-height/2,dx=b.x-a.x,dy=b.y-a.y,dz=b.depth-a.depth;
+    const cuts=[0,1];
+    if(a.depth*b.depth<0)cuts.push(-a.depth/dz);
+    if(a.depth<0||b.depth<0){
+      const aa=dx*dx+dy*dy,bb=2*(x*dx+y*dy),cc=x*x+y*y-radius*radius,discriminant=bb*bb-4*aa*cc;
+      if(aa>1e-12&&discriminant>0)for(const sign of [-1,1]){
+        const t=(-bb+sign*Math.sqrt(discriminant))/(2*aa);if(t>0&&t<1)cuts.push(t);
+      }
+    }
+    cuts.sort((u,v)=>u-v);
+    for(let part=1;part<cuts.length;part++){
+      const start=cuts[part-1],end=cuts[part],middle=(start+end)/2;
+      const depth=a.depth+dz*middle;
+      if(side==='front'&&depth<0||side==='back'&&depth>=0)continue;
+      if(depth<0&&(x+dx*middle)**2+(y+dy*middle)**2<=radius*radius*(1+1e-9))continue;
+      ctx.moveTo(a.x+dx*start,a.y+dy*start);ctx.lineTo(a.x+dx*end,a.y+dy*end);drawn++;
+    }
+  }
+  return drawn;
+}
 export const wrapLongitude = value => {
   // Do not add 180 to already-canonical tiny coordinates: that would round
   // genuinely different positions into the same group.
@@ -36,7 +175,7 @@ export function fitGeo(markers, width, height) {
 export function wrappedEdge(from,to) { return {longitude:from.longitude+wrapLongitude(to.longitude-from.longitude),latitude:to.latitude}; }
 // Context labels never enter node facts, aliases, or exports. Rectangles include
 // the text halo; spacing applies against earlier labels and reserved UI ink.
-export function layoutGeoLabels({relativeZoom, width, height, project, measure, reserved}) {
+export function layoutGeoLabels({relativeZoom, width, height, project, measure, reserved, copies=[-360,0,360]}) {
   const candidates = COUNTRIES.map((record, index) => ({record, index, kind:'country'}))
     .filter(({record}) => relativeZoom >= 2 || record[3] <= 3);
   if (relativeZoom >= 3) candidates.push(...CITIES.map((record, index) => ({record, index, kind:'city'}))
@@ -50,8 +189,9 @@ export function layoutGeoLabels({relativeZoom, width, height, project, measure, 
     const right = Math.max(half, metrics?.actualBoundingBoxRight || 0) + 2;
     const ascent = Math.max(8, metrics?.actualBoundingBoxAscent || 0) + 2;
     const descent = Math.max(5, metrics?.actualBoundingBoxDescent || 0) + 2;
-    for (const shift of [-360, 0, 360]) {
+    for (const shift of copies.slice(0,3)) {
       projections++; const p = project(lon + shift, lat);
+      if(p.visible===false)continue;
       const rect = {left:p.x-left, right:p.x+right, top:p.y-ascent, bottom:p.y+descent};
       if (labels.length >= 64 || rect.left < 0 || rect.right > width || rect.top < 0 || rect.bottom > height) continue;
       if (occupied.some(r => rect.left < r.right+4 && rect.right > r.left-4 && rect.top < r.bottom+4 && rect.bottom > r.top-4)) continue;
@@ -102,10 +242,11 @@ function geoDetail(node, marker, routes, targets) {
     marker ? `좌표: 위도 ${marker.latitude}, 경도 ${marker.longitude}` : '좌표 미확인 · 지도에 추측하여 배치하지 않습니다.',
     ...supplementalText(node.geo_details)].join('\n');
 }
-export function mountGeoMap({canvas,geo,facts={nodes:[],routes:[]},list,selectedNodeId,onSelect=()=>{},isActive=()=>true,signal,win,scheduler,controls}) {
+export function mountGeoMap({canvas,geo,facts={nodes:[],routes:[]},list,selectedNodeId,onSelect=()=>{},isActive=()=>true,signal,win,scheduler,controls,viewState={}}) {
   if(signal.aborted || !canvas.isConnected || !isActive()) return () => {};
   const token = {};
-  if (controls?.detail) DETAIL_OWNERS.set(controls.detail, token);
+  const ownerRoot=controls?.detail||canvas;
+  DETAIL_OWNERS.set(ownerRoot, token);
   const markers=geo.markers.slice(0,GEO_LIMITS.markers), segments=geo.segments.slice(0,GEO_LIMITS.segments);
   const groups = groupGeoMarkers(markers), groupByID = new Map();
   const edgeMemberships = edgeRouteMemberships({links:segments, routes:facts.routes});
@@ -133,10 +274,13 @@ export function mountGeoMap({canvas,geo,facts={nodes:[],routes:[]},list,selected
   canvas.dataset.markers=String(markers.length);canvas.dataset.segments=String(segments.length);canvas.dataset.arrows=String(segments.length);
   const supplementalSummary = facts.geo_details_summary
     ? ` · 보충 정보 원시 관측 ${facts.geo_details_summary.total}개 · 응답 생략 ${facts.geo_details_summary.omitted}개 (지도 표시 수와 별도)` : '';
-  if(controls?.message) controls.message.textContent=(markers.length ? `${markers.length}개 공인 IP 위치 · ${segments.length}개 관측 연결 · GeoIP 추정 좌표` : '위치가 식별된 공인 IP 홉이 없습니다. 좌표 없는 홉은 지도에 추측하여 배치하지 않습니다.') + supplementalSummary;
-  const byID=new Map(markers.map(p=>[p.node_id,p])); let pending=null, disposed=false, camera=null, drag=null, width=1,height=1;
+  const message=(markers.length ? `${markers.length}개 공인 IP 위치 · ${segments.length}개 관측 연결 · GeoIP 추정 좌표` : '위치가 식별된 공인 IP 홉이 없습니다. 좌표 없는 홉은 지도에 추측하여 배치하지 않습니다.') + supplementalSummary;
+  if(controls?.message) controls.message.textContent=message;
+  const byID=new Map(markers.map(p=>[p.node_id,p])); let pending=null, disposed=false, camera=viewState.plane||null, drag=null, width=1,height=1;
+  let mode=viewState.mode==='3d'?'3d':'2d',globeCamera=viewState.globe||null,globeRoutes=null;
+  const surface={};
   const listeners=[]; const on=(target,event,fn,options)=>{if(!target)return;const guarded=e=>{if(live())fn(e);};target.addEventListener(event,guarded,options);listeners.push(()=>target.removeEventListener(event,guarded,options));};
-  const live=()=>!disposed&&!signal.aborted&&canvas.isConnected&&isActive()&&(!controls?.detail||DETAIL_OWNERS.get(controls.detail)===token);
+  const live=()=>!disposed&&!signal.aborted&&canvas.isConnected&&isActive()&&DETAIL_OWNERS.get(ownerRoot)===token;
   const schedule=()=>{if(live()&&pending===null)pending=scheduler.schedule(draw);};
   const nodes = new Map(facts.nodes.map(node => [node.id, node]));
   // Facts are immutable for this mount. Format each of at most 500 identities
@@ -197,6 +341,9 @@ export function mountGeoMap({canvas,geo,facts={nodes:[],routes:[]},list,selected
     if (controls?.previous) controls.previous.disabled = index <= 0;
     if (controls?.next) controls.next.disabled = !markers.length || index >= markers.length - 1;
     canvas.dataset.selectedNodeId = node?.id || '';
+    if(marker&&mode==='3d'&&(redraw||viewState.selectedNodeId!==node.id))reveal(marker);
+    viewState.selectedNodeId=node?.id||null;
+    if(redraw&&mode==='3d')showGlobeWorkspace();
     onSelect(node?.id || null);
     if (redraw) schedule();
   };
@@ -206,21 +353,35 @@ export function mountGeoMap({canvas,geo,facts={nodes:[],routes:[]},list,selected
   on(controls?.pagePrevious, 'click', () => { page = Math.max(0, page - 1); renderPage(); });
   on(controls?.pageNext, 'click', () => { page = Math.min(pages - 1, page + 1); renderPage(); });
   on(canvas, 'keydown', event => { if (['[', ']'].includes(event.key)) { event.preventDefault(); step(event.key === ']' ? 1 : -1); } });
-  if (buttons.length || controls?.detail) {
-    const unlocated = selected < 0 ? nodes.get(selectedNodeId) : null;
-    select(selected >= 0 ? selected : unlocated ? -1 : markers.length ? 0 : -1, false, unlocated);
-  }
   const dimensions=()=>{const r=canvas.getBoundingClientRect();width=Math.min(GEO_LIMITS.width,Math.max(1,r.width||960));height=Math.min(GEO_LIMITS.height,Math.max(1,r.height||540));};
-  const fit=()=>{dimensions();camera=fitGeo(markers,width,height);schedule();};
+  const initialGlobe=()=>{
+    const fitted=fitGeo(markers,width,height);
+    return {longitude:markers.length?fitted.longitude:20,latitude:markers.length?fitted.latitude:22,zoom:1};
+  };
+  const ensureGlobe=()=>{if(!globeCamera)globeCamera=viewState.globe=initialGlobe();};
+  const reveal=marker=>{
+    dimensions();ensureGlobe();
+    const p=projectGlobe(spherePoint(marker.longitude,marker.latitude),globeCamera,width,height);
+    if(p.depth<.15||p.x<18||p.x>width-18||p.y<18||p.y>height-18){
+      globeCamera.longitude=wrapLongitude(marker.longitude);globeCamera.latitude=marker.latitude;
+    }
+  };
+  const fit=()=>{
+    dimensions();
+    if(mode==='3d')globeCamera=viewState.globe=initialGlobe();
+    else camera=viewState.plane=fitGeo(markers,width,height);
+    schedule();
+  };
   const project=(longitude,latitude)=>({x:width/2+(longitude-camera.longitude)*camera.scale,y:height/2+(camera.latitude-latitude)*camera.scale});
   const hit = event => {
-    if (!camera) return -1;
+    if (mode==='3d'?!globeCamera:!camera) return -1;
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return -1;
     let closest = -1, distance = 12; // CSS pixel target, independent of backing DPR.
     groups.forEach(group => {
-      for (const shift of [-360, 0, 360]) {
-        const p = project(group.longitude + shift, group.latitude);
+      for (const shift of mode==='3d'?[0]:[-360, 0, 360]) {
+        const p = mode==='3d'?projectGlobe(spherePoint(group.longitude,group.latitude),globeCamera,width,height):project(group.longitude + shift, group.latitude);
+        if(p.visible===false)continue;
         const d = Math.hypot(r.left + p.x * r.width / width - event.clientX, r.top + p.y * r.height / height - event.clientY);
         if (p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height && d <= distance) {
           const current = group.members.indexOf(selected);
@@ -230,12 +391,104 @@ export function mountGeoMap({canvas,geo,facts={nodes:[],routes:[]},list,selected
     });
     return closest;
   };
+  function drawGlobe(ctx){
+    ensureGlobe();const project=globeProjector(globeCamera,width,height),center=project({x:0,y:0,z:1}),radius=center.radius;
+    const background=ctx.createRadialGradient(width*.5,height*.45,0,width*.5,height*.45,Math.max(width,height)*.7);
+    background.addColorStop(0,'#142b46');background.addColorStop(1,'#040914');ctx.fillStyle=background;ctx.fillRect(0,0,width,height);
+    ctx.fillStyle='#a1c9e8';
+    for(let i=0;i<48;i++){
+      const x=((i*137+41)%997)/997*width,y=((i*239+19)%991)/991*height;
+      if(Math.hypot(x-width/2,y-height/2)<radius*1.13)continue;
+      ctx.globalAlpha=.18+(i%4)*.06;ctx.fillRect(x,y,i%3===0?1.5:1,1);
+    }
+    ctx.globalAlpha=1;
+    const halo=ctx.createRadialGradient(width/2,height/2,radius*.95,width/2,height/2,radius*1.14);
+    halo.addColorStop(0,'rgba(50,178,230,.25)');halo.addColorStop(.35,'rgba(50,178,230,.12)');halo.addColorStop(1,'rgba(50,178,230,0)');
+    ctx.fillStyle=halo;ctx.beginPath();ctx.arc(width/2,height/2,radius*1.14,0,Math.PI*2);ctx.fill();
+    canvas.dataset.surfacePixels=String(paintGlobeSurface(ctx,canvas.ownerDocument,surface,globeCamera,width,height,radius));
+    const geometry=globeGeometry();let geometryProjections=0;
+    for(const [key,color,lineWidth] of [['grid','rgba(108,178,207,.20)',.6],['coasts','rgba(133,218,224,.65)',.9],['borders','rgba(145,187,201,.44)',.55]]){
+      ctx.strokeStyle=color;ctx.lineWidth=lineWidth;
+      for(const path of geometry[key]){
+        const points=path.map(p=>{geometryProjections++;return project(p);});
+        ctx.beginPath();traceGlobePath(ctx,points,width,height,radius);ctx.stroke();
+      }
+    }
+    ctx.strokeStyle='rgba(117,218,255,.7)';ctx.lineWidth=1;ctx.beginPath();ctx.arc(width/2,height/2,radius,0,Math.PI*2);ctx.stroke();
+    const visible=groups.map(group=>({group,...project(spherePoint(group.longitude,group.latitude))})).filter(p=>p.visible).sort((a,b)=>a.depth-b.depth);
+    const reserved=[{left:0,right:width,top:0,bottom:48},{left:0,right:width,top:height-38,bottom:height},
+      ...visible.map(p=>({left:p.x-22,right:p.x+22,top:p.y-22,bottom:p.y+22}))];
+    const labels=layoutGeoLabels({relativeZoom:globeCamera.zoom*1.5,width,height,copies:[0],reserved,
+      project:(lon,lat)=>{const p=project(spherePoint(lon,lat));return {...p,visible:p.depth>.18};},
+      measure:(text,font)=>{ctx.font=font;return ctx.measureText(text);}});
+    ctx.textAlign='center';ctx.textBaseline='alphabetic';
+    for(const label of labels.labels){
+      ctx.font=label.font;ctx.strokeStyle='#102332';ctx.lineWidth=3;ctx.strokeText(label.text,label.x,label.y);
+      ctx.fillStyle=label.kind==='country'?'#b5d8de':'#d4e4f3';ctx.fillText(label.text,label.x,label.y);
+    }
+    if(!globeRoutes){
+      globeRoutes=[];
+      for(const edge of segments){
+        const from=byID.get(edge.from),to=byID.get(edge.to);if(!from||!to)continue;
+        const members=edgeMemberships.get(`${edge.from}\0${edge.to}`)||[],lanes=members.length?members.slice(0,MAX_ROUTE_LANES):[null];
+        lanes.forEach((resultIndex,lane)=>globeRoutes.push({members,color:resultIndex===null?'#67d5ff':routeColor(resultIndex),points:globeRoute(from,to,lane)}));
+      }
+    }
+    const selectedRoutes=nodeMemberships.get(canvas.dataset.selectedNodeId);let routeSamples=0;
+    ctx.lineCap='round';ctx.lineJoin='round';
+    for(const lane of globeRoutes){
+      const points=lane.points.map(point=>{routeSamples++;return project(point);});
+      const alpha=selectedRoutes?.size&&!lane.members.some(id=>selectedRoutes.has(id)) ? .28 : 1;
+      const mid=points[Math.floor(points.length/2)],next=points[Math.floor(points.length/2)+1];
+      for(const side of ['back','front']){
+        const back=side==='back';if(!points.some(p=>back?p.depth<0:p.depth>=0))continue;
+        if(back){
+          // Centerline clipping alone cannot occlude wide glows or arrowheads.
+          // Mask the entire rear paint, while retaining real front-side ink.
+          ctx.save();ctx.beginPath();ctx.rect(0,0,width,height);ctx.moveTo(width/2+radius,height/2);ctx.arc(width/2,height/2,radius,0,Math.PI*2);ctx.clip('evenodd');
+        }
+        ctx.beginPath();traceGlobePath(ctx,points,width,height,radius,side);ctx.strokeStyle=lane.color;
+        ctx.globalAlpha=alpha*.14;ctx.lineWidth=7;ctx.stroke();ctx.globalAlpha=alpha;ctx.lineWidth=2;ctx.stroke();
+        if(back===(mid.depth<0)&&mid.visible&&next.visible&&Math.hypot(next.x-mid.x,next.y-mid.y)>.1){
+          const angle=Math.atan2(next.y-mid.y,next.x-mid.x);ctx.fillStyle=lane.color;
+          ctx.beginPath();ctx.moveTo(mid.x+5*Math.cos(angle),mid.y+5*Math.sin(angle));
+          ctx.lineTo(mid.x-5*Math.cos(angle-.55),mid.y-5*Math.sin(angle-.55));ctx.lineTo(mid.x-5*Math.cos(angle+.55),mid.y-5*Math.sin(angle+.55));ctx.closePath();ctx.fill();
+        }
+        if(back)ctx.restore();
+      }
+    }
+    ctx.globalAlpha=1;
+    for(const p of visible){
+      const multiple=p.group.members.length>1,colors=p.group.colors,r=multiple?13:colors.length>1?8:5;
+      ctx.globalAlpha=.15;ctx.fillStyle=colors[0]||NEUTRAL_MARKER;ctx.beginPath();ctx.arc(p.x,p.y,r+6,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
+      for(const [sector,color] of colors.entries()){
+        ctx.fillStyle=color;ctx.beginPath();if(colors.length>1)ctx.moveTo(p.x,p.y);
+        ctx.arc(p.x,p.y,r,-Math.PI/2+sector*Math.PI*2/colors.length,-Math.PI/2+(sector+1)*Math.PI*2/colors.length);ctx.closePath();ctx.fill();
+      }
+      ctx.strokeStyle='#071522';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.stroke();
+      if(multiple){ctx.font='bold 11px sans-serif';ctx.fillStyle='#071522';ctx.fillText(String(p.group.members.length),p.x,p.y+4);}
+      if(p.group.members.includes(selected)){
+        ctx.strokeStyle='#ffffff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,r+4,0,Math.PI*2);ctx.stroke();
+      }
+    }
+    ctx.textAlign='start';ctx.fillStyle='#d7edf7';ctx.font='600 13px sans-serif';ctx.fillText('3D  /  GEO ROUTES',16,25);
+    ctx.fillStyle='#91aec2';ctx.font='11px sans-serif';ctx.fillText('Natural Earth · offline · 드래그로 회전',16,height-16);
+    const count=visible.reduce((sum,p)=>sum+p.group.members.length,0);
+    if(controls?.message)controls.message.textContent=message+` · 3D 앞면 ${count}/${markers.length} · 뒷면 위치는 회전하거나 목록에서 선택하세요.`;
+    Object.assign(canvas.dataset,{globeCenter:`${globeCamera.longitude},${globeCamera.latitude}`,globeZoom:String(globeCamera.zoom),globeRadius:String(radius),
+      geometryProjections:String(geometryProjections),routeSamples:String(routeSamples),visibleMarkers:String(count),groupCopies:String(groups.length),
+      labelProjections:String(labels.projections),paintedLabels:String(labels.labels.length),laneCopies:String(globeRoutes.length)});
+  }
   function draw(){
     pending=null;if(!live())return;
     let ctx;try{ctx=canvas.getContext('2d');}catch{}if(!ctx){canvas.dataset.drawState='unavailable';if(controls?.message) controls.message.textContent='Canvas 지도를 사용할 수 없습니다. 아래 위치 목록에서 좌표를 확인하세요.' + supplementalSummary;return;}
-    dimensions();if(!camera)camera=fitGeo(markers,width,height);
-    const base=Math.min(width/360,height/180);camera.scale=Math.max(base,Math.min(base*GEO_LIMITS.zoom,camera.scale));
+    dimensions();if(!camera)camera=viewState.plane=fitGeo(markers,width,height);
+    const base=Math.min(width/360,height/180);if(mode==='2d')camera.scale=Math.max(base,Math.min(base*GEO_LIMITS.zoom,camera.scale));
     const ratio=Math.min(GEO_LIMITS.dpr,Math.max(1,Number(win.devicePixelRatio)||1));canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);ctx.setTransform(ratio,0,0,ratio,0,0);
+    canvas.dataset.projection=mode;canvas.dataset.dpr=String(ratio);canvas.dataset.backingPixels=String(canvas.width*canvas.height);
+    if(mode==='3d'){drawGlobe(ctx);canvas.dataset.drawState='rendered';return;}
+    canvas.dataset.surfacePixels='0';canvas.dataset.routeSamples='0';
+    if(controls?.message)controls.message.textContent=message;
     ctx.fillStyle='#0b1c2a';ctx.fillRect(0,0,width,height);
 
     let geometryProjections = 0;
@@ -334,8 +587,43 @@ export function mountGeoMap({canvas,geo,facts={nodes:[],routes:[]},list,selected
     if(!markers.length){ctx.fillStyle='#e0e8e4';ctx.font='14px sans-serif';ctx.fillText('위치가 식별된 공인 IP 홉이 없습니다.',12,28);}
     canvas.dataset.drawState='rendered';canvas.dataset.scale=String(camera.scale);canvas.dataset.center=`${camera.longitude},${camera.latitude}`;canvas.dataset.markers=String(markers.length);canvas.dataset.segments=String(segments.length);canvas.dataset.arrows=String(segments.length);canvas.dataset.dpr=String(ratio);
   }
-  const zoom=factor=>{if(!camera)return;const base=Math.min(width/360,height/180);camera.scale=Math.max(base,Math.min(base*GEO_LIMITS.zoom,camera.scale*factor));schedule();};
-  const pan=(x,y)=>{if(!camera)return;camera.longitude=wrapLongitude(camera.longitude-x/camera.scale);camera.latitude=Math.max(-90,Math.min(90,camera.latitude+y/camera.scale));schedule();};
+  const zoom=factor=>{
+    if(mode==='3d'){if(!globeCamera)return;globeCamera.zoom=Math.max(.75,Math.min(3,globeCamera.zoom*factor));}
+    else{if(!camera)return;const base=Math.min(width/360,height/180);camera.scale=Math.max(base,Math.min(base*GEO_LIMITS.zoom,camera.scale*factor));}
+    schedule();
+  };
+  const pan=(x,y)=>{
+    if(mode==='3d'){
+      if(!globeCamera)return;
+      const radius=projectGlobe({x:0,y:0,z:1},globeCamera,width,height).radius;
+      globeCamera.longitude=wrapLongitude(globeCamera.longitude-x/radius/RADIANS);
+      globeCamera.latitude=Math.max(-90,Math.min(90,globeCamera.latitude+y/radius/RADIANS));
+    }else{if(!camera)return;camera.longitude=wrapLongitude(camera.longitude-x/camera.scale);camera.latitude=Math.max(-90,Math.min(90,camera.latitude+y/camera.scale));}
+    schedule();
+  };
+  const syncMode=()=>{
+    viewState.mode=mode;
+    canvas.dataset.projection=mode;
+    for(const [key,value] of [['mode2d','2d'],['mode3d','3d']])if(controls?.[key]){controls[key].disabled=false;controls[key].setAttribute('aria-pressed',String(mode===value));}
+    const hint=`점 선택 · [ ] 이전/다음 위치 · 드래그/방향키 ${mode==='3d'?'회전':'이동'} · 휠/+− 확대 · Home 맞춤`;
+    if(controls?.hint)controls.hint.textContent=hint;
+    canvas.setAttribute('aria-label',`공인 IP 경로 지도 · ${mode==='3d'?'3D 지구본':'2D 지도'} · ${hint}`);
+  };
+  const showGlobeWorkspace=()=>{
+    if(!win.matchMedia?.('(max-width:760px)').matches)return;
+    const panel=controls?.detail?.closest('.geo-node-panel'),scene=canvas.getBoundingClientRect(),detail=panel?.getBoundingClientRect();
+    if(detail&&detail.top>=scene.bottom-1){
+      const gap=parseFloat(win.getComputedStyle(panel.parentElement).rowGap)||14;
+      const top=Math.max(8,(win.innerHeight-scene.height-detail.height-gap)/2);
+      canvas.scrollIntoView?.({block:'start',behavior:'instant'});
+      (canvas.ownerDocument.fullscreenElement||win).scrollBy?.({top:-top,behavior:'instant'});
+    }else canvas.scrollIntoView?.({block:'center',behavior:'instant'});
+  };
+  const setMode=next=>{
+    if(mode===next)return;release();mode=next;canvas.dataset.drawState='pending';syncMode();
+    if(mode==='3d')showGlobeWorkspace();schedule();
+  };
+  on(controls?.mode2d,'click',()=>setMode('2d'));on(controls?.mode3d,'click',()=>setMode('3d'));
   on(controls?.zoomIn,'click',()=>zoom(1.4));on(controls?.zoomOut,'click',()=>zoom(1/1.4));on(controls?.fit,'click',fit);
   on(canvas,'wheel',e=>{e.preventDefault();zoom(e.deltaY<0?1.2:1/1.2);},{passive:false});
   on(canvas,'keydown',e=>{if(['+','=','-','Home','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();if(e.key==='Home')fit();else if(e.key==='-' )zoom(1/1.4);else if(e.key==='+'||e.key==='=')zoom(1.4);else pan(e.key==='ArrowLeft'?40:e.key==='ArrowRight'?-40:0,e.key==='ArrowUp'?40:e.key==='ArrowDown'?-40:0);}});
@@ -362,16 +650,22 @@ export function mountGeoMap({canvas,geo,facts={nodes:[],routes:[]},list,selected
   const observer=typeof win.ResizeObserver==='function'?new win.ResizeObserver(schedule):null;observer?.observe(canvas);
   const dispose=()=>{
     if(disposed)return;disposed=true;release();observer?.disconnect();listeners.forEach(fn=>fn());if(pending!==null)scheduler.cancel(pending);pending=null;signal.removeEventListener('abort',dispose);
+    if(surface.canvas){surface.canvas.width=0;surface.canvas.height=0;surface.image=null;}
     // Static controls outlive the Canvas root. An old mount must not erase the
     // successor's detail even when a scheduler delivers its cleanup late.
-    if (controls?.detail && DETAIL_OWNERS.get(controls.detail) === token) {
-      DETAIL_OWNERS.delete(controls.detail);
-      controls.detail.textContent = '위치가 있는 경로를 불러오세요.';
-      if (controls.message) controls.message.textContent = '';
-      if (controls.pageStatus) controls.pageStatus.textContent = '0개 위치';
-      for (const key of ['previous', 'next', 'pagePrevious', 'pageNext']) if (controls[key]) controls[key].disabled = true;
+    if (DETAIL_OWNERS.get(ownerRoot) === token) {
+      DETAIL_OWNERS.delete(ownerRoot);
+      if(controls?.detail)controls.detail.textContent = '위치가 있는 경로를 불러오세요.';
+      if (controls?.message) controls.message.textContent = '';
+      if (controls?.pageStatus) controls.pageStatus.textContent = '0개 위치';
+      for (const key of ['previous', 'next', 'pagePrevious', 'pageNext','mode2d','mode3d']) if (controls?.[key]) controls[key].disabled = true;
     }
   };
+  syncMode();
+  if (buttons.length || controls?.detail) {
+    const unlocated = selected < 0 ? nodes.get(selectedNodeId) : null;
+    select(selected >= 0 ? selected : unlocated ? -1 : markers.length ? 0 : -1, false, unlocated);
+  }
   signal.addEventListener('abort',dispose,{once:true});draw();return dispose;
 }
 
