@@ -4,7 +4,7 @@
 
 ## 환경
 
-Go module 최소 버전은 1.22이고 CI는 수정 툴체인 Go 1.26.11을 사용한다. 기본 검사에는 Go 1.22+, Node 22+, npm lockfile, Python 3, make와 Git이 필요하다. `npm ci`로 개발 의존성을 먼저 준비하면 `make test` 자체는 Docker·외부망·Android SDK를 요구하지 않는다. Compose 구성 계약은 순수 Go resolver로 기본 suite에서 실행되므로 Compose CLI 부재와 무관하게 강제된다. `make test-integration`은 같은 계약을 실제 Compose CLI와 교차 검증하며 Compose CLI를 추가로 요구한다(daemon·컨테이너 시작 없음, caller `.env` discover 없음; CLI가 없으면 이 교차 검증만 skip된다). Full은 JDK 17, Android platform 37.0/build-tools 36.0.0을 추가로 요구한다. 실제 Docker/브라우저/기기 검증은 [CI](docs/CI.md)와 [테스트](docs/TESTING.md)의 별도 조건을 따른다.
+Go module 최소 버전은 1.22이고 CI는 수정 툴체인 Go 1.26.12을 사용한다. 기본 검사에는 Go 1.22+, Node 22+, npm lockfile, Python 3, make와 Git이 필요하다. `npm ci`로 개발 의존성을 먼저 준비하면 `make test` 자체는 Docker·외부망·Android SDK를 요구하지 않는다. Compose 구성 계약은 순수 Go resolver로 기본 suite에서 실행되므로 Compose CLI 부재와 무관하게 강제된다. `make test-integration`은 같은 계약을 실제 Compose CLI와 교차 검증하며 Compose CLI를 추가로 요구한다(daemon·컨테이너 시작 없음, caller `.env` discover 없음; CLI가 없으면 이 교차 검증만 skip된다). Full은 JDK 17, Android platform 37.0/build-tools 36.0.0을 추가로 요구한다. 실제 Docker/브라우저/기기 검증은 [CI](docs/CI.md)와 [테스트](docs/TESTING.md)의 별도 조건을 따른다.
 
 Full의 추가 NDK/CMake 버전과 Linux 호스트 C11 개발 도구·Python 조건은 [Android 필수 환경](android/README.md)을 따른다. host JNI/CTest 검증은 현재 Linux용이다.
 
@@ -20,7 +20,7 @@ Full의 추가 NDK/CMake 버전과 Linux 호스트 C11 개발 도구·Python 조
 
 ```sh
 # 빠른 검증: 기존 Make 진입점을 사용한다.
-export GOTOOLCHAIN=go1.26.11
+export GOTOOLCHAIN=go1.26.12
 make ci-quick
 make ci-policy
 make ci-workflows
