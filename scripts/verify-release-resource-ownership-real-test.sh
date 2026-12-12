@@ -7,7 +7,7 @@ repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 root=$(mktemp -d "${TMPDIR:-/tmp}/checknetwork-release-ownership-real.XXXXXX")
 nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 owner=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-base=alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+base=alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 base_id=$("$real_docker" image inspect "$base" --format '{{.Id}}')
 owned_ids=$root/owned.ids
 : >"$owned_ids"

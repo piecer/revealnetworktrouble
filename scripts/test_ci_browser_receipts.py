@@ -31,7 +31,7 @@ assert spec is not None and spec.loader is not None
 v = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(v)
 RUN = "0123456789abcdef0123456789abcdef"
-BROWSER = "156.0.8078.4"
+BROWSER = "159.0.8154.6"
 ASSETS = ('index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js',
           'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'geo-map.js')
 STORAGE_CASES = ('bootstrap-normalization-preserves-original', 'manual-failure-retains-input-and-retries',
