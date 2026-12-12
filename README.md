@@ -28,7 +28,7 @@ Go 1.22 이상이 있으면 정적 UI를 내장한 API를 한 프로세스로 �
 
 ```sh
 # 바이너리 기본값은 off다. Compose 기본 구성은 단일 포트 내장 UI로 실행한다.
-CHECKNETWORK_WEB_UI=on GOTOOLCHAIN=go1.26.11 go run ./cmd/checknetwork-api
+CHECKNETWORK_WEB_UI=on GOTOOLCHAIN=go1.26.12 go run ./cmd/checknetwork-api
 ```
 
 브라우저에서 `http://127.0.0.1:8080`을 여세요. Python 웹 서버나 API 주소 수동 입력 없이 현재 페이지와 같은 주소의 API에 연결합니다. 측정은 여전히 API 서버에서 수행되므로 내 PC의 네트워크를 검사하려면 그 PC에서 실행하세요. 포트는 `CHECKNETWORK_ADDR`로 변경할 수 있습니다.
@@ -71,7 +71,7 @@ Go 1.22 이상과 Python 3가 필요합니다. 경로 추적에는 운영체제�
 
 ```bash
 # 보안 수정 툴체인을 명시해 실행한다.
-GOTOOLCHAIN=go1.26.11 go run ./cmd/checknetwork-api
+GOTOOLCHAIN=go1.26.12 go run ./cmd/checknetwork-api
 ```
 
 두 번째 터미널에서도 저장소 루트를 기준으로 웹 서버를 실행합니다.
@@ -175,7 +175,7 @@ Go/Web 기본 테스트에는 Go 1.22 이상, Node.js 22 이상, npm, Python 3, 
 
 ```bash
 # CI와 같은 보안 수정 툴체인을 사용한다.
-export GOTOOLCHAIN=go1.26.11
+export GOTOOLCHAIN=go1.26.12
 npm --prefix frontend ci
 make test             # Go/Web 테스트 및 Android 환경 탐색 스크립트 검사
 make test-integration # pure Compose contract + 실제 Compose CLI 교차 검증; daemon·컨테이너 시작 없음
@@ -230,11 +230,11 @@ curl --fail http://127.0.0.1:8090/api/v1/health
 
 ## 빠른 시작: Go + 정적 Web
 
-필요: Go 1.22 이상(검증 툴체인은 Go 1.26.11), Python 3, platform traceroute 실행 파일. traceroute가 없거나 startup loopback probe가 실패하면 `/readyz`는 503이며 기능을 준비 완료로 간주하지 않는다. 시스템 패키지 설치는 해당 OS의 검증된 패키지 경로를 사용한다.
+필요: Go 1.22 이상(검증 툴체인은 Go 1.26.12), Python 3, platform traceroute 실행 파일. traceroute가 없거나 startup loopback probe가 실패하면 `/readyz`는 503이며 기능을 준비 완료로 간주하지 않는다. 시스템 패키지 설치는 해당 OS의 검증된 패키지 경로를 사용한다.
 
 ```sh
 # 터미널 1: 이 명령에만 검증 툴체인을 적용한다. 기본 API bind는 127.0.0.1:8080이다.
-GOTOOLCHAIN=go1.26.11 go run ./cmd/checknetwork-api
+GOTOOLCHAIN=go1.26.12 go run ./cmd/checknetwork-api
 ```
 
 ```sh
@@ -299,7 +299,7 @@ make android-assemble
 
 ```sh
 # Node 22+, Docker Compose CLI, Go를 준비한다. 전체 CI에는 Android 환경도 필요하다.
-export GOTOOLCHAIN=go1.26.11
+export GOTOOLCHAIN=go1.26.12
 make ci-quick
 make ci-workflows
 # 도구와 의존성 취약점·secret·보안 회귀를 검사한다.

@@ -14,7 +14,7 @@ The source VERSION is `0.1.0`; this is not a claim that a release/tag has been p
 
 ```sh
 # The binary default is off; the default Compose stack runs the single-port embedded UI.
-CHECKNETWORK_WEB_UI=on GOTOOLCHAIN=go1.26.11 go run ./cmd/checknetwork-api
+CHECKNETWORK_WEB_UI=on GOTOOLCHAIN=go1.26.12 go run ./cmd/checknetwork-api
 ```
 
 Open `http://127.0.0.1:8080`. No Python Web server or manual API URL is needed: the embedded UI uses the browser page origin, with a read-only API address. After `make build`, run `CHECKNETWORK_WEB_UI=on ./bin/checknetwork-api` without separate Web files. Run it on the affected computer to measure that computer's network; measurements still originate from the API process.
@@ -38,11 +38,11 @@ Browser and API share one origin: `http://localhost:8090`. Container API port: 8
 
 ## Go + static Web quick start
 
-Requires Go 1.22+ (the verified CI toolchain is Go 1.26.11), Python 3 and a supported platform traceroute executable. Missing/failed startup traceroute capability makes readiness return 503.
+Requires Go 1.22+ (the verified CI toolchain is Go 1.26.12), Python 3 and a supported platform traceroute executable. Missing/failed startup traceroute capability makes readiness return 503.
 
 ```sh
 # Terminal 1: default API bind is 127.0.0.1:8080.
-GOTOOLCHAIN=go1.26.11 go run ./cmd/checknetwork-api
+GOTOOLCHAIN=go1.26.12 go run ./cmd/checknetwork-api
 ```
 
 ```sh
@@ -106,7 +106,7 @@ Local mode needs no API URL or token in either build variant. Enable **Use remot
 
 ```sh
 # Node 22+, Go, Python 3, Git and make are required; Full also needs Android tooling.
-export GOTOOLCHAIN=go1.26.11
+export GOTOOLCHAIN=go1.26.12
 make ci-quick
 make ci-workflows
 make ci-security

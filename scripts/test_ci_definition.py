@@ -2,6 +2,7 @@
 """Repository-specific CI contracts; actionlint handles the workflow schema."""
 from pathlib import Path
 import json
+import shlex
 import re
 import unittest
 import os
@@ -17,16 +18,23 @@ ROOT = Path(__file__).resolve().parents[1]
 class PipelineDefinitionTests(unittest.TestCase):
     def test_release_builder_and_archive_contract_use_the_reviewed_ci_toolchain(self):
         # Keep the independently pinned image, compiler and offline contract together.
-        version = "1.26.11"
-        builder = "sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0"
+        version = "1.26.12"
+        builder = "sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff"
         required = {
             "Dockerfile": ("FROM golang@" + builder + " AS build", "/checknetwork-api: go" + version),
             ".github/actions/toolchain/action.yml": ("go-version: '" + version + "'",),
             "scripts/verify_api_archive.py": ('go_version="go' + version + '"',),
             "scripts/verify_api_archive_test.py": ('GO_VERSION = "go' + version + '"',),
             "cmd/checknetwork-api/release_lifecycle_fake_test.go": ('"go_version":"go' + version + '"',),
+            "cmd/checknetwork-api/operations_contract_test.go": ('/checknetwork-api: go' + version,),
             "README.md": ("GOTOOLCHAIN=go" + version + " go run ./cmd/checknetwork-api",),
             "README.en.md": ("GOTOOLCHAIN=go" + version + " go run ./cmd/checknetwork-api",),
+            "CONTRIBUTING.md": ("Go " + version,),
+            "SECURITY.md": ("Go " + version,),
+            "docs/CI.md": ("golang:" + version + "-bookworm", builder),
+            "docs/ARCHITECTURE.md": ("Go " + version,),
+            "docs/OPERATIONS.md": ("Go `" + version + "`",),
+            "docs/TESTING.md": ("Go " + version,),
         }
         for name, snippets in required.items():
             with self.subTest(path=name):
@@ -37,6 +45,24 @@ class PipelineDefinitionTests(unittest.TestCase):
             for line in (ROOT / name).read_text().splitlines():
                 if "go run ./cmd/checknetwork-api" in line:
                     self.assertIn("GOTOOLCHAIN=go" + version + " go run ./cmd/checknetwork-api", line)
+        self.assertEqual(re.findall(r"^FROM (golang@sha256:[0-9a-f]{64}) AS build$", (ROOT / "Dockerfile").read_text(), re.M),
+                         ["golang@" + builder])
+        self.assertEqual(re.findall(r"^        go-version: '([^']+)'$", (ROOT / ".github/actions/toolchain/action.yml").read_text(), re.M),
+                         [version])
+        for name in ("README.md", "README.en.md", "CONTRIBUTING.md", "docs/CI.md"):
+            exports = re.findall(r"^export GOTOOLCHAIN=([^\s]+)[ \t]*$", (ROOT / name).read_text(), re.M)
+            self.assertTrue(exports, name)
+            self.assertTrue(all(value == "go" + version for value in exports), name)
+
+    def test_ci_policy_executes_the_archive_compiler_regression_suite(self):
+        expanded = subprocess.run(["make", "--no-print-directory", "-n", "ci-policy"], cwd=ROOT,
+                                  env={**os.environ, "MAKEFLAGS": "", "MAKEOVERRIDES": ""},
+                                  capture_output=True, text=True, check=True)
+        commands = [shlex.split(line) for line in expanded.stdout.splitlines() if line.strip()]
+        required = ["PYTHONDONTWRITEBYTECODE=1", "python3", "scripts/verify_api_archive_test.py", "-v"]
+        self.assertIn(required, commands)
+        marker = commands.index(["printf", r"CI_OK: ci-policy\n"])
+        self.assertLess(commands.index(required), marker)
 
     def test_npm_lock_contains_reviewed_security_fixes(self):
         # Audit feeds may lag a vendor advisory; keep the reviewed floor explicit.
@@ -95,7 +121,7 @@ class PipelineDefinitionTests(unittest.TestCase):
             self.assertIn(required, release)
         toolchain = files[2].read_text()
         self.assertIn("make release-vuln", release)
-        for required in ("go-version: '1.26.11'", "node-version: '22.23.1'", "java-version: '17.0.21+9'",
+        for required in ("go-version: '1.26.12'", "node-version: '22.23.1'", "java-version: '17.0.21+9'",
                          "platforms;android-37.0 build-tools;36.0.0"):
             self.assertIn(required, toolchain)
 

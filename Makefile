@@ -169,6 +169,7 @@ ci-quick: frontend-deps
 
 ci-policy:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_ci_*.py' -v
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_api_archive_test.py -v
 	@printf 'CI_OK: ci-policy\n'
 
 ci-workflows:
