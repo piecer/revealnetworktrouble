@@ -16,9 +16,9 @@
       <a href="#common-prefix" data-view-link="common-prefix">공통 구간</a>
     </nav>
     <header class="product-header">
-      <p class="eyebrow">CHECKNETWORK / OPERATIONS</p>
-      <h1>네트워크 진단 워크스페이스</h1>
-      <p class="lead">측정, 근거, 다음 조치를 한 화면에서 검토합니다.</p>
+      <p class="eyebrow">CHECKNETWORK</p>
+      <h1>네트워크 진단</h1>
+      <p class="lead">통합 진단과 경로 추적은 브라우저가 아닌 API 서버에서 실행됩니다.</p>
     </header>
 
     <details id="connection-settings" class="connection-settings">
@@ -39,12 +39,16 @@
 
     <div id="diagnostics-view" class="app-view" data-view="diagnostics">
     <section class="panel" aria-labelledby="setup-title">
-      <div class="section-head">
+      <div class="section-head setup-head">
         <div><p class="step">01 / SETUP</p><h2 id="setup-title">검사 설정</h2></div>
-
+        <span id="target-count"></span>
       </div>
+      <section id="symptom-presets" class="symptom-presets" role="group">
+        <label for="preset-host" class="preset-title"></label>
+        <input id="preset-host" placeholder="example.com" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="preset-help">
+        <p id="preset-help" aria-live="polite"></p>
+      </section>
       <form id="check-form">
-        <section id="symptom-presets" class="symptom-presets" role="group"></section>
         <div id="targets" class="targets"></div>
         <div class="actions">
           <button class="secondary" id="add-target" type="button">+ 검사 추가</button>
@@ -205,8 +209,8 @@ google.com</textarea></label>
   <template id="target-template">
     <div class="target-row">
       <select aria-label="검사 종류"><option value="dns">DNS</option><option value="tcp">TCP</option><option value="http">HTTP</option><option value="https">HTTPS</option><option value="traceroute">Traceroute</option><option value="ssh">SSH</option><option value="smtp">SMTP</option><option value="submission">메일 제출</option><option value="smtps">SMTPS</option><option value="imap">IMAP</option><option value="imaps">IMAPS</option><option value="pop3">POP3</option><option value="pop3s">POP3S</option></select>
-      <input aria-label="검사 주소" placeholder="example.com" required>
-      <input class="expected" aria-label="기대 HTTP 상태" type="number" min="100" max="599" value="200" hidden>
+      <input aria-label="검사 주소" placeholder="example.com" autocapitalize="none" spellcheck="false" required>
+      <label class="expected-field" hidden>기대 상태<input class="expected" aria-label="기대 HTTP 상태" type="number" min="100" max="599" value="200" hidden></label>
       <button class="icon-button" type="button" aria-label="검사 삭제">×</button>
     </div>
   </template>

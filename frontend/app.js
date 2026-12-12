@@ -37,6 +37,16 @@ function canonicalIPAddress(value) {
   return canonicalIP(address) ?? '';
 }
 
+// Accept a bare host only. Never reinterpret a URL, port, scoped IP or
+// abbreviated numeric address when expanding one value across protocols.
+function isPresetHost(host) {
+  if (host.length > 253 || host.includes('%')) return false;
+  if (canonicalIP(host)) return true;
+  const labels = host.split('.');
+  return !/^(?:\d+|0x[\da-f]*)$/i.test(labels.at(-1)) &&
+    labels.every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label));
+}
+
 function compareCanonicalIP(left, right) {
   left = canonicalIPAddress(left); right = canonicalIPAddress(right);
   const leftV4 = !left.includes(':'); const rightV4 = !right.includes(':');
@@ -534,7 +544,7 @@ function analysisSection(doc, name, title) {
 const OVERALL_STATUS_TEXT = Object.freeze({
   healthy: 'All configured checks completed within their observed scope; no broader service-health claim is made.',
   degraded: 'At least one bounded observation was degraded; no broader health conclusion was made.',
-  unreachable: 'At least one bounded observation was unreachable; no broader health conclusion was made.'
+  unreachable: 'The “unreachable” status alone does not establish a network outage or a service-wide failure.'
 });
 const OVERALL_VERDICT_TEXT = Object.freeze({
   healthy: 'No finding requiring attention was derived from the observed checks; this does not establish broader service health.',
@@ -546,9 +556,9 @@ const CANCELLATION_MESSAGE = '요청이 취소되었습니다. 완료된 진단 
 const DIAGNOSTICS_PRESENTATION_LIMITED = '문서 요소 한도로 완전한 진단 페이지를 표시할 수 없습니다. 전체 판정 항목과 근거는 사람용 보고서 또는 원본 JSON으로 내려받을 수 있습니다.';
 const INTERPRETATION_GUIDE = 'Meaning: observed = measured facts; inferred = interpretation; unavailable = no observation established. Confidence describes evidence directness, not the likelihood of a cause. Result-status counts are independent of analysis findings; zero result-status issues does not mean zero warning findings.';
 const UNAVAILABLE_ANALYSIS_GUIDANCE = Object.freeze([
-  ['evidence', 'supporting_evidence', 'No validated supporting evidence was linked.'],
-  ['actions', 'next_action', 'Run the check against a producer that supplies the closed analysis contract.'],
-  ['coverage', 'coverage_limitation', 'Only bounded result status and counts can be summarized.']
+  ['evidence', 'supporting_evidence'],
+  ['actions', 'next_action'],
+  ['coverage', 'coverage_limitation']
 ]);
 function findingPanel(doc, index, detail) {
   const { presentation, facts, directness } = detail;
@@ -738,17 +748,17 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
 
   if (!analysis) {
     const unsupported = analysisSection(doc, 'findings', lexLabel('section.analysis_unavailable', lang));
-    unsupported.append(makeNode(doc, 'p', 'The bounded report did not include a supported analysis object.'));
+    unsupported.append(makeNode(doc, 'p', lexLabel('unavailable.findings', lang)));
     root.append(unsupported);
-    for (const [key, heading, explanation] of UNAVAILABLE_ANALYSIS_GUIDANCE) {
-      const section = analysisSection(doc, key, lexLabel(key, lang));
-      section.append(makeNode(doc, 'p', explanation)); root.append(section);
+    for (const [key, heading] of UNAVAILABLE_ANALYSIS_GUIDANCE) {
+      const section = analysisSection(doc, key, lexLabel(heading, lang));
+      section.append(makeNode(doc, 'p', lexLabel(`unavailable.${key}`, lang))); root.append(section);
     }
   } else {
     const findings = analysisSection(doc, 'findings', lexLabel('section.findings', lang));
     findings.id = 'finding-list'; accordion.findingsRoot = findings;
     const evidenceByID = new Map(analysis.evidence.map(item => [item.id, item]));
-    if (!analysis.findings.length) findings.append(makeNode(doc, 'p', 'No locally presentable finding requiring attention was derived from the observed checks.'));
+    if (!analysis.findings.length) findings.append(makeNode(doc, 'p', lexLabel('findings.empty', lang)));
     for (const finding of analysis.findings) {
       const canonical = FINDING_PRESENTATION_REGISTRY[`finding.${finding.code}`];
       if (!canonical || (lang === 'ko' && !FINDING_TEXT_KO[finding.code])) throw presentationFailure();
@@ -764,10 +774,10 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
     for (const fact of coverageFacts(analysis.coverage, report.results)) list.append(makeNode(doc, 'li', fact));
     details.append(list); coverage.append(details); root.append(coverage);
   }
-  const raw = analysisSection(doc, 'raw', '원시 결과');
-  raw.append(makeNode(doc, 'p', 'Raw results can contain targets and diagnostic details. Review them before sharing.'));
-  const details = makeNode(doc, 'details'); details.append(makeNode(doc, 'summary', '원시 측정 결과 보기'));
-  const pre = makeNode(doc, 'pre'); pre.tabIndex = 0; pre.setAttribute('aria-label', '원시 측정 결과 JSON'); pre.textContent = JSON.stringify(report.results, null, 2); details.append(pre); raw.append(details); root.append(raw);
+  const raw = analysisSection(doc, 'raw', lexLabel('raw.title', lang));
+  raw.append(makeNode(doc, 'p', lexLabel('raw.warning', lang)));
+  const details = makeNode(doc, 'details'); details.append(makeNode(doc, 'summary', lexLabel('raw.show', lang)));
+  const pre = makeNode(doc, 'pre'); pre.tabIndex = 0; pre.setAttribute('aria-label', lexLabel('raw.json', lang)); pre.textContent = JSON.stringify(report.results, null, 2); details.append(pre); raw.append(details); root.append(raw);
   return accordion;
 }
 function renderSafeResults(doc, report, targets = {}) {
@@ -802,7 +812,7 @@ function humanReport(report) {
   const verdict = analysis ? OVERALL_VERDICT_TEXT[analysis.verdict] : OVERALL_VERDICT_TEXT.inconclusive;
   const lines = ['# CheckNetwork bounded report', '', `Observation point: ${OBSERVATION_POINT}`, INTERPRETATION_GUIDE, `Report status: ${OVERALL_STATUS_TEXT[report.status]}`, `Analysis verdict: ${verdict}`, `Started (UTC): ${report.started_at}`, `Duration (ms): ${report.duration_ms}`, `Checks: ${report.summary.total}`, `Result status: no issue reported: ${report.summary.passed}`, `Result status: issue reported: ${report.summary.failed}`, ''];
   if (!analysis) return [...lines, 'Automated analysis: unavailable for this bounded report.',
-    ...UNAVAILABLE_ANALYSIS_GUIDANCE.flatMap(([, heading, explanation]) => [`## ${heading}`, explanation, ''])].join('\n');
+    ...UNAVAILABLE_ANALYSIS_GUIDANCE.flatMap(([key, heading]) => [`## ${heading}`, lexLabel(`unavailable.${key}`, 'en'), ''])].join('\n');
   const evidenceByID = new Map(analysis.evidence.map(item => [item.id, item]));
   lines.push('## observed_check_scopes');
   for (const result of report.results) if (hasGreetingScope(result)) lines.push(`- ${SERVER_GREETING_SCOPE}`);
@@ -828,7 +838,7 @@ function humanReport(report) {
   else for (const fact of facts) lines.push(`- ${fact}`);
   return lines.join('\n');
 }
-export function presentReport(document, report, { isCurrent = () => true } = {}) {
+export function presentReport(document, report, { isCurrent = () => true, focusResult = true } = {}) {
   validatePresentationContract(report);
   const actual = {
     summary: document.querySelector('#summary'), results: document.querySelector('#results'),
@@ -865,7 +875,7 @@ export function presentReport(document, report, { isCurrent = () => true } = {})
   actual.analysis.hidden = false;
   FINDING_ACCORDIONS.set(actual.analysis, accordion);
   document.querySelector('#report-section').hidden = false;
-  if (isCurrent()) document.querySelector('#analysis-title').focus();
+  if (focusResult && isCurrent()) document.querySelector('#analysis-title').focus({ preventScroll: true });
   return markdown;
 }
 
@@ -930,6 +940,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   const targetsEl = doc.querySelector('#targets');
   const addTargetButton = doc.querySelector('#add-target');
   const targetRowDisposers = new WeakMap();
+  let protectTargets = targetsEl.children.length > 0; // Retained rows may contain edits.
   let currentReport;
   let diagnosticsRenderLimited = false;
   let diagnosticsPresentationOwnerCheck;
@@ -958,14 +969,18 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   }
 
   function refreshTargetRows() {
+    const count = targetsEl.children.length;
+    doc.querySelector('#target-count').textContent = `검사 ${count} / ${MAX_TARGETS}`;
     [...targetsEl.children].forEach((row, offset) => {
       const number = offset + 1;
       row.querySelector('select').setAttribute('aria-label', `${number}번째 검사 종류`);
       row.querySelector('input:not(.expected)').setAttribute('aria-label', `${number}번째 검사 주소`);
       row.querySelector('.expected').setAttribute('aria-label', `${number}번째 기대 HTTP 상태`);
-      row.querySelector('.icon-button').setAttribute('aria-label', `${number}번째 검사 삭제`);
+      const remove = row.querySelector('.icon-button');
+      remove.setAttribute('aria-label', `${number}번째 검사 삭제`);
+      remove.disabled = count === 1;
     });
-    addTargetButton.disabled = targetsEl.children.length >= MAX_TARGETS;
+    addTargetButton.disabled = count >= MAX_TARGETS;
   }
 
   function detachTargetRow(row) {
@@ -983,6 +998,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       input.placeholder = placeholders[select.value];
       expected.hidden = !['http', 'https'].includes(select.value);
       expected.disabled = expected.hidden;
+      expected.closest('.expected-field').hidden = expected.hidden;
     };
     const disposers = [];
     try {
@@ -993,9 +1009,12 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         detachTargetRow(row);
         row.remove();
         refreshTargetRows();
+        protectTargets = true;
+        invalidate('diagnostics');
         announceTargets(`검사 ${targetsEl.children.length}개.`);
         const survivors = [...targetsEl.children];
-        survivors[Math.min(index, survivors.length - 1)]?.querySelector('.icon-button')?.focus();
+        const next = survivors[Math.min(index, survivors.length - 1)];
+        next.querySelector(survivors.length === 1 ? 'input' : '.icon-button').focus();
       }));
     } catch (error) {
       for (const dispose of disposers.reverse()) dispose();
@@ -1005,53 +1024,95 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     sync();
   }
 
+  function createTargetRow(kind, address) {
+    const row = doc.querySelector('#target-template').content.firstElementChild.cloneNode(true);
+    row.querySelector('select').value = kind;
+    row.querySelector('input:not(.expected)').value = address;
+    return row;
+  }
+
+  // Admit the entire replacement before detaching a single editable row.
+  function installTargetRows(rows, { replace = false } = {}) {
+    const previous = replace ? [...targetsEl.children] : [];
+    const retained = doc.querySelectorAll('*').length - (replace ? targetsEl.querySelectorAll('*').length : 0);
+    const cost = rows.reduce((total, row) => total + 1 + row.querySelectorAll('*').length, 0);
+    if (retained + cost > MAX_DOCUMENT_ELEMENTS || rows.length > MAX_TARGETS) return false;
+    try {
+      rows.forEach(bindTargetRow);
+      if (replace) targetsEl.replaceChildren(...rows);
+      else targetsEl.append(...rows);
+    } catch (error) {
+      rows.forEach(detachTargetRow);
+      throw error;
+    }
+    previous.forEach(detachTargetRow);
+    refreshTargetRows();
+    return true;
+  }
+
   function addTarget(kind = 'dns', address = '', { announce = true } = {}) {
     if (targetsEl.children.length >= MAX_TARGETS) {
       refreshTargetRows();
       if (announce) announceTargets(`검사는 최대 ${MAX_TARGETS}개까지 추가할 수 있습니다.`);
       return false;
     }
-    const row = doc.querySelector('#target-template').content.firstElementChild.cloneNode(true);
-    const select = row.querySelector('select');
-    const input = row.querySelector('input:not(.expected)');
-    select.value = kind;
-    input.value = address;
-    const candidateElements = row.querySelectorAll('*').length + 1;
-    if (doc.querySelectorAll('*').length + candidateElements > MAX_DOCUMENT_ELEMENTS) {
+    const row = createTargetRow(kind, address);
+    if (!installTargetRows([row])) {
       if (announce) announceTargets('문서 요소 한도로 검사를 추가할 수 없습니다.');
       return false;
     }
-    bindTargetRow(row);
-    try { targetsEl.append(row); }
-    catch (error) { detachTargetRow(row); throw error; }
-    refreshTargetRows();
     if (announce) announceTargets(`검사 ${targetsEl.children.length}개. 최대 ${MAX_TARGETS}개입니다.`);
     if (addTargetButton.disabled && doc.activeElement === addTargetButton) row.querySelector('.icon-button').focus();
     return true;
   }
-  // U-3: symptom presets preselect the contract check kinds without running a
-  // request. The display name comes from the same code-keyed dictionary.
+  // The helper is separate from the form. Only the editable rows are submitted.
+  const presetHost = doc.querySelector('#preset-host');
+  const presetHelp = doc.querySelector('#preset-help');
+  function showPresetHint(key = 'preset.help') {
+    if (key === 'preset.invalid') presetHost.setAttribute('aria-invalid', 'true');
+    else presetHost.removeAttribute('aria-invalid');
+    presetHelp.classList.toggle('attention', key !== 'preset.help');
+    presetHelp.textContent = lexLabel(key, langFor(doc));
+    if (key !== 'preset.help') presetHost.focus();
+  }
   function applySymptomPreset(code) {
     const preset = SYMPTOM_PRESETS.find(p => p.code === code);
     if (!preset) return;
-    for (const row of [...targetsEl.children]) { detachTargetRow(row); row.remove(); }
-    for (const kind of preset.kinds) addTarget(kind, '', { announce: false });
-    invalidate('diagnostics');
+    const host = presetHost.value.trim();
+    if (host && !isPresetHost(host)) return showPresetHint('preset.invalid');
     const lang = langFor(doc);
+    const replacingWork = protectTargets || ['loading', 'ready'].includes(lanes.diagnostics.phase);
+    if (replacingWork && !win.confirm(lexLabel('preset.replace', lang))) return;
+    const authority = host.includes(':') ? `[${host}]` : host;
+    const rows = preset.kinds.map(kind => {
+      const address = host && ['http', 'https'].includes(kind) ? `${kind}://${authority}` : host;
+      return createTargetRow(kind, address);
+    });
+    if (!installTargetRows(rows, { replace: true })) return showPresetHint('preset.limited');
+    protectTargets = Boolean(host);
+    presetHost.value = '';
+    showPresetHint();
+    invalidate('diagnostics');
     announceTargets(`${lexLabel('symptom_presets', lang)}: ${lexLabel('symptom.' + code, lang)}`);
+    targetsEl.querySelector('input')?.focus();
   }
   function renderSymptomPresets() {
     const group = doc.querySelector('#symptom-presets');
     if (!group) return;
     const lang = langFor(doc);
     group.setAttribute('aria-label', lexLabel('symptom_presets', lang));
-    group.append(makeNode(doc, 'span', lexLabel('symptom_presets', lang), 'preset-title'));
+    group.querySelector('.preset-title').textContent = `${lexLabel('symptom_presets', lang)} · ${lexLabel('preset.host', lang)}`;
+    showPresetHint();
+    listen(presetHost, 'input', () => {
+      if (presetHelp.classList.contains('attention')) showPresetHint();
+    });
+    group.querySelectorAll('[data-symptom]').forEach(button => button.remove());
     for (const preset of SYMPTOM_PRESETS) {
       const button = makeNode(doc, 'button', lexLabel(`symptom.${preset.code}`, lang), 'secondary');
       button.type = 'button';
       button.dataset.symptom = preset.code;
       listen(button, 'click', () => applySymptomPreset(preset.code));
-      group.append(button);
+      presetHelp.before(button);
     }
   }
   renderSymptomPresets();
@@ -1638,6 +1699,10 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     diagnosticsRenderLimited = true;
     doc.querySelector('#report-section').hidden = false;
   }
+  // A response may arrive while the user is preparing the next request.
+  function canFocusResponse() {
+    return !doc.activeElement?.closest('#symptom-presets, #connection-settings');
+  }
   function presentOwnedDiagnostics(report, ownerId, signature) {
     const isCurrent = () => {
       const lane = lanes.diagnostics;
@@ -1648,7 +1713,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     if (!isCurrent()) return;
     diagnosticsPresentationOwnerCheck = isCurrent;
     try {
-      presentReport(doc, report, { isCurrent });
+      const focusResult = lanes.diagnostics.phase === 'loading' && canFocusResponse();
+      presentReport(doc, report, { isCurrent, focusResult });
       if (isCurrent()) diagnosticsRenderLimited = false;
     } catch (error) {
       if (!(error instanceof PresentationCapacityError)) throw error;
@@ -1715,7 +1781,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
           : renderStateName === 'render-empty' ? renderEmptyMessage
             : { idle: '입력을 확인하고 실행해 주세요.', loading: purpose === 'diagnostics' ? '진단 중입니다.' : '경로 분석 중입니다.', ready: purpose === 'topology' ? '네트워크 응답과 화면 표시가 완료되었습니다.' : '분석이 완료되었습니다.', error: '요청을 완료하지 못했습니다.', cancelled: CANCELLATION_MESSAGE }[lane.phase];
   }
-  function publishError(purpose, error) {
+  function publishError(purpose, error, { focus = true } = {}) {
     const normalized = normalizeRequestError(error); const alert = doc.querySelector('#request-alert');
     const retrySeconds = normalized.retryable && Number.isFinite(normalized.retryAt)
       ? Math.min(3600, Math.max(0, Math.ceil((normalized.retryAt - clock()) / 1000))) : 0;
@@ -1725,6 +1791,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
           : '입력과 API 설정·지원 버전을 확인한 뒤 수정해 주세요.';
     const message = `${normalized.message} 다음 행동: ${action}`;
     ui(purpose).error.textContent = message; ui(purpose).error.hidden = false; alert.dataset.purpose = purpose; alert.textContent = `${purpose === 'diagnostics' ? '진단' : '경로 분석'} 실패: ${message}`; alert.hidden = false; doc.querySelector('#request-live').textContent = '';
+    if (!focus) return;
     if (normalized.code === 'unauthorized') { doc.querySelector('#connection-settings').open = true; doc.querySelector('#bearer-token').focus(); } else alert.focus();
   }
   function invalidate(purpose) {
@@ -1770,6 +1837,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   }
   async function start(purpose) {
     if (!activeInstance) return undefined;
+    const draft = presetHost.value.trim();
+    if (purpose === 'diagnostics' && draft) return showPresetHint(isPresetHost(draft) ? 'preset.pending' : 'preset.invalid');
     const previous = active.get(purpose); if (previous) { previous.reason = 'replaced'; safeClearTimer(previous.timer); previous.controller.abort('replaced'); }
     clearPurpose(purpose); let input;
     try { input = readInput(purpose); } catch (error) { lanes[purpose] = transitionRequest(lanes[purpose], { type: 'INPUT_CHANGED', inputSignature: '' }); renderState(purpose); publishError(purpose, { kind: 'http', code: 'invalid_input', message: error.message }); return; }
@@ -1816,11 +1885,17 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         startActiveTopologyRender();
       }
       clearRequestAlert(purpose); doc.querySelector('#request-live').textContent = purpose === 'topology' ? '네트워크 응답을 받았습니다.' : diagnosticsRenderLimited ? DIAGNOSTICS_PRESENTATION_LIMITED : '분석이 완료되었습니다.'; renderState(purpose);
+      // Align after the cancel button leaves the layout, not while loading.
+      if (purpose === 'diagnostics' && activeView === purpose && doc.activeElement === doc.querySelector('#analysis-title')) {
+        doc.querySelector('#report-section').scrollIntoView?.({ block: 'start' });
+      }
     } catch (error) {
       if (!activeInstance || !ownsRequest(lanes[purpose], ownerId, signature)) return;
       if (request.reason === 'timeout') error = { name: 'AbortError', reason: 'timeout' };
       if (error?.name === 'AbortError' && request.reason !== 'timeout' && ['user', 'navigation', 'replaced', 'input-change'].includes(request.reason)) return;
-      lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_FAILED', ownerId, inputSignature: signature, error }); clearPurpose(purpose); renderState(purpose); publishError(purpose, lanes[purpose].error);
+      lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_FAILED', ownerId, inputSignature: signature, error });
+      clearPurpose(purpose); renderState(purpose);
+      publishError(purpose, lanes[purpose].error, { focus: canFocusResponse() });
     } finally {
       if (activeInstance && active.get(purpose)?.ownerId === ownerId) {
         try { safeClearTimer(request.timer); }
@@ -1888,10 +1963,15 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   }
   try {
     for (const purpose of ['diagnostics', 'topology']) { listen(ui(purpose).form, 'submit', event => { event.preventDefault(); start(purpose); }); listen(ui(purpose).cancel, 'click', () => cancel(purpose)); renderState(purpose); }
-  listen(addTargetButton, 'click', () => { if (addTarget()) invalidate('diagnostics'); });
-  listen(targetsEl, 'click', event => { if (event.target.closest('.icon-button')) invalidate('diagnostics'); });
-  listen(doc.querySelector('#diagnostics-view'), 'input', event => { if (event.target.closest('#check-form')) invalidate('diagnostics'); });
-  listen(doc.querySelector('#diagnostics-view'), 'change', event => { if (event.target.closest('#check-form')) invalidate('diagnostics'); });
+  listen(addTargetButton, 'click', () => {
+    if (!addTarget()) return;
+    protectTargets = true;
+    invalidate('diagnostics');
+  });
+  for (const type of ['input', 'change']) listen(doc.querySelector('#check-form'), type, event => {
+    if (targetsEl.contains(event.target)) protectTargets = true;
+    invalidate('diagnostics');
+  });
   listen(doc.querySelector('#topology-form'), 'input', () => invalidate('topology'));
   listen(doc.querySelector('#api-base-url'), 'input', () => { invalidate('diagnostics'); invalidate('topology'); });
   listen(doc.querySelector('#public-auth-enabled'), 'change', () => { invalidate('diagnostics'); invalidate('topology'); });
@@ -2338,7 +2418,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   else if (ipLabelLoadStatus.storageFailed) labelMessage.textContent = '라벨 정리 결과 저장에 실패했습니다. 기존 저장 데이터는 유지됩니다.';
   else if (ipLabelLoadStatus.invalid || ipLabelLoadStatus.omitted) labelMessage.textContent = `저장된 라벨을 정리했습니다. ${ipLabelLoadStatus.invalid}개는 유효하지 않아 제외했고 ${ipLabelLoadStatus.omitted}개는 중복 또는 한도 초과로 생략했습니다.`;
   syncIPLabelRetryControls();
-  renderIPLabelTable(); switchView(viewFromHash(win.location.hash), { focus: true });
+  renderIPLabelTable(); switchView(viewFromHash(win.location.hash), { focus: Boolean(win.location.hash) });
   } catch (error) {
     destroy();
     throw error;

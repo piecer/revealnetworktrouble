@@ -934,6 +934,24 @@ test('WEB-03 native expected-status validation follows the active target kind wi
   }
 });
 
+test('setup identifies where checks run, counts rows and protects the final check', () => {
+  const { app, document, dom } = setup();
+  try {
+    assert.match(document.querySelector('.lead').textContent, /API 서버/);
+    const count = document.querySelector('#target-count');
+    assert.match(count.textContent, /4\s*\/\s*20/);
+    const rows = document.querySelector('#targets').children;
+    assert.match(rows[2].querySelector('.expected').labels[0].textContent, /기대 상태/);
+    while (rows.length > 1) rows[0].querySelector('button').click();
+    assert.match(count.textContent, /1\s*\/\s*20/);
+    assert.equal(rows[0].querySelector('button').disabled, true);
+    assert.equal(document.activeElement, rows[0].querySelector('input'));
+    document.querySelector('#add-target').click();
+    assert.match(count.textContent, /2\s*\/\s*20/);
+    assert.equal(rows[0].querySelector('button').disabled, false);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('target rows stop exactly at 20 and survive remove, re-add, and HMR without leaked ownership', t => {
   let audit;
   const { dom, document, app } = setup(undefined, { configureWindow(win) {
@@ -1195,7 +1213,7 @@ test('maximum report navigation and budgeted label import stay within the docume
 
   await app.start('diagnostics'); observe();
   const initialElements = document.querySelectorAll('*').length;
-  assert.equal(initialElements, 1019, 'maximum valid report baseline including the static Geo target-selector root, the three-element Geo projection switch, the symptom-preset group, per-card visible next-action checklists shown once, the status one-liner, the folded interpretation guide, and both native label retry buttons');
+  assert.equal(initialElements, 1026, 'maximum report baseline with the preset host and hint, target count and four expected-status labels');
   document.querySelector('[data-view-link="ip-labels"]').click();
   const imported = JSON.stringify(labelRows(500));
   const input = document.querySelector('#ip-label-import');
@@ -1703,7 +1721,7 @@ test('U-2 Korean summary localizes status scope and bounded coverage without cha
   const statuses = {
     healthy: '설정된 모든 검사가 관측 범위 안에서 완료되었습니다. 서비스 전체의 정상 여부를 뜻하지 않습니다.',
     degraded: '하나 이상의 제한된 관측에서 품질 저하가 나타났습니다. 더 넓은 범위의 정상 여부는 판단하지 않았습니다.',
-    unreachable: '하나 이상의 제한된 관측에서 대상에 도달하지 못했습니다. 더 넓은 범위의 정상 여부는 판단하지 않았습니다.'
+    unreachable: '검사 실패만으로 네트워크 단절이나 서비스 전체 장애를 판단할 수 없습니다.'
   };
   for (const [status, text] of Object.entries(statuses)) {
     for (const withAnalysis of [false, true]) {
@@ -2539,9 +2557,32 @@ test('unknown presentation signals fail closed without fallback or reflection', 
   });
 });
 
+test('empty findings and the raw sharing warning use the selected language without claiming full service health', async () => {
+  const { presentReport } = await import('./app.js');
+  const contract = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
+  for (const name of ['control.dns_only_healthy', 'control.greeting_healthy.ssh']) {
+    const value = contract.scenarios.find(s => s.name === name).report;
+    const exports = [];
+    for (const lang of ['ko', 'en']) {
+      const { document, app, dom } = setup(undefined, { url: `https://ui.example.test/?lang=${lang}` });
+      try {
+        exports.push(presentReport(document, value));
+        const raw = document.querySelector('[data-analysis-section="raw"]');
+        assert.match(raw.querySelector('p').textContent, lang === 'ko' ? /대상.*공유/ : /targets.*sharing/i);
+        assert.match(raw.querySelector('summary').textContent, lang === 'ko' ? /원시/ : /raw/i);
+        assert.deepEqual(JSON.parse(raw.querySelector('pre').textContent), value.results);
+        assert.equal(raw.querySelector('details').open, false);
+        assert.match(document.querySelector('#finding-list p').textContent, lang === 'ko' ? /검사 범위.*서비스 전체/ : /observed checks/i);
+        assert.equal(document.querySelector('.analysis-verdict strong').textContent, lexLabel(`verdict.${value.analysis.verdict}`, lang));
+      } finally { app.destroy(); dom.window.close(); }
+    }
+    assert.equal(exports[0], exports[1]);
+  }
+});
+
 test('legacy analysis has usable evidence limits and next action on screen and human export', async () => {
   const { presentReport } = await import('./app.js');
-  const { document, dom, app } = setup();
+  const { document, dom, app } = setup(undefined, { url: 'https://ui.example.test/?lang=en' });
   const markdown = presentReport(document, report('legacy-private-id'));
   const explanations = {
     evidence: 'No validated supporting evidence was linked.',
@@ -2560,6 +2601,9 @@ test('legacy report is ready but explicitly unsupported/inconclusive', async () 
   const { document } = setup(); submit(document); await flush();
   assert.equal(document.querySelector('#diagnostics-workspace').dataset.state, 'ready');
   assert.match(document.querySelector('#analysis-report').textContent, /Automated analysis unavailable|insufficient for a conclusion/);
+  for (const [key, message] of Object.entries({ findings: /자동 분석/, evidence: /근거/, actions: /다시 실행/, coverage: /상태와 건수/ })) {
+    assert.match(document.querySelector(`[data-analysis-section="${key}"] p`).textContent, message);
+  }
 });
 
 test('download is unavailable until ready and exports only the owned normalized report', async () => {
@@ -3461,6 +3505,28 @@ test('healthy result status counts remain independent from warning findings on s
   }
 });
 
+test('a failed check alone never establishes a network outage on screen or in the human report', async () => {
+  const { presentReport } = await import('./app.js');
+  const contract = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
+  for (const lang of ['ko', 'en']) {
+    const { document, dom, app } = setup(undefined, { url: `https://ui.example.test/?lang=${lang}` });
+    try {
+      for (const code of ['http_unexpected_status', 'invalid_target', 'checker_capacity_unavailable', 'endpoint_connect_failed']) {
+        const value = contract.scenarios.find(s => s.name === `finding.${code}`).report;
+        assert.equal(value.status, 'unreachable');
+        const markdown = presentReport(document, value);
+        const headline = document.querySelector('#summary .status-line').textContent;
+        const cards = document.querySelector('#results').textContent;
+        assert.match(headline, lang === 'ko' ? /검사 범위 내.*실패/ : /no .*check passed/i);
+        assert.doesNotMatch(headline + cards, /도달 불가|도달성|could not be reached|reachability/i);
+        assert.match(document.querySelector('#summary .status').textContent, lang === 'ko' ? /단절.*판단할 수 없/ : /does not establish a network outage/i);
+        assert.match(markdown, /unreachable.*does not establish a network outage/i);
+        assert.equal(value.results[0].status, 'unreachable');
+      }
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
 test('result status counts do not confuse observed HTTP failure with incomplete measurement', async () => {
   const { presentReport } = await import('./app.js');
   const { document, dom, app } = setup();
@@ -3741,6 +3807,192 @@ test('symptom presets preselect contract check kinds without running a request',
   // The English dictionary uses the same preset codes.
   const en = setup(async () => response(JSON.stringify(report('preset-en'))), { url: 'https://ui.example.test/?lang=en#diagnostics' });
   assert.deepEqual([...en.document.querySelectorAll('#symptom-presets button')].map(b => b.textContent), SYMPTOM_PRESETS.map(p => lexLabel(`symptom.${p.code}`, 'en')));
+});
+
+test('one host fills editable preset rows and only explicit diagnosis submits their current values', async () => {
+  for (const [code, host, addresses] of [
+    ['website', ' Portal.example.test ', ['https://Portal.example.test', 'http://Portal.example.test']],
+    ['mail', 'mail.example.test', ['mail.example.test', 'mail.example.test']],
+    ['ssh', '192.0.2.15', ['192.0.2.15']],
+    ['slow', '2001:db8::7', ['2001:db8::7', 'http://[2001:db8::7]']]
+  ]) {
+    const requests = [];
+    const { app, document, dom } = setup(async (_, options) => {
+      requests.push(JSON.parse(options.body));
+      return response(JSON.stringify(report('preset')));
+    });
+    try {
+      const hostInput = document.querySelector('#preset-host');
+      assert.ok(hostInput?.labels.length, 'a labelled single-host input is available');
+      assert.equal(hostInput.form, null, 'Enter in the helper must never submit diagnostics');
+      hostInput.value = host;
+      document.querySelector(`[data-symptom="${code}"]`).click();
+      const fields = [...document.querySelectorAll('#targets input:not(.expected)')];
+      assert.deepEqual(fields.map(field => field.value), addresses);
+      assert.equal(document.activeElement, fields[0]);
+      assert.equal(hostInput.value, '', 'no stale host draft overrides subsequent edits');
+      assert.equal(requests.length, 0);
+      if (code === 'website') {
+        fields[0].value += '/health';
+        document.querySelector('#targets .expected').value = '204';
+        document.querySelector('#check-form').requestSubmit();
+        await flush();
+        assert.deepEqual(requests, [{ targets: [
+          { kind: 'https', address: 'https://Portal.example.test/health', expected_status: 204 },
+          { kind: 'http', address: 'http://Portal.example.test', expected_status: 200 }
+        ], timeout_ms: 5000 }]);
+      }
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
+test('invalid or unapplied preset hosts cannot change a report or submit the previous addresses', async () => {
+  for (const lang of ['ko', 'en']) {
+    let calls = 0;
+    const { app, document, dom } = setup(async () => {
+      calls++;
+      return response(JSON.stringify(report('original')));
+    }, { url: `https://ui.example.test/?lang=${lang}` });
+    try {
+      await app.start('diagnostics');
+      const original = app.getOwnedReport('diagnostics');
+      const row = document.querySelector('#targets .target-row');
+      const input = document.querySelector('#preset-host');
+      const help = document.querySelector('#preset-help');
+      const hint = help.textContent;
+      for (const value of ['https://example.test', 'a/b', 'a:443', 'a@b', 'a?b', 'a#b', 'a b', 'a..b', '-a.test',
+        'a'.repeat(64) + '.test', '127.1', '0x7f000001', '01.2.3.4', '999.1.2.3', ':::', 'fe80::1%eth0', '[::1]:80']) {
+        input.value = value;
+        document.querySelector('[data-symptom="website"]').click();
+        assert.equal(input.getAttribute('aria-invalid'), 'true', value);
+        assert.equal(document.activeElement, input);
+        assert.match(help.textContent, lang === 'ko' ? /포트/ : /port/);
+        assert.equal(document.querySelector('#targets .target-row'), row);
+        assert.equal(input.value, value);
+      }
+      input.value = 'fresh.example';
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      assert.equal(input.hasAttribute('aria-invalid'), false);
+      assert.equal(help.textContent, hint);
+      document.querySelector('#check-form').requestSubmit();
+      assert.match(help.textContent, lang === 'ko' ? /증상을 선택.*지워/ : /choose.*clear/i);
+      assert.equal(document.activeElement, input);
+      assert.equal(app.getOwnedReport('diagnostics'), original);
+      assert.equal(document.querySelector('#download').disabled, false);
+      assert.equal(calls, 1);
+      input.value = '';
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      document.querySelector('#check-form').requestSubmit();
+      await flush();
+      assert.equal(calls, 2);
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
+test('the landing page and a late diagnosis leave navigation and ongoing preset edits in control of focus', async () => {
+  const pending = deferred();
+  const { dom, document, app } = setup(() => pending.promise, { url: 'https://ui.example.test/' });
+  try {
+    assert.equal(document.activeElement === document.body, true, 'first Tab starts at the navigation');
+    const task = app.start('diagnostics');
+    const host = document.querySelector('#preset-host');
+    host.focus();
+    host.value = 'draft.example';
+    host.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    pending.resolve(response(JSON.stringify(report('late'))));
+    await task;
+    assert.equal(app.getOwnedReport('diagnostics').id, 'late');
+    assert.equal(document.activeElement === host, true, 'the arriving report must not interrupt editing');
+    assert.equal(host.value, 'draft.example');
+    document.querySelector('[data-view-link="topology"]').click();
+    assert.equal(document.activeElement.id, 'topology-setup-title');
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+for (const status of [401, 429]) {
+  test(`a late ${status} announces the error without interrupting a new preset draft`, async () => {
+    const contract = JSON.parse(await readFile(new URL('../testdata/api-error-contract.json', import.meta.url), 'utf8'));
+    const fixture = contract.errors.find(item => item.status === status);
+    const pending = deferred();
+    const { dom, document, app } = setup(() => pending.promise);
+    try {
+      const task = app.start('diagnostics');
+      const host = document.querySelector('#preset-host');
+      host.focus();
+      host.value = 'draft.example';
+      host.setSelectionRange(5, 5);
+      host.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      pending.resolve(response(fixture.body, status, { 'Retry-After': '30' }));
+      await task;
+      const alert = document.querySelector('#request-alert');
+      assert.equal(app.getState().diagnostics.error.code, fixture.code);
+      assert.equal(alert.hidden, false);
+      assert.ok(alert.textContent.includes(fixture.message));
+      assert.equal(document.activeElement.id, host.id);
+      assert.equal(host.selectionStart, 5);
+      assert.equal(host.value, 'draft.example');
+      assert.equal(document.querySelector('#connection-settings').open, false);
+    } finally { app.destroy(); dom.window.close(); }
+  });
+}
+
+test('preset replacement protects edits, running requests and the current report until confirmed', async () => {
+  const pending = deferred();
+  const prompts = [];
+  let accepted = false, calls = 0, signal;
+  const { dom, document, app } = setup((_, options) => {
+    calls++; signal = options.signal;
+    return pending.promise;
+  }, { configureWindow(win) { win.confirm = message => { prompts.push(message); return accepted; }; } });
+  try {
+    const input = document.querySelector('#preset-host');
+    const apply = document.querySelector('[data-symptom="mail"]');
+    const address = document.querySelector('#targets input');
+    address.value = 'edited.example';
+    address.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    apply.click();
+    assert.equal(prompts.length, 1);
+    assert.equal(document.querySelector('#targets input'), address);
+    const task = app.start('diagnostics');
+    input.value = 'other.example';
+    apply.click();
+    assert.equal(signal.aborted, false);
+    pending.resolve(response(JSON.stringify(report('protected'))));
+    await task;
+    apply.click();
+    assert.equal(app.getOwnedReport('diagnostics').id, 'protected');
+    assert.equal(document.querySelector('#download').disabled, false);
+    assert.equal(address.value, 'edited.example');
+    assert.equal(input.value, 'other.example');
+    accepted = true;
+    apply.click();
+    assert.equal(prompts.length, 4);
+    assert.ok(prompts.every(text => !text.includes('.example')));
+    assert.equal(app.getOwnedReport('diagnostics'), null);
+    assert.equal(document.querySelector('#download').disabled, true);
+    assert.equal(document.querySelector('#targets input').value, 'other.example');
+    assert.equal(calls, 1);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('preset replacement at the element limit never leaves a partial set of checks', () => {
+  const { document, app, dom } = setup();
+  try {
+    document.querySelector('[data-symptom="ssh"]').click();
+    const original = document.querySelector('#targets .target-row');
+    const room = MAX_DOCUMENT_ELEMENTS - document.querySelectorAll('*').length;
+    const cost = 1 + original.querySelectorAll('*').length;
+    const ballast = Array.from({ length: room - cost + 1 }, () => document.createElement('i'));
+    document.body.append(...ballast);
+    const button = document.querySelector('[data-symptom="website"]');
+    button.click();
+    assert.equal(document.querySelector('#targets .target-row') === original, true);
+    assert.match(document.querySelector('#preset-help').textContent, /한도/);
+    ballast[0].remove();
+    button.click();
+    assert.equal(document.querySelectorAll('#targets select').length, 2);
+    assert.equal(document.querySelectorAll('*').length, MAX_DOCUMENT_ELEMENTS);
+  } finally { app.destroy(); dom.window.close(); }
 });
 
 test('symptom preset markup seeds no language literal', async () => {
