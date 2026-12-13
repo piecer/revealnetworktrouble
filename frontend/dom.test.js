@@ -820,6 +820,76 @@ test('destroy then recreate on the same document behaves like HMR without duplic
   assert.equal(newApp.destroy(), true);
 });
 
+test('repeat count applies to non-trace checks in one POST, extends the timer and retires stale replies', async () => {
+  const calls = [], delays = [], pending = deferred();
+  const { dom, app, document } = setup((_url, init) => {
+    calls.push({ body: JSON.parse(init.body), signal: init.signal });
+    return calls.length === 1 ? pending.promise : response(JSON.stringify(report('single')));
+  }, { clock: () => 1000, setTimer: (_, ms) => delays.push(ms), clearTimer() {} });
+  try {
+    const field = document.querySelector('#samples');
+    assert.ok(field?.labels.length, 'the repeat count needs a visible label');
+    assert.equal(field.value, '1');
+    const edit = value => {
+      field.value = value;
+      field.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    };
+    edit('8');
+    const first = app.start('diagnostics');
+    assert.deepEqual(calls[0].body, { timeout_ms: 5000, targets: [
+      { kind: 'dns', address: 'example.com', samples: 8 },
+      { kind: 'tcp', address: '1.1.1.1:443', samples: 8 },
+      { kind: 'https', address: 'https://example.com', expected_status: 200, samples: 8 },
+      { kind: 'traceroute', address: 'example.com' }
+    ] });
+    assert.deepEqual(delays, [55000]);
+    edit('1');
+    assert.equal(calls[0].signal.aborted, true);
+    await app.start('diagnostics');
+    pending.resolve(response(JSON.stringify(report('late'))));
+    await first;
+    assert.equal(app.getState().diagnostics.result.report.id, 'single');
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].body.targets.every(target => !Object.hasOwn(target, 'samples')));
+    edit('2');
+    assert.equal(document.querySelector('#download-human').disabled, true);
+    assert.equal(document.querySelector('#report-section').hidden, true);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('an invalid repeat draft never submits or blocks a traceroute-only form', async () => {
+  const calls = [];
+  const { dom, app, document } = setup((_url, init) => {
+    calls.push(JSON.parse(init.body));
+    return response(JSON.stringify(report('trace')));
+  });
+  try {
+    const field = document.querySelector('#samples');
+    assert.ok(field);
+    for (const invalid of ['', '0', '1.5', '11']) {
+      field.value = invalid;
+      assert.equal(field.checkValidity(), false);
+      document.querySelector('#run').click();
+      await app.start('diagnostics');
+      assert.equal(calls.length, 0);
+    }
+    for (const remove of [...document.querySelectorAll('#targets button')].slice(0, 3)) remove.click();
+    assert.equal(field.disabled, true);
+    document.querySelector('#run').click();
+    await flush();
+    assert.deepEqual(calls, [{ timeout_ms: 5000, targets: [{ kind: 'traceroute', address: 'example.com' }] }]);
+    const kind = document.querySelector('#targets select');
+    kind.value = 'ssh';
+    kind.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    assert.equal(field.disabled, false);
+    assert.equal(field.value, '11');
+    assert.equal(field.checkValidity(), false);
+    field.value = '10';
+    await app.start('diagnostics');
+    assert.equal(calls[1].targets[0].samples, 10);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('WEB-03 native expected-status validation follows the active target kind without losing its draft', async t => {
   const addresses = {
     dns: 'example.test', tcp: '192.0.2.20:443',
@@ -1213,7 +1283,7 @@ test('maximum report navigation and budgeted label import stay within the docume
 
   await app.start('diagnostics'); observe();
   const initialElements = document.querySelectorAll('*').length;
-  assert.equal(initialElements, 1026, 'maximum report baseline with the preset host and hint, target count and four expected-status labels');
+  assert.equal(initialElements, 1030, 'maximum report baseline including the repeat control, label and hint');
   document.querySelector('[data-view-link="ip-labels"]').click();
   const imported = JSON.stringify(labelRows(500));
   const input = document.querySelector('#ip-label-import');
@@ -1745,6 +1815,102 @@ test('U-2 Korean summary localizes status scope and bounded coverage without cha
   }
 });
 
+test('repeated results show mixed outcomes even when the final check passed, without exposing targets', async () => {
+  const { scenarios } = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
+  const mixed = scenarios.find(item => item.name === 'finding.intermittent_connectivity').report;
+  const { presentReport } = await import('./app.js');
+  for (const lang of ['ko', 'en']) {
+    const { dom, app, document } = setup(undefined, { url: `https://ui.example.test/?lang=${lang}` });
+    try {
+      const value = structuredClone(mixed);
+      const markdown = presentReport(document, value);
+      const section = document.querySelector('[data-analysis-section="samples"]');
+      assert.ok(section && !section.closest('[hidden],details'), 'no disclosure required to see failures');
+      assert.match(document.querySelector('#summary .status-line').textContent, lang === 'ko' ? /반복.*실패/ : /failed/i);
+      assert.match(document.querySelector('#summary').textContent, lang === 'ko' ? /최종 결과/ : /final result/i);
+      assert.match(section.textContent, lang === 'ko' ? /검사 1.*TCP.*성공률 33%.*3회 중 성공 1회.*실패 2회/ : /Check 1.*TCP.*33% success.*1 succeeded.*2 failed/);
+      assert.match(section.textContent, /p50 100 ms.*p95 100 ms.*0 ms/);
+      assert.match(section.querySelector('p').textContent, lang === 'ko' ? /50%.*95%.*순위.*올림/ : /50th.*95th.*nearest.rank/i);
+      assert.match(markdown, /Check 1.*TCP.*33% success.*1 succeeded.*2 failed.*p50 100 ms.*p95 100 ms.*jitter 0 ms/);
+      assert.match(markdown, /50th.*95th.*nearest.rank/i);
+      assert.doesNotMatch(markdown + section.textContent, /198\.51\.100\.23/);
+      assert.deepEqual(value, mixed);
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
+test('direct sample presentation rejects untrusted labels and invalid aggregates before replacing the previous report', async () => {
+  const { presentReport } = await import('./app.js');
+  const { dom, document, app } = setup();
+  try {
+    const sample_stats = { count: 3, successes: 3, failures: 0, success_rate: 100,
+      p50_ms: 1, p95_ms: 4, jitter_ms: 3, latency_distribution_available: true };
+    const good = result({ details: { sample_stats } });
+    presentReport(document, report('good', { results: [good] }));
+    const current = document.querySelector('[data-analysis-section="samples"]');
+    assert.match(current.textContent, /100%/);
+    for (const invalid of [{ kind: 'private.example' }, { status: ['healthy'] }, { kind: 'traceroute' },
+      { error_code: 'checker_panic', status: 'unreachable' }, { details: { sample_stats: null } },
+      { details: { sample_stats: { ...sample_stats, successes: 0 } } }]) {
+      assert.throws(() => presentReport(document, report('invalid', { results: [{ ...good, ...invalid }] })));
+      assert.ok(current.isConnected);
+    }
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('sampled HTTP failures do not display zero latency as a measured distribution', async () => {
+  const { cases } = JSON.parse(await readFile(new URL('../testdata/http-stage-timing-contract.json', import.meta.url), 'utf8'));
+  const wire = Buffer.from(cases.find(item => item.name === 'http.simulated.sampled_503').wire_base64, 'base64').toString();
+  const { dom, app, document } = setup(async () => response(wire));
+  try {
+    const downloads = [];
+    dom.window.Blob = class { constructor(parts) { downloads.push(parts.join('')); } };
+    dom.window.URL.createObjectURL = () => 'blob:repeated'; dom.window.URL.revokeObjectURL = () => {};
+    const click = dom.window.HTMLAnchorElement.prototype.click;
+    dom.window.HTMLAnchorElement.prototype.click = function () { if (!this.hasAttribute('download')) click.call(this); };
+    for (const extra of [...document.querySelectorAll('#targets button')].slice(1)) extra.click();
+    const kind = document.querySelector('#targets select');
+    kind.value = 'http'; kind.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    document.querySelector('#targets input').value = JSON.parse(wire).results[0].address;
+    document.querySelector('#samples').value = '5';
+    await app.start('diagnostics');
+    assert.equal(app.getState().diagnostics.phase, 'ready');
+    const samples = () => document.querySelector('[data-analysis-section="samples"]')?.textContent || '';
+    assert.match(samples(), /성공률 0%.*3회 중 성공 0회.*실패 3회/);
+    assert.match(samples(), /5회 요청.*3회/);
+    assert.match(samples(), /성공한 검사가 없어/);
+    assert.doesNotMatch(samples(), /p50|p95|0 ms/);
+    document.querySelector('#samples').value = '9'; // uncommitted DOM changes cannot alter a completed report
+    document.querySelector('[data-view-link="common-prefix"]').click();
+    await flush();
+    assert.equal(samples(), '', 'navigating away must unmount the owned sample rows');
+    document.querySelector('[data-view-link="diagnostics"]').click();
+    await flush();
+    assert.match(samples(), /5회 요청.*3회/);
+    document.querySelector('#download-human').click(); document.querySelector('#download').click();
+    assert.match(downloads[0], /5 requested.*3 observed.*0 succeeded.*3 failed.*latency unavailable/i);
+    assert.doesNotMatch(downloads[0], /p50|p95|timing\.example/);
+    assert.deepEqual(JSON.parse(downloads[1]).results[0].details, JSON.parse(wire).results[0].details);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('repeated checks distinguish missing aggregates from successful zero-ms samples without automated analysis', async () => {
+  const stats = { count: 2, successes: 2, failures: 0, success_rate: 100, p50_ms: 0, p95_ms: 0, jitter_ms: 0, latency_distribution_available: true };
+  const value = report('sampling', { results: [result({ details: { sample_stats: stats } }), result(), compactTraceResult('example.test')], summary: { total: 3, passed: 3, failed: 0 } });
+  const { presentReport } = await import('./app.js');
+  const { dom, app, document } = setup();
+  try {
+    const markdown = presentReport(document, value, { sampleCounts: [2, 2, undefined] });
+    const rows = document.querySelectorAll('[data-analysis-section="samples"] li');
+    assert.equal(rows.length, 2);
+    assert.match(rows[0].textContent, /100%.*p50 0 ms.*p95 0 ms/);
+    assert.match(rows[1].textContent, /집계 없음/);
+    assert.doesNotMatch(rows[1].textContent, /%|p50|p95/);
+    assert.match(markdown, /Check 2.*2 requested.*no aggregate/i);
+    assert.match(markdown, /Automated analysis: unavailable/);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('U-2 localizes all bounded evidence shapes while preserving values and omitting hostile prose', async () => {
   const contract = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
   const { presentReport } = await import('./app.js');
@@ -1873,17 +2039,30 @@ test('all 24 coverage issues combine their fixed private label and category with
 
 // WEB-02 uses the real admitted form and unchanged producer bytes, not a reduced
 // document. Traverse every finding through the actual page/evidence controls.
-test('WEB-02 maximum target form retains the maximum producer report within the document budget', async t => {
-  const serialized = await readFile(new URL('../testdata/maximum-analysis-report.json', import.meta.url), 'utf8');
+test('WEB-02 maximum target form retains the maximum producer report within the document budget', t => exerciseMaximumForm(t));
+test('WEB-02 maximum repeated checks retain all sample rows and finding panels within the document budget', t => exerciseMaximumForm(t, 10));
+
+async function exerciseMaximumForm(t, samples) {
+  let serialized = await readFile(new URL('../testdata/maximum-analysis-report.json', import.meta.url), 'utf8');
   const maximum = JSON.parse(serialized);
+  if (samples) {
+    // Synthetic presentation stress case: retain the full finding catalog and add
+    // a successful latency distribution plus a failed last run for every check.
+    maximum.results.forEach((item, index) => {
+      item.details.sample_stats = { count: 10, successes: 9, failures: 1, success_rate: 90,
+        latency_distribution_available: true, p50_ms: 1, p95_ms: 3, jitter_ms: 2 };
+      maximum.analysis.coverage.available.push(`results[${index}].details.sample_stats`);
+    });
+    serialized = JSON.stringify(maximum);
+  }
   const { parseResponse } = await import('./state.js');
   const accepted = parseResponse(response(serialized), serialized);
-  assert.equal(accepted.ok, true, 'committed producer bytes must pass the real response parser');
+  assert.equal(accepted.ok, true, 'maximum report must pass the real response parser');
   assert.equal(MAX_TARGETS, 20);
   assert.equal(MAX_DOCUMENT_ELEMENTS, 1200, 'do not repair presentation by raising the cap');
   assert.equal(maximum.results.length, MAX_TARGETS);
   assert.equal(maximum.analysis.findings.length, 40);
-  const targets = maximum.results.map(item => ({ kind: item.kind, address: item.address, expected_status: item.details.expected_status }));
+  const targets = maximum.results.map(item => ({ kind: item.kind, address: item.address, expected_status: item.details.expected_status, ...(samples ? { samples } : {}) }));
   const requests = [];
   const successor = deferred(); const cancelled = deferred();
   const { dom, document, app } = setup(async (url, init) => {
@@ -1929,6 +2108,7 @@ test('WEB-02 maximum target form retains the maximum producer report within the 
     assert.equal(document.querySelector('#download-human').disabled, false);
     assert.equal(document.querySelector('#report-section').hidden, false);
     assert.equal(rows().length, MAX_TARGETS);
+    assert.equal(root.querySelectorAll('[data-analysis-section="samples"] li').length, samples ? MAX_TARGETS : 0);
     budget('retained report');
   };
   const assertNoExport = label => {
@@ -1965,6 +2145,10 @@ test('WEB-02 maximum target form retains the maximum producer report within the 
       assert.equal(row.querySelector('.expected').disabled, false);
       budget('configured target');
     });
+    if (samples) {
+      const field = document.querySelector('#samples'); field.value = String(samples);
+      field.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    }
     assert.equal(form.checkValidity(), true, 'all 20 real rows must satisfy native constraints');
     assert.equal(requests.length, 0);
     dom.window.Blob = class { constructor(parts, options) { downloads.push({ text: parts.join(''), type: options.type }); } };
@@ -1983,7 +2167,7 @@ test('WEB-02 maximum target form retains the maximum producer report within the 
     assert.equal(requests[0].method, 'POST');
     assert.equal(requests[0].url, 'http://localhost:9090/api/v1/reports?geo_details=1');
     budget('first response');
-    assertOwner(firstOwner); // Expected current-tree RED: unsupported_presentation_contract.
+    assertOwner(firstOwner);
 
     const seen = new Set(); let pageCount = 0;
     const firstCheckbox = root.querySelector('.finding input[type="checkbox"]');
@@ -2044,6 +2228,7 @@ test('WEB-02 maximum target form retains the maximum producer report within the 
     const human = downloads.at(-1);
     assert.equal(human.filename, 'checknetwork-human-report.md');
     assert.equal(human.type, 'text/markdown;charset=utf-8');
+    assert.equal(human.text.match(/90% success/g)?.length ?? 0, samples ? MAX_TARGETS : 0);
     for (const key of ['cause', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation', 'next_action']) {
       assert.deepEqual(human.text.split('\n').filter(line => line.startsWith(`### ${key} [`)),
         maximum.analysis.findings.map(finding => `### ${key} [finding.${finding.code}]`), `complete export: ${key}`);
@@ -2096,7 +2281,7 @@ test('WEB-02 maximum target form retains the maximum producer report within the 
     dom.window.close();
     t.diagnostic(`WEB-02 document peak=${peak}; requests=${requests.length}; complete finding traversal=${traversalComplete}`);
   }
-});
+}
 
 test('maximum producer report lazily owns one bounded finding panel and rejects an oversized atomic commit', async t => {
   const maximum = JSON.parse(await readFile(new URL('../testdata/maximum-analysis-report.json', import.meta.url), 'utf8'));
