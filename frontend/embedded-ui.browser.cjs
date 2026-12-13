@@ -48,6 +48,8 @@ async function checkSetupLayout(page, width) {
       };
       return {
         navFits: nav.scrollWidth <= nav.clientWidth && [...nav.children].every(link => link.offsetHeight >= 44),
+        repeatFits: fits(document.querySelector('#samples'), '10', 18) && fits(document.querySelector('#timeout'), '30000', 18)
+          && document.querySelector('#check-form').scrollWidth <= document.querySelector('#check-form').clientWidth,
         runBottom: document.querySelector('#run').getBoundingClientRect().bottom,
         checksFit: rows.every(row => {
           const kind = row.querySelector('select'), address = row.querySelector('input');
@@ -59,7 +61,7 @@ async function checkSetupLayout(page, width) {
       };
     });
     const evidence = `${size}: ${JSON.stringify(layout)}`;
-    assert.ok(layout.navFits && layout.presetFits && layout.checksFit, evidence);
+    assert.ok(layout.navFits && layout.presetFits && layout.checksFit && layout.repeatFits, evidence);
     assert.equal(new Set(layout.removeEdges).size, 1, evidence);
     assert.match(layout.expectation, /기대 상태/, evidence);
     if (size >= 768) assert.ok(layout.runBottom <= 768, evidence);
@@ -102,8 +104,10 @@ async function startAPI(mode = 'trusted-local') {
     const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
     browser = await chromium.launch(); receipt.browser = browser.version();
     receipt.binarySHA256 = crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
+    let sampleRequests = 0;
     fixture = http.createServer((request, response) => {
       if (request.url === '/warning') response.statusCode = 503;
+      if (request.url === '/repeat' && ++sampleRequests === 1) response.statusCode = 503;
       response.end('owned local TCP/HTTP fixture');
     });
     await new Promise((resolve, reject) => { fixture.once('error', reject); fixture.listen(0, '127.0.0.1', resolve); });
@@ -142,6 +146,7 @@ async function startAPI(mode = 'trusted-local') {
       const actual = await reportResponse;
       assert.equal(actual.status(), 200);
       const report = await actual.json();
+      assert.equal(Object.hasOwn(actual.request().postDataJSON().targets[0], 'samples'), false);
       assert.equal(report.results[0].status, 'healthy');
       assert.equal(report.results[0].kind, 'tcp');
       await page.waitForFunction(() => document.querySelector('#diagnostics-workspace').dataset.state === 'ready');
@@ -252,6 +257,42 @@ async function startAPI(mode = 'trusted-local') {
         }
         receipt.localization.push({ width, lang, source: 'real Go API + owned HTTP 503 endpoint', stage_timing: timing, ...layout });
         await page.screenshot({ path: path.join(output, `finding-${width}-${lang}.png`), fullPage: true });
+
+        // Use the real form, API, checker and parser: 503 then two 200 responses.
+        sampleRequests = 0;
+        await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
+        const endpoint = `${base}/api/v1/reports?geo_details=1`;
+        const before = requests.filter(url => url === endpoint).length;
+        const address = `http://${target}/repeat`;
+        await warningRow.locator('input').first().fill(address);
+        const samples = page.locator('#samples');
+        await samples.fill('11');
+        await page.locator('#run').click();
+        assert.ok(await samples.evaluate(field => field.validity.rangeOverflow && field === document.activeElement));
+        assert.equal(requests.filter(url => url === endpoint).length, before);
+        const repeated = page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'POST');
+        await samples.fill('3');
+        await samples.press('Enter');
+        const reply = await repeated;
+        assert.equal(reply.status(), 200);
+        assert.deepEqual(reply.request().postDataJSON(), { targets: [{ kind: 'http', address, expected_status: 200, samples: 3 }], timeout_ms: 5000 });
+        const body = await reply.json();
+        assert.equal(sampleRequests, 3);
+        assert.equal(requests.filter(url => url === endpoint).length, before + 1);
+        assert.equal(body.results[0].status, 'healthy');
+        const stats = body.results[0].details.sample_stats;
+        assert.deepEqual([stats.count, stats.successes, stats.failures, stats.success_rate], [3, 2, 1, 67]);
+        assert.ok(body.analysis.findings.some(f => f.code === 'intermittent_connectivity'));
+        await page.waitForFunction(() => ['ready', 'error'].includes(document.querySelector('#diagnostics-workspace').dataset.state));
+        assert.equal(await page.locator('#diagnostics-workspace').getAttribute('data-state'), 'ready');
+        await checkResultArrival(page);
+        assert.match(await page.locator('#summary .status-line').innerText(), lang === 'ko' ? /반복.*실패/ : /failed/i);
+        const row = page.locator('[data-analysis-section="samples"] li');
+        const text = await row.innerText();
+        assert.match(text, lang === 'ko' ? /성공률 67%.*성공 2회.*실패 1회/s : /67% success.*2 succeeded.*1 failed/s);
+        assert.ok(text.includes(`p50 ${stats.p50_ms} ms`) && text.includes(`p95 ${stats.p95_ms} ms`));
+        assert.ok(!text.includes(target));
+        assert.ok(await row.evaluate(item => item.scrollWidth <= item.clientWidth && item.getBoundingClientRect().right <= innerWidth));
       }
       await page.goto(base);
       // Topology/Geo below intentionally replay a producer fixture, never claim live path measurements.

@@ -67,6 +67,8 @@ curl --fail -X POST http://127.0.0.1:8080/api/v1/reports \
 | HTTPS fails | HTTPS, optionally TCP 443 | Distinguish certificate/trust/hostname errors from connection and response-read failures. Do not disable verification as a fix. |
 | Route appears unstable | Repeated traceroute and target filtering | Review completed attempts, unavailable observations and limitations before attributing a failure. |
 
+For intermittent problems, set **Runs per check** in Web diagnostics to 2–10 (default 1). This applies to each check except traceroute. The timeout is per run. Summary counts reflect each check's final result, so a final success can hide earlier failures. **Repeated checks** shows the success rate across observed runs and latency (p50, p95 and their difference) for successful runs only.
+
 Service checks observe server-first greetings only; they do not test authentication, commands, STARTTLS, mailboxes or end-to-end transactions. Human reports are the default review surface; raw JSON requires privacy care.
 
 ## Web workspace

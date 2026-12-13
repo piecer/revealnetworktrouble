@@ -1,6 +1,6 @@
 import {
   createRequestLane, canonicalDiagnosticsInput, canonicalTopologyInput, inputSignature,
-  transitionRequest, ownsRequest, clientTimeoutMS, normalizeRequestError, parseResponse, SCHEMA_LIMITS, AGGREGATE_LIMITS, createIPContextController
+  transitionRequest, ownsRequest, clientTimeoutMS, normalizeRequestError, parseResponse, SCHEMA_LIMITS, AGGREGATE_LIMITS, sampleSummary, createIPContextController
 } from './state.js';
 import { canonicalIP, topologyModelFromReport, filterTopologyModel } from './topology-model.js';
 import { mountGeoMap } from './geo-map.js';
@@ -726,7 +726,42 @@ function toggleFindingPanel(root, toggle) {
   state.panel = panel; state.openToggle = toggle;
 }
 
-function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysis-report')) {
+// A result represents the final outcome, not the whole sample window. Keep the
+// submitted counts separate from both the editable form and the raw report.
+function sampleRows(report, sampleCounts = []) {
+  return report.results.map((result, index) => sampleSummary(result, index, sampleCounts[index])).filter(Boolean);
+}
+
+function sampleText({ number, kind, status, requested, stats, incomplete }, lang) {
+  const ko = lang === 'ko';
+  const check = `${lexLabel('check_prefix', lang)} ${number} · ${kind.toUpperCase()}`;
+  const request = incomplete ? (ko ? `${requested}회 요청 · ` : `${requested} requested · `) : '';
+  if (!stats) return [check, request + lexLabel('samples.missing', lang)];
+  const rate = ko ? `성공률 ${stats.success_rate}%` : `${stats.success_rate}% success`;
+  const counts = ko ? `${stats.count}회 중 성공 ${stats.successes}회 · 실패 ${stats.failures}회`
+    : `${stats.count} observed · ${stats.successes} succeeded · ${stats.failures} failed`;
+  const timing = stats.latency_distribution_available
+    ? `p50 ${stats.p50_ms} ms · p95 ${stats.p95_ms} ms · ${ko ? '지터' : 'jitter'} ${stats.jitter_ms} ms`
+    : lexLabel('samples.unavailable', lang);
+  return [`${check} · ${rate}`, `${request}${counts} · ${lexLabel('samples.final', lang)}: ${lexLabel(`outcome.${status}`, lang)}`, timing];
+}
+
+function sampleSection(doc, rows, lang) {
+  const section = analysisSection(doc, 'samples', lexLabel('samples.title', lang));
+  const list = makeNode(doc, 'ul');
+  for (const row of rows) {
+    const [title, ...details] = sampleText(row, lang);
+    const item = makeNode(doc, 'li');
+    item.append(makeNode(doc, 'strong', title, row.incomplete || row.stats?.failures ? 'degraded' : 'healthy'));
+    for (const detail of details) item.append(makeNode(doc, 'span', detail));
+    list.append(item);
+  }
+  section.append(list);
+  if (rows.some(row => row.stats?.latency_distribution_available)) section.append(makeNode(doc, 'p', lexLabel('samples.latency', lang)));
+  return section;
+}
+
+function renderAnalysisWorkspace(doc, report, samples, root = doc.querySelector('#analysis-report')) {
   root.replaceChildren();
   root.hidden = false;
   const lang = langFor(doc);
@@ -745,6 +780,7 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
   guide.append(guideBody);
   verdict.append(header, guide);
   root.append(verdict);
+  if (samples.length) root.append(sampleSection(doc, samples, lang));
 
   if (!analysis) {
     const unsupported = analysisSection(doc, 'findings', lexLabel('section.analysis_unavailable', lang));
@@ -780,12 +816,16 @@ function renderAnalysisWorkspace(doc, report, root = doc.querySelector('#analysi
   const pre = makeNode(doc, 'pre'); pre.tabIndex = 0; pre.setAttribute('aria-label', lexLabel('raw.json', lang)); pre.textContent = JSON.stringify(report.results, null, 2); details.append(pre); raw.append(details); root.append(raw);
   return accordion;
 }
-function renderSafeResults(doc, report, targets = {}) {
+function renderSafeResults(doc, report, samples, targets = {}) {
   const summary = targets.summary || doc.querySelector('#summary'); summary.replaceChildren();
   const lang = langFor(doc);
   // Keep the full observation-scope qualifier in the selected display language.
-  summary.append(makeNode(doc, 'p', lexLabel(`status.${report.status}`, lang), 'status-line'));
-  const status = makeNode(doc, 'div', undefined, `status ${report.status}`); status.append(makeNode(doc, 'span'), doc.createTextNode(lang === 'ko' ? lexLabel(`summary.status.${report.status}`, lang) : OVERALL_STATUS_TEXT[report.status])); summary.append(status);
+  const warning = samples.some(row => row.stats?.failures) ? 'samples.failed' : samples.some(row => row.incomplete) ? 'samples.partial' : '';
+  summary.append(makeNode(doc, 'p', lexLabel(warning || `status.${report.status}`, lang), warning ? 'status-line degraded' : 'status-line'));
+  const status = makeNode(doc, 'div', undefined, `status ${report.status}`);
+  const scope = samples.length ? `${lexLabel('samples.scope', lang)} ` : '';
+  status.append(makeNode(doc, 'span'), doc.createTextNode(scope + (lang === 'ko' ? lexLabel(`summary.status.${report.status}`, lang) : OVERALL_STATUS_TEXT[report.status])));
+  summary.append(status);
   const coverage = report.analysis?.coverage;
   const coverageSummary = coverage
     ? (lang === 'ko' ? lexLabel('summary.coverage_facts', lang).replace('{count}', coverageFacts(coverage, report.results).length) : `${coverageFacts(coverage, report.results).length} bounded coverage facts`)
@@ -805,12 +845,18 @@ function renderSafeResults(doc, report, targets = {}) {
     article.append(makeNode(doc, 'span', item.kind.toUpperCase(), 'kind'), content, outcome, makeNode(doc, 'time', `${item.latency_ms} ms`));
     results.append(article);
   });
-  return renderAnalysisWorkspace(doc, report, targets.analysis || doc.querySelector('#analysis-report'));
+  return renderAnalysisWorkspace(doc, report, samples, targets.analysis || doc.querySelector('#analysis-report'));
 }
-function humanReport(report) {
+function humanReport(report, samples) {
   const analysis = report.analysis;
   const verdict = analysis ? OVERALL_VERDICT_TEXT[analysis.verdict] : OVERALL_VERDICT_TEXT.inconclusive;
   const lines = ['# CheckNetwork bounded report', '', `Observation point: ${OBSERVATION_POINT}`, INTERPRETATION_GUIDE, `Report status: ${OVERALL_STATUS_TEXT[report.status]}`, `Analysis verdict: ${verdict}`, `Started (UTC): ${report.started_at}`, `Duration (ms): ${report.duration_ms}`, `Checks: ${report.summary.total}`, `Result status: no issue reported: ${report.summary.passed}`, `Result status: issue reported: ${report.summary.failed}`, ''];
+  if (samples.length) {
+    lines.push(`## ${lexLabel('samples.title', 'en')}`, lexLabel('samples.scope', 'en'));
+    for (const row of samples) lines.push(`- ${sampleText(row, 'en').join(' · ')}`);
+    if (samples.some(row => row.stats?.latency_distribution_available)) lines.push('', lexLabel('samples.latency', 'en'));
+    lines.push('');
+  }
   if (!analysis) return [...lines, 'Automated analysis: unavailable for this bounded report.',
     ...UNAVAILABLE_ANALYSIS_GUIDANCE.flatMap(([key, heading]) => [`## ${heading}`, lexLabel(`unavailable.${key}`, 'en'), ''])].join('\n');
   const evidenceByID = new Map(analysis.evidence.map(item => [item.id, item]));
@@ -838,7 +884,7 @@ function humanReport(report) {
   else for (const fact of facts) lines.push(`- ${fact}`);
   return lines.join('\n');
 }
-export function presentReport(document, report, { isCurrent = () => true, focusResult = true } = {}) {
+export function presentReport(document, report, { isCurrent = () => true, focusResult = true, sampleCounts } = {}) {
   validatePresentationContract(report);
   const actual = {
     summary: document.querySelector('#summary'), results: document.querySelector('#results'),
@@ -847,10 +893,11 @@ export function presentReport(document, report, { isCurrent = () => true, focusR
   const staged = {
     summary: document.createElement('div'), results: document.createElement('div'), analysis: document.createElement('div')
   };
-  const accordion = renderSafeResults(document, report, staged);
+  const samples = sampleRows(report, sampleCounts);
+  const accordion = renderSafeResults(document, report, samples, staged);
   // Finish semantic/export validation for the COMPLETE report before capacity
   // can select a page or become a retained-owner limited presentation.
-  const markdown = humanReport(report);
+  const markdown = humanReport(report, samples);
   accordion.isCurrent = isCurrent;
   const replacedElements = () => Object.values(actual).reduce((count, root) => count + root.querySelectorAll('*').length, 0);
   const candidateElements = () => Object.values(staged).reduce((count, root) => count + root.querySelectorAll('*').length, 0);
@@ -939,9 +986,12 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   };
   const targetsEl = doc.querySelector('#targets');
   const addTargetButton = doc.querySelector('#add-target');
+  const samplesField = doc.querySelector('#samples');
+  samplesField.max = String(AGGREGATE_LIMITS.samples);
+  doc.querySelector('#samples-label').textContent = lexLabel('samples.label', langFor(doc));
   const targetRowDisposers = new WeakMap();
   let protectTargets = targetsEl.children.length > 0; // Retained rows may contain edits.
-  let currentReport;
+  let currentDiagnostics;
   let diagnosticsRenderLimited = false;
   let diagnosticsPresentationOwnerCheck;
   let currentTopologyReport;
@@ -968,6 +1018,11 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     doc.querySelector('#request-live').textContent = message;
   }
 
+  function syncSampling() {
+    samplesField.disabled = [...targetsEl.querySelectorAll('select')].every(select => select.value === 'traceroute');
+    doc.querySelector('#samples-help').textContent = lexLabel(samplesField.disabled ? 'samples.trace_only' : 'samples.help', langFor(doc));
+  }
+
   function refreshTargetRows() {
     const count = targetsEl.children.length;
     doc.querySelector('#target-count').textContent = `검사 ${count} / ${MAX_TARGETS}`;
@@ -981,6 +1036,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       remove.disabled = count === 1;
     });
     addTargetButton.disabled = count >= MAX_TARGETS;
+    syncSampling();
   }
 
   function detachTargetRow(row) {
@@ -1121,6 +1177,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     return [...targetsEl.children].map(row => {
       const kind = row.querySelector('select').value;
       const target = { kind, address: row.querySelector('input').value.trim() };
+      if (kind !== 'traceroute') target.samples = samplesField.value;
       if (['http', 'https'].includes(kind)) target.expected_status = Number(row.querySelector('.expected').value);
       return target;
     });
@@ -1703,18 +1760,18 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   function canFocusResponse() {
     return !doc.activeElement?.closest('#symptom-presets, #connection-settings');
   }
-  function presentOwnedDiagnostics(report, ownerId, signature) {
+  function presentOwnedDiagnostics({ report, sampleCounts }, ownerId, signature) {
     const isCurrent = () => {
       const lane = lanes.diagnostics;
       return activeInstance && lane.inputSignature === signature &&
-        (ownsRequest(lane, ownerId, signature) || (lane.phase === 'ready' && currentReport === report &&
+        (ownsRequest(lane, ownerId, signature) || (lane.phase === 'ready' && currentDiagnostics?.report === report &&
           lane.result?.report === report && lane.result.ownerId === ownerId && lane.result.inputSignature === signature));
     };
     if (!isCurrent()) return;
     diagnosticsPresentationOwnerCheck = isCurrent;
     try {
       const focusResult = lanes.diagnostics.phase === 'loading' && canFocusResponse();
-      presentReport(doc, report, { isCurrent, focusResult });
+      presentReport(doc, report, { isCurrent, focusResult, sampleCounts });
       if (isCurrent()) diagnosticsRenderLimited = false;
     } catch (error) {
       if (!(error instanceof PresentationCapacityError)) throw error;
@@ -1722,10 +1779,10 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     }
   }
   function mountOwnedDiagnosticsPresentation() {
-    if (!currentReport || lanes.diagnostics.phase !== 'ready') return;
+    if (!currentDiagnostics || lanes.diagnostics.phase !== 'ready') return;
     const result = lanes.diagnostics.result;
     try {
-      presentOwnedDiagnostics(currentReport, result.ownerId, result.inputSignature);
+      presentOwnedDiagnostics(currentDiagnostics, result.ownerId, result.inputSignature);
       renderState('diagnostics');
     } catch (error) {
       // Capacity was handled separately. Unsupported semantics must never keep
@@ -1756,7 +1813,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     clearRequestAlert(purpose);
     const elements = ui(purpose); elements.report.hidden = true; elements.download.disabled = true; elements.error.hidden = true;
     if (purpose === 'diagnostics') {
-      unmountDiagnosticsPresentation(); currentReport = undefined; diagnosticsRenderLimited = false; diagnosticsPresentationOwnerCheck = undefined;
+      unmountDiagnosticsPresentation(); currentDiagnostics = undefined; diagnosticsRenderLimited = false; diagnosticsPresentationOwnerCheck = undefined;
     } else {
       disposeTopologyRender('clear', true);
       doc.querySelector('#topology-result-summary').replaceChildren();
@@ -1844,7 +1901,9 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     try { input = readInput(purpose); } catch (error) { lanes[purpose] = transitionRequest(lanes[purpose], { type: 'INPUT_CHANGED', inputSignature: '' }); renderState(purpose); publishError(purpose, { kind: 'http', code: 'invalid_input', message: error.message }); return; }
     const signature = inputSignature(purpose, input, authRevision(input.apiBaseURL)); const ownerId = `${purpose}:${++ownerSequence}`; const controller = new win.AbortController();
     const payload = purpose === 'diagnostics'
-      ? { targets: input.targets.map(({ kind, address, expected_status }) => ({ kind, address, ...(expected_status ? { expected_status } : {}) })), timeout_ms: input.timeout_ms }
+      ? { targets: input.targets.map(({ kind, address, expected_status, samples }) => ({
+          kind, address, ...(expected_status ? { expected_status } : {}), ...(samples ? { samples } : {})
+        })), timeout_ms: input.timeout_ms }
       : { targets: input.addresses.map(address => ({ kind: 'traceroute', address, attempts: input.attempts })), timeout_ms: input.timeout_ms, topology_mode: 'compact' };
     const startedAt = clock(); const total = clientTimeoutMS(payload);
     const request = { ownerId, signature, apiBaseURL: input.apiBaseURL, controller, reason: null, timer: null }; active.set(purpose, request); laneBases.set(purpose, input.apiBaseURL);
@@ -1872,10 +1931,11 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       if (purpose === 'topology') topologyModel = topologyModelFromReport(report);
       if (purpose === 'diagnostics') {
         if (activeView === 'diagnostics' && doc.querySelector('#ip-label-rows tr[data-ip]')) unmountIPLabelTable();
-        presentOwnedDiagnostics(report, ownerId, signature);
+        const diagnostics = { report, sampleCounts: payload.targets.map(target => target.samples) };
+        presentOwnedDiagnostics(diagnostics, ownerId, signature);
         if (!activeInstance || !ownsRequest(lanes[purpose], ownerId, signature)) return;
         lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_SUCCEEDED', ownerId, inputSignature: signature, report, completedAt: clock() });
-        currentReport = report;
+        currentDiagnostics = diagnostics;
       } else {
         lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_SUCCEEDED', ownerId, inputSignature: signature, report, completedAt: clock() });
         currentTopologyReport = report; currentTopologyModel = topologyModel; selectedNodeId = null;
@@ -1970,6 +2030,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   });
   for (const type of ['input', 'change']) listen(doc.querySelector('#check-form'), type, event => {
     if (targetsEl.contains(event.target)) protectTargets = true;
+    if (event.target.matches('select')) syncSampling();
     invalidate('diagnostics');
   });
   listen(doc.querySelector('#topology-form'), 'input', () => invalidate('topology'));
@@ -2018,8 +2079,9 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   listen(ui('diagnostics').download, 'click', () => downloadOwned('diagnostics'));
   listen(ui('topology').download, 'click', () => downloadOwned('topology'));
   listen(doc.querySelector('#download-human'), 'click', () => {
-    const report = lanes.diagnostics.phase === 'ready' ? lanes.diagnostics.result?.report : null; if (!report) return;
-    const blob = new win.Blob([humanReport(report)], { type: 'text/markdown;charset=utf-8' }); const link = doc.createElement('a');
+    const report = lanes.diagnostics.phase === 'ready' ? lanes.diagnostics.result?.report : null;
+    if (!report || currentDiagnostics?.report !== report) return;
+    const blob = new win.Blob([humanReport(report, sampleRows(report, currentDiagnostics.sampleCounts))], { type: 'text/markdown;charset=utf-8' }); const link = doc.createElement('a');
     link.href = win.URL.createObjectURL(blob); link.download = 'checknetwork-human-report.md'; link.click(); win.URL.revokeObjectURL(link.href);
   });
   const analysisRoot = doc.querySelector('#analysis-report');
@@ -2452,7 +2514,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     try { renderCoordinator?.dispose(); } catch { /* scheduler cleanup must not break destruction */ }
     clearTargetFilter('#topology-target-filter');
     clearTargetFilter('#geo-target-filter');
-    renderSource = undefined; currentReport = undefined; currentTopologyReport = undefined; currentTopologyModel = undefined;
+    renderSource = undefined; currentDiagnostics = undefined; currentTopologyReport = undefined; currentTopologyModel = undefined;
     geoViewReport=undefined;geoViewState.plane=null;geoViewState.globe=null;geoViewState.selectedNodeId=null;
     return true;
   }

@@ -972,6 +972,27 @@ test('canonical inputs validate API URLs, normalize values, and signatures never
   assert.notEqual(sig1, inputSignature('diagnostics', diagnostics, 8));
 });
 
+test('repeated diagnostics bind the sample count to the request signature but preserve one-shot inputs', () => {
+  const input = target => canonicalDiagnosticsInput({ apiBaseURL: 'https://api.example.test', targets: [{ kind: 'dns', address: 'example.test', ...target }] });
+  const single = input({});
+  assert.deepEqual(input({ samples: '1' }), single);
+  const repeated = input({ samples: '10' });
+  assert.equal(repeated.targets[0].samples, 10);
+  assert.deepEqual(canonicalDiagnosticsInput(repeated), repeated);
+  assert.notEqual(inputSignature('diagnostics', repeated), inputSignature('diagnostics', single));
+  for (const samples of [0, -1, 11, 1.5, '', '3.5', null, true, [2]]) {
+    assert.throws(() => input({ samples }), /samples/);
+  }
+  assert.throws(() => input({ kind: 'traceroute', samples: 2 }), /samples/);
+});
+
+test('client timeout covers the longest sample or trace window, not the sum', () => {
+  const trace = { kind: 'traceroute', attempts: 3 };
+  assert.equal(clientTimeoutMS({ targets: [trace, { kind: 'tcp', samples: 8 }], timeout_ms: 5000 }), 55000);
+  assert.equal(clientTimeoutMS({ targets: [{ kind: 'dns', samples: 2 }, trace], timeout_ms: 5000 }), 30000);
+  assert.equal(clientTimeoutMS({ targets: [{ kind: 'https', samples: 10 }], timeout_ms: 30000 }), 315000);
+});
+
 test('client timeout is 15 seconds beyond the longest target and capped at 315 seconds', () => {
   assert.equal(clientTimeoutMS({ targets: [{ kind: 'dns' }], timeout_ms: 5000 }), 20000);
   assert.equal(clientTimeoutMS({ targets: [{ kind: 'traceroute' }], timeout_ms: 5000 }), 40000);

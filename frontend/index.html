@@ -52,10 +52,12 @@
         <div id="targets" class="targets"></div>
         <div class="actions">
           <button class="secondary" id="add-target" type="button">+ 검사 추가</button>
-          <label>제한 시간<input id="timeout" type="number" min="100" max="30000" value="5000"><span>ms</span></label>
+          <label><span id="samples-label">반복 횟수</span><input id="samples" type="number" min="1" max="10" value="1" required aria-describedby="samples-help"></label>
+          <label>제한 시간<input id="timeout" type="number" min="100" max="30000" value="5000" aria-describedby="samples-help"><span>ms</span></label>
           <button class="primary" id="run" type="submit">진단 시작 <span>→</span></button>
           <button class="secondary cancel-request" id="cancel-diagnostics" type="button" hidden>취소</button>
         </div>
+        <p id="samples-help"></p>
       </form>
     </section>
 

@@ -736,6 +736,11 @@ function canonicalDiagnosticsInput(raw) {
     const expected = numericInteger(target.expected_status ?? target.expectedStatus, 'expected_status', 0, 599, 0);
     const normalized = { kind, address, expected_status: expected };
     if (kind === 'traceroute') normalized.attempts = numericInteger(target.attempts, 'attempts', 1, 10, 5);
+    if (Object.hasOwn(target, 'samples')) {
+      if (kind === 'traceroute' || !['number', 'string'].includes(typeof target.samples)) throw new TypeError('invalid samples');
+      const samples = numericInteger(target.samples, 'samples', 1, MAX_SAMPLES);
+      if (samples > 1) normalized.samples = samples;
+    }
     return normalized;
   });
   const bearer = raw.bearer ?? raw.bearerToken ?? raw.token;
@@ -778,11 +783,11 @@ function clientTimeoutMS(payload) {
   const timeout = Math.min(30000, Math.max(100, numericInteger(payload?.timeout_ms ?? payload?.timeoutMS, 'timeout_ms', 0, Number.MAX_SAFE_INTEGER, 5000)));
   let longest = timeout;
   for (const target of Array.isArray(payload?.targets) ? payload.targets.slice(0, 20) : []) {
-    if (target?.kind !== 'traceroute') continue;
-    let attempts = Number(target.attempts ?? 5);
-    if (!Number.isInteger(attempts)) attempts = 5;
-    attempts = Math.min(10, Math.max(1, attempts));
-    longest = Math.max(longest, timeout * attempts);
+    const trace = target?.kind === 'traceroute';
+    const fallback = trace ? 5 : 1;
+    const count = Number((trace ? target.attempts : target?.samples) ?? fallback);
+    const repetitions = Number.isInteger(count) ? Math.min(trace ? 10 : MAX_SAMPLES, Math.max(1, count)) : fallback;
+    longest = Math.max(longest, timeout * repetitions);
   }
   return Math.min(315000, longest + 15000);
 }
@@ -1637,6 +1642,24 @@ function aggregateKeysForKind(kind, status, code) {
     keys.stage_timing = (value, fieldPath) => stageTimingBlock(value, fieldPath);
   }
   return keys;
+}
+
+// Presentation also accepts producer fixtures directly. Project only closed
+// labels and the same aggregate that the wire parser would admit for this kind.
+export function sampleSummary(result, index, requested) {
+  const path = `results[${index}]`;
+  const details = ownValue(result, 'details');
+  const present = details && Object.hasOwn(details, 'sample_stats');
+  if (!present && requested === undefined) return null;
+  const kind = enumValue(ownValue(result, 'kind'), KINDS, `${path}.kind`);
+  const status = enumValue(ownValue(result, 'status'), STATUSES, `${path}.status`);
+  if (kind === 'traceroute') throw schemaError(path, 'traceroute uses attempts, not samples');
+  if (requested !== undefined) integer(requested, `${path}.samples`, 2, MAX_SAMPLES);
+  const parse = aggregateKeysForKind(kind, status, ownValue(result, 'error_code')).sample_stats;
+  if (present && !parse) throw schemaError(path, 'unexpected sample statistics for this outcome');
+  const stats = present ? parse(ownValue(details, 'sample_stats'), `${path}.details.sample_stats`) : null;
+  return { number: index + 1, kind, status, requested, stats,
+    incomplete: requested !== undefined && requested !== stats?.count };
 }
 
 function aggregateOnlyDetailsForKind(details, kind, status, code) {
