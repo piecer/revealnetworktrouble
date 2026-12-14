@@ -571,6 +571,24 @@ func TestRunnerPanicAtCheckerDeadlineTimesOutBeforeTimerCallbackRuns(t *testing.
 	}
 }
 
+func TestSampleDeadlineKeepsMonotonicTimeUntilPublication(t *testing.T) {
+	terminal := &targetTerminal{parentCtx: context.Background(), supervisor: mustSupervisor(t, 1)}
+	deadline := time.Now().Add(time.Minute)
+	started, live := terminal.startSample(deadlineOnlyContext{deadline: deadline})
+	if !live {
+		t.Fatal("sample rejected before its deadline")
+	}
+	// Round(0) strips only the monotonic reading. Comparing with == here
+	// intentionally checks that reading, not just the wall-clock instant.
+	if deadline != deadline.Round(0) && started == started.Round(0) {
+		t.Error("sample admission dropped the monotonic clock used by the deadline")
+	}
+	result := executionResult(Target{Kind: KindTCP}, "timeout", started)
+	if result.StartedAt != started.UTC() {
+		t.Errorf("published sample start = %v, want %v", result.StartedAt, started.UTC())
+	}
+}
+
 func TestTargetTerminalCompletionDeadlineBoundaries(t *testing.T) {
 	boundary := time.Unix(1_700_000_000, 0)
 	tests := []struct {
