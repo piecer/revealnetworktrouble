@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -124,6 +125,63 @@ func TestHTTPSCheckerClassifiesAnyObservedTLSHandshakeFailureWithoutProse(t *tes
 	}
 }
 
+// Drive the two possible context errors only after callback entry. A wall-clock
+// deadline can expire during dial or TLS setup, before there is a callback to
+// release. TestTLSServiceCheckerPreservesHandshakeTimeout covers a real timer.
+type tlsCallbackContext struct{ context.Context }
+
+func (c tlsCallbackContext) Err() error { return context.Cause(c.Context) }
+
+func checkBlockedTLSCallback(t *testing.T, deadline bool, entered <-chan struct{}, release chan<- struct{}, check func(context.Context) Result) Result {
+	t.Helper()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	unblock := sync.OnceFunc(func() { close(release) })
+	done := make(chan struct{})
+	var result Result
+	const guard = 5 * time.Second
+	defer func() {
+		cancel(nil)
+		unblock()
+		select {
+		case <-done:
+		case <-time.After(guard):
+			t.Error("TLS checker did not stop during cleanup")
+		}
+	}()
+	go func() {
+		defer close(done)
+		result = check(tlsCallbackContext{ctx})
+	}()
+
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatalf("checker returned before TLS callback entry: %+v", result)
+	case <-time.After(guard):
+		t.Fatal("TLS callback was not entered")
+	}
+	if deadline {
+		cancel(context.DeadlineExceeded)
+	} else {
+		cancel(context.Canceled)
+	}
+	// Give a checker that returns on cancellation a chance to do so while
+	// the callback is still blocked. This interval never races TLS setup.
+	select {
+	case <-done:
+		t.Fatalf("checker relinquished ownership before TLS callback returned: %+v", result)
+	case <-time.After(10 * time.Millisecond):
+	}
+	unblock()
+	select {
+	case <-done:
+		return result
+	case <-time.After(guard):
+		t.Fatal("checker did not return after TLS callback release")
+		return Result{}
+	}
+}
+
 func TestHTTPSCheckerTLSDeadlineCancelContextWinsAndOwnershipRemainsUntilReturn(t *testing.T) {
 	for _, deadline := range []bool{false, true} {
 		name := "cancel"
@@ -135,38 +193,19 @@ func TestHTTPSCheckerTLSDeadlineCancelContextWinsAndOwnershipRemainsUntilReturn(
 			release := make(chan struct{})
 			client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				close(entered)
-				<-request.Context().Done()
 				<-release
+				if request.Context().Err() == nil {
+					t.Error("request context still active after TLS callback release")
+				}
 				trace := httptrace.ContextClientTrace(request.Context())
 				if trace != nil && trace.TLSHandshakeDone != nil {
 					trace.TLSHandshakeDone(tls.ConnectionState{}, errors.New("LATE_TLS_CANARY"))
 				}
 				return nil, errors.New("LATE_TLS_CANARY")
 			})}
-			var ctx context.Context
-			var cancel context.CancelFunc
-			if deadline {
-				ctx, cancel = context.WithTimeout(context.Background(), 10*time.Millisecond)
-			} else {
-				ctx, cancel = context.WithCancel(context.Background())
-			}
-			defer cancel()
-			results := make(chan Result, 1)
-			go func() {
-				results <- (HTTPSChecker{Client: client}).Check(ctx, Target{Kind: KindHTTPS, Address: "https://example.test"})
-			}()
-			<-entered
-			if !deadline {
-				cancel()
-			}
-			<-ctx.Done()
-			select {
-			case result := <-results:
-				t.Fatalf("checker relinquished ownership before RoundTrip returned: %+v", result)
-			default:
-			}
-			close(release)
-			result := <-results
+			result := checkBlockedTLSCallback(t, deadline, entered, release, func(ctx context.Context) Result {
+				return (HTTPSChecker{Client: client}).Check(ctx, Target{Kind: KindHTTPS, Address: "https://example.test"})
+			})
 			want := "cancelled"
 			if deadline {
 				want = "timeout"
@@ -199,32 +238,11 @@ func TestImplicitTLSServiceDeadlineCancelContextWinsAndOwnsHandshakeUntilReturn(
 						return errors.New("LATE_SERVICE_TLS_CANARY")
 					},
 				}
-				var ctx context.Context
-				var cancel context.CancelFunc
-				if deadline {
-					ctx, cancel = context.WithTimeout(context.Background(), 10*time.Millisecond)
-				} else {
-					ctx, cancel = context.WithCancel(context.Background())
-				}
-				defer cancel()
-				results := make(chan Result, 1)
-				go func() {
-					results <- (ServiceChecker{
+				result := checkBlockedTLSCallback(t, deadline, entered, release, func(ctx context.Context) Result {
+					return (ServiceChecker{
 						ServiceKind: kind, DefaultPort: 443, UseTLS: true, TLSConfig: config,
 					}).Check(ctx, Target{Kind: kind, Address: server.Listener.Addr().String()})
-				}()
-				<-entered
-				if !deadline {
-					cancel()
-				}
-				<-ctx.Done()
-				select {
-				case result := <-results:
-					t.Fatalf("checker relinquished ownership before verification callback returned: %+v", result)
-				default:
-				}
-				close(release)
-				result := <-results
+				})
 				want := "cancelled"
 				if deadline {
 					want = "timeout"
