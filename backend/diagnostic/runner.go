@@ -351,6 +351,16 @@ func (t *targetTerminal) cutoff() {
 	t.commit(Result{}, code)
 }
 
+// A skipped invocation is not a failed observation. Recheck the actual child
+// just before dispatch, including cancellation not yet propagated by AfterFunc.
+func (t *targetTerminal) startSample(ctx context.Context) (time.Time, bool) {
+	// UTC strips the monotonic reading. Keep it for deadline comparisons
+	// and elapsed time, and convert only the published timestamps to UTC.
+	started := time.Now()
+	return started, ctx.Err() == nil && t.parentCtx.Err() == nil &&
+		t.supervisor.ctx.Err() == nil && !deadlineReached(ctx, started)
+}
+
 func (t *targetTerminal) complete(result Result, checkCtx context.Context, completedAt time.Time) (indexedOutcome, bool) {
 	// Parent and supervisor cancellation take priority over deadlines. A
 	// checker-local deadline is terminal even though the report grace remains.
@@ -398,13 +408,13 @@ func (r *Runner) RunWithID(ctx context.Context, reportID string, req Request) (R
 	if req.TimeoutMS != 0 {
 		timeout = time.Duration(req.TimeoutMS) * time.Millisecond
 	}
-	started := time.Now().UTC()
+	started := time.Now()
 	if ctx.Err() != nil {
 		results := make([]Result, len(req.Targets))
 		for i, target := range req.Targets {
 			results[i] = executionResult(target, "cancelled", started)
 		}
-		report := Report{ID: reportID, StartedAt: started, Results: results}
+		report := Report{ID: reportID, StartedAt: started.UTC(), Results: results}
 		finalizeReport(r, req, &report)
 		return report, nil
 	}
@@ -433,7 +443,7 @@ func (r *Runner) RunWithID(ctx context.Context, reportID string, req Request) (R
 		results[outcome.index] = outcome.result
 	}
 
-	report := Report{ID: reportID, StartedAt: started, DurationMS: time.Since(started).Milliseconds(), Results: results}
+	report := Report{ID: reportID, StartedAt: started.UTC(), DurationMS: time.Since(started).Milliseconds(), Results: results}
 	finalizeReport(r, req, &report)
 	return report, nil
 }
@@ -454,7 +464,7 @@ func (r *Runner) runChecker(runCtx context.Context, timeout time.Duration, targe
 		// deadline. Admission sizes the report budget for this same product.
 		checkCtx, cancelCheck = context.WithTimeout(workerCtx, timeout*time.Duration(samples))
 	}
-	started := time.Now().UTC()
+	started := time.Now()
 	result := Result{}
 	completedAt := time.Time{}
 	completionCtx := checkCtx
@@ -464,7 +474,7 @@ func (r *Runner) runChecker(runCtx context.Context, timeout time.Duration, targe
 			completedAt = time.Now()
 		}
 		if recover() != nil {
-			result = Result{Kind: target.Kind, Status: StatusUnreachable, StartedAt: started, LatencyMS: time.Since(started).Milliseconds(), ErrorCode: "checker_panic", Message: "checker execution failed"}
+			result = Result{Kind: target.Kind, Status: StatusUnreachable, StartedAt: started.UTC(), LatencyMS: time.Since(started).Milliseconds(), ErrorCode: "checker_panic", Message: "checker execution failed"}
 		}
 		outcome, publish := terminal.complete(result, completionCtx, completedAt)
 		cancelSample()
@@ -486,12 +496,8 @@ func (r *Runner) runChecker(runCtx context.Context, timeout time.Duration, targe
 			}
 			// Recovery must see the active child before cleanup cancels it.
 			completionCtx = sampleCtx
-			sampleStarted := time.Now().UTC()
-			// A skipped invocation is not a failed observation. Recheck the
-			// actual child immediately before dispatch, including cancellation
-			// whose AfterFunc has not propagated to the worker yet.
-			if sampleCtx.Err() != nil || terminal.parentCtx.Err() != nil ||
-				r.supervisor.ctx.Err() != nil || deadlineReached(sampleCtx, sampleStarted) {
+			sampleStarted, live := terminal.startSample(sampleCtx)
+			if !live {
 				completedAt = sampleStarted
 				return executionResult(target, "timeout", started), false
 			}
@@ -538,7 +544,7 @@ func executionResult(target Target, code string, started time.Time) Result {
 	} else if code == "cancelled" {
 		message = "checker execution cancelled"
 	}
-	return Result{Kind: target.Kind, Address: target.Address, Status: StatusUnreachable, StartedAt: started, LatencyMS: time.Since(started).Milliseconds(), ErrorCode: code, Message: message}
+	return Result{Kind: target.Kind, Address: target.Address, Status: StatusUnreachable, StartedAt: started.UTC(), LatencyMS: time.Since(started).Milliseconds(), ErrorCode: code, Message: message}
 }
 
 func finalizeReport(r *Runner, req Request, report *Report) {
