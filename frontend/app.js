@@ -16,6 +16,21 @@ function langFor(doc) {
   return resolveLang(doc?.defaultView?.location?.search ?? '');
 }
 
+function localizeDiagnostics(doc, lang) {
+  doc.documentElement.lang = lang;
+  for (const view of doc.querySelectorAll('[data-view]:not([data-view="diagnostics"])')) view.lang = 'ko';
+  doc.querySelector('#fullscreen-status').lang = 'ko';
+  doc.querySelector('#topology-error').lang = lang;
+  const nav = doc.querySelector('.main-nav');
+  nav.setAttribute('aria-label', lexLabel('nav.title', lang));
+  for (const link of nav.querySelectorAll('[data-view-link]')) link.textContent = lexLabel(`nav.${link.dataset.viewLink}`, lang);
+  for (const element of doc.querySelectorAll('[data-ui]')) {
+    // Replace only the caption, never a nested form control or its current value.
+    const caption = [...element.childNodes].find(node => node.nodeType === 3 && node.data.trim());
+    if (caption) caption.data = lexLabel(`ui.${element.dataset.ui}`, lang);
+  }
+}
+
 const IP_LABEL_STORAGE_KEY = 'checknetwork.ip-labels.v1';
 const IP_LABEL_SAVE_FAILED = '라벨 저장에 실패했습니다. 기존 저장 데이터와 입력은 유지됩니다. 브라우저 저장 공간과 권한을 확인한 후 다시 시도해 주세요.';
 const IP_LABEL_PRESENTATION_FAILED = '라벨은 저장했지만 화면 갱신에 실패했습니다. 다른 화면으로 이동한 후 돌아오거나 새로고침해 주세요.';
@@ -156,8 +171,6 @@ const PURPOSE_UI = {
   topology: { workspace: '#topology-workspace', message: '#topology-state-message', form: '#topology-form', run: '#run-topology', cancel: '#cancel-topology', report: '#topology-report-section', error: '#topology-error', download: '#download-topology' }
 };
 const AUTH_PREFIX = 'checknetwork.bearer.v1:';
-const CREDENTIAL_FAILURE_MESSAGE = 'Credential 업데이트에 실패했습니다. 이전 credential은 변경되지 않았습니다.';
-const CREDENTIAL_RECONCILIATION_MESSAGE = 'Credential 상태를 확인할 수 없습니다. 인증 요청 전에 credential을 다시 적용하거나 삭제해 주세요.';
 
 export const PRESENTATION_SEMANTIC_KEYS = Object.freeze([
   'cause', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation', 'next_action'
@@ -522,7 +535,7 @@ function validatePresentationContract(report) {
 
 function semanticBlock(doc, key, text, tag = 'div') {
   const block = makeNode(doc, tag); block.dataset.semanticKey = key;
-  block.append(makeNode(doc, 'h5', lexLabel(key, langFor(doc))));
+  block.append(makeNode(doc, 'h4', lexLabel(key, langFor(doc))));
   // A null text means the block carries its own content (e.g. the visible
   // action checklist); rendering the sentence twice would duplicate it.
   if (text !== null) block.append(makeNode(doc, 'p', text));
@@ -553,7 +566,7 @@ const OVERALL_VERDICT_TEXT = Object.freeze({
 });
 const OBSERVATION_POINT = 'API server execution environment, not this browser or phone.';
 const CANCELLATION_MESSAGE = '요청이 취소되었습니다. 완료된 진단 결과가 아니며, 필요하면 다시 실행해 주세요.';
-const DIAGNOSTICS_PRESENTATION_LIMITED = '문서 요소 한도로 완전한 진단 페이지를 표시할 수 없습니다. 전체 판정 항목과 근거는 사람용 보고서 또는 원본 JSON으로 내려받을 수 있습니다.';
+
 const INTERPRETATION_GUIDE = 'Meaning: observed = measured facts; inferred = interpretation; unavailable = no observation established. Confidence describes evidence directness, not the likelihood of a cause. Result-status counts are independent of analysis findings; zero result-status issues does not mean zero warning findings.';
 const UNAVAILABLE_ANALYSIS_GUIDANCE = Object.freeze([
   ['evidence', 'supporting_evidence'],
@@ -564,24 +577,29 @@ function findingPanel(doc, index, detail) {
   const { presentation, facts, directness } = detail;
   const lang = langFor(doc);
   const panel = makeNode(doc, 'div', undefined, 'finding-panel'); panel.id = `finding-panel-${index}`;
-  const evidenceRegion = analysisSection(doc, 'evidence', lexLabel('supporting_evidence', lang));
-  const evidenceTitle = evidenceRegion.querySelector('h3'); evidenceTitle.id = `finding-evidence-title-${index}`;
-  const evidenceBlock = semanticBlock(doc, 'supporting_evidence', facts.length ? facts.join(' ') : lexLabel('evidence.empty', lang));
+  const evidenceRegion = semanticBlock(doc, 'supporting_evidence', facts.length ? null : lexLabel('evidence.empty', lang), 'section');
+  evidenceRegion.dataset.analysisSection = 'evidence';
+  const evidenceTitle = evidenceRegion.querySelector('h4'); evidenceTitle.id = `finding-evidence-title-${index}`;
   const scroll = makeNode(doc, 'div', undefined, 'evidence-scroll'); scroll.tabIndex = 0; scroll.setAttribute('aria-labelledby', evidenceTitle.id);
-  const table = makeNode(doc, 'table'); table.append(makeNode(doc, 'caption', `${lexLabel('supporting_evidence', lang)} [${findingLabel(presentation.key.replace('finding.', ''), lang)}]`));
+  const table = makeNode(doc, 'table'); table.append(makeNode(doc, 'caption', findingLabel(presentation.key.replace('finding.', ''), lang)));
   const head = makeNode(doc, 'thead'); const headRow = makeNode(doc, 'tr'); const th = makeNode(doc, 'th', lexLabel('evidence.safe_fact', lang)); th.scope = 'col'; headRow.append(th); head.append(headRow); table.append(head);
   const body = makeNode(doc, 'tbody');
   for (const fact of facts) { const row = makeNode(doc, 'tr'); row.append(makeNode(doc, 'td', fact)); body.append(row); }
-  table.append(body); scroll.append(table); evidenceBlock.append(scroll); evidenceRegion.append(evidenceBlock); panel.append(evidenceRegion);
+  table.append(body); scroll.append(table); evidenceRegion.append(scroll); panel.append(evidenceRegion);
   panel.append(semanticBlock(doc, 'expectation', presentation.expectation));
   panel.append(semanticBlock(doc, 'evidence_directness', directness));
   panel.append(semanticBlock(doc, 'coverage_limitation', presentation.limitation));
   return panel;
 }
 
+function setFindingExpanded(toggle, expanded) {
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.textContent = lexLabel(expanded ? 'toggle.hide_panel' : 'toggle.show_panel', langFor(toggle.ownerDocument));
+}
+
 function closeFindingPanel(state) {
   if (!state?.panel) return;
-  state.openToggle?.setAttribute('aria-expanded', 'false');
+  setFindingExpanded(state.openToggle, false);
   state.panel.remove();
   state.panel = null; state.openToggle = null;
 }
@@ -599,8 +617,8 @@ function findingCard(doc, index, detail, checked = false) {
   const actionLabel = makeNode(doc, 'label', presentation.action); actionLabel.htmlFor = checkbox.id;
   li.append(checkbox, actionLabel); list.append(li); actionBlock.append(list);
   article.append(semanticBlock(doc, 'cause', presentation.cause), actionBlock);
-  const toggle = makeNode(doc, 'button', lexLabel('toggle.show_panel', langFor(doc)), 'finding-toggle');
-  toggle.type = 'button'; toggle.setAttribute('aria-expanded', 'false'); toggle.dataset.findingIndex = String(index);
+  const toggle = makeNode(doc, 'button', undefined, 'finding-toggle');
+  toggle.type = 'button'; setFindingExpanded(toggle, false); toggle.dataset.findingIndex = String(index);
   toggle.setAttribute('aria-controls', `finding-panel-${index}`);
   article.append(toggle);
   return article;
@@ -722,7 +740,7 @@ function toggleFindingPanel(root, toggle) {
   if (!ownsFindingToggle(root, state, toggle)) return;
   closeFindingPanel(state);
   toggle.closest('article').append(panel);
-  toggle.setAttribute('aria-expanded', 'true');
+  setFindingExpanded(toggle, true);
   state.panel = panel; state.openToggle = toggle;
 }
 
@@ -746,13 +764,32 @@ function sampleText({ number, kind, status, requested, stats, incomplete }, lang
   return [`${check} · ${rate}`, `${request}${counts} · ${lexLabel('samples.final', lang)}: ${lexLabel(`outcome.${status}`, lang)}`, timing];
 }
 
+function sampleWarning(rows, lang) {
+  // A missing aggregate is not an observed failure. Count runs, not targets.
+  let count = 0, failures = 0;
+  for (const { stats } of rows) {
+    if (!stats) continue;
+    count += stats.count;
+    failures += stats.failures;
+  }
+  const warnings = [];
+  if (failures) warnings.push(lexLabel('samples.failed', lang).replace('{count}', count).replace('{failed}', failures));
+  if (rows.some(row => row.incomplete)) warnings.push(lexLabel('samples.partial', lang));
+  return warnings.join(' · ');
+}
+
 function sampleSection(doc, rows, lang) {
   const section = analysisSection(doc, 'samples', lexLabel('samples.title', lang));
   const list = makeNode(doc, 'ul');
   for (const row of rows) {
     const [title, ...details] = sampleText(row, lang);
     const item = makeNode(doc, 'li');
-    item.append(makeNode(doc, 'strong', title, row.incomplete || row.stats?.failures ? 'degraded' : 'healthy'));
+    const heading = makeNode(doc, 'strong', title, row.incomplete || row.stats?.failures ? 'degraded' : 'healthy');
+    if (row.stats) {
+      heading.classList.add('sample-rate');
+      heading.style.setProperty('--success-rate', `${row.stats.success_rate}%`);
+    }
+    item.append(heading);
     for (const detail of details) item.append(makeNode(doc, 'span', detail));
     list.append(item);
   }
@@ -820,8 +857,8 @@ function renderSafeResults(doc, report, samples, targets = {}) {
   const summary = targets.summary || doc.querySelector('#summary'); summary.replaceChildren();
   const lang = langFor(doc);
   // Keep the full observation-scope qualifier in the selected display language.
-  const warning = samples.some(row => row.stats?.failures) ? 'samples.failed' : samples.some(row => row.incomplete) ? 'samples.partial' : '';
-  summary.append(makeNode(doc, 'p', lexLabel(warning || `status.${report.status}`, lang), warning ? 'status-line degraded' : 'status-line'));
+  const warning = sampleWarning(samples, lang);
+  summary.append(makeNode(doc, 'p', warning || lexLabel(`status.${report.status}`, lang), `status-line ${warning ? 'degraded' : report.status}`));
   const status = makeNode(doc, 'div', undefined, `status ${report.status}`);
   const scope = samples.length ? `${lexLabel('samples.scope', lang)} ` : '';
   status.append(makeNode(doc, 'span'), doc.createTextNode(scope + (lang === 'ko' ? lexLabel(`summary.status.${report.status}`, lang) : OVERALL_STATUS_TEXT[report.status])));
@@ -928,11 +965,10 @@ export function presentReport(document, report, { isCurrent = () => true, focusR
 
 const APP_VIEW_NAMES = new Set(['diagnostics', 'topology', 'geo-map', 'ip-labels', 'common-prefix']);
 
-function oversizedResponseError() {
-  return { kind: 'invalid-response', code: 'response_too_large', message: '서버 응답이 허용된 크기를 초과했습니다.', retryable: false };
-}
-
-async function readResponseText(response, maxBytes = SCHEMA_LIMITS.responseBytes) {
+async function readResponseText(response, lang, maxBytes = SCHEMA_LIMITS.responseBytes) {
+  function oversizedResponseError() {
+    return { kind: 'invalid-response', code: 'response_too_large', message: lexLabel('request.response_too_large', lang), retryable: false };
+  }
   const declared = Number(response?.headers?.get?.('Content-Length'));
   if (Number.isFinite(declared) && declared > maxBytes) throw oversizedResponseError();
   if (response?.body?.getReader) {
@@ -985,10 +1021,12 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     return remove;
   };
   const targetsEl = doc.querySelector('#targets');
+  const lang = langFor(doc);
+  localizeDiagnostics(doc, lang);
   const addTargetButton = doc.querySelector('#add-target');
   const samplesField = doc.querySelector('#samples');
   samplesField.max = String(AGGREGATE_LIMITS.samples);
-  doc.querySelector('#samples-label').textContent = lexLabel('samples.label', langFor(doc));
+  doc.querySelector('#samples-label').textContent = lexLabel('samples.label', lang);
   const targetRowDisposers = new WeakMap();
   let protectTargets = targetsEl.children.length > 0; // Retained rows may contain edits.
   let currentDiagnostics;
@@ -1025,14 +1063,14 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
 
   function refreshTargetRows() {
     const count = targetsEl.children.length;
-    doc.querySelector('#target-count').textContent = `검사 ${count} / ${MAX_TARGETS}`;
+    doc.querySelector('#target-count').textContent = `${lexLabel('metric.checks', lang)} ${count} / ${MAX_TARGETS}`;
     [...targetsEl.children].forEach((row, offset) => {
       const number = offset + 1;
-      row.querySelector('select').setAttribute('aria-label', `${number}번째 검사 종류`);
-      row.querySelector('input:not(.expected)').setAttribute('aria-label', `${number}번째 검사 주소`);
-      row.querySelector('.expected').setAttribute('aria-label', `${number}번째 기대 HTTP 상태`);
+      row.querySelector('select').setAttribute('aria-label', lang === 'ko' ? `${number}번째 검사 종류` : `Check ${number} type`);
+      row.querySelector('input:not(.expected)').setAttribute('aria-label', lang === 'ko' ? `${number}번째 검사 주소` : `Check ${number} address`);
+      row.querySelector('.expected').setAttribute('aria-label', lang === 'ko' ? `${number}번째 기대 HTTP 상태` : `Check ${number} expected HTTP status`);
       const remove = row.querySelector('.icon-button');
-      remove.setAttribute('aria-label', `${number}번째 검사 삭제`);
+      remove.setAttribute('aria-label', lang === 'ko' ? `${number}번째 검사 삭제` : `Remove check ${number}`);
       remove.disabled = count === 1;
     });
     addTargetButton.disabled = count >= MAX_TARGETS;
@@ -1050,6 +1088,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     const input = row.querySelector('input:not(.expected)');
     const expected = row.querySelector('.expected');
     const removeButton = row.querySelector('.icon-button');
+    row.querySelector('.expected-field').firstChild.data = lexLabel('ui.expected', lang);
+    select.querySelector('[value="submission"]').textContent = lexLabel('ui.submission', lang);
     const sync = () => {
       input.placeholder = placeholders[select.value];
       expected.hidden = !['http', 'https'].includes(select.value);
@@ -1067,7 +1107,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         refreshTargetRows();
         protectTargets = true;
         invalidate('diagnostics');
-        announceTargets(`검사 ${targetsEl.children.length}개.`);
+        const count = targetsEl.children.length;
+        announceTargets(lang === 'ko' ? `검사 ${count}개.` : `${count} ${count === 1 ? 'check' : 'checks'}.`);
         const survivors = [...targetsEl.children];
         const next = survivors[Math.min(index, survivors.length - 1)];
         next.querySelector(survivors.length === 1 ? 'input' : '.icon-button').focus();
@@ -1109,15 +1150,15 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   function addTarget(kind = 'dns', address = '', { announce = true } = {}) {
     if (targetsEl.children.length >= MAX_TARGETS) {
       refreshTargetRows();
-      if (announce) announceTargets(`검사는 최대 ${MAX_TARGETS}개까지 추가할 수 있습니다.`);
+      if (announce) announceTargets(lang === 'ko' ? `검사는 최대 ${MAX_TARGETS}개까지 추가할 수 있습니다.` : `Up to ${MAX_TARGETS} checks allowed.`);
       return false;
     }
     const row = createTargetRow(kind, address);
     if (!installTargetRows([row])) {
-      if (announce) announceTargets('문서 요소 한도로 검사를 추가할 수 없습니다.');
+      if (announce) announceTargets(lang === 'ko' ? '문서 요소 한도로 검사를 추가할 수 없습니다.' : 'Cannot add a check: document element limit reached.');
       return false;
     }
-    if (announce) announceTargets(`검사 ${targetsEl.children.length}개. 최대 ${MAX_TARGETS}개입니다.`);
+    if (announce) announceTargets(lang === 'ko' ? `검사 ${targetsEl.children.length}개. 최대 ${MAX_TARGETS}개입니다.` : `${targetsEl.children.length} checks. Maximum ${MAX_TARGETS}.`);
     if (addTargetButton.disabled && doc.activeElement === addTargetButton) row.querySelector('.icon-button').focus();
     return true;
   }
@@ -1830,24 +1871,31 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     const renderStateName = purpose === 'diagnostics' && lane.phase === 'ready' && diagnosticsRenderLimited ? 'render-limited'
       : purpose === 'topology' && ['render-error', 'render-limited', 'render-empty'].includes(renderPhase) ? renderPhase : lane.phase;
     elements.workspace.dataset.state = renderStateName; elements.workspace.setAttribute('aria-busy', String(loading || rendering)); elements.cancel.hidden = !loading; elements.run.disabled = loading; elements.download.disabled = lane.phase !== 'ready';
-    if (purpose === 'diagnostics') doc.querySelector('#download-human').disabled = lane.phase !== 'ready';
+    if (purpose === 'diagnostics') {
+      doc.querySelector('#download-human').disabled = lane.phase !== 'ready';
+      elements.run.firstChild.data = lexLabel(loading ? 'ui.running' : 'ui.run', lang);
+      elements.message.textContent = lexLabel(`diagnostics.${renderStateName}`, lang);
+      return;
+    }
     elements.message.textContent = rendering
       ? '네트워크 응답 완료 · 화면을 표시하는 중입니다.'
       : renderStateName === 'render-error' ? '네트워크 응답은 완료했지만 화면 표시 중 오류가 발생했습니다. 원시 JSON 다운로드는 사용할 수 있습니다.'
-        : renderStateName === 'render-limited' ? (purpose === 'diagnostics' ? DIAGNOSTICS_PRESENTATION_LIMITED : '문서 요소 한도로 토폴로지를 표시할 수 없습니다. 원시 JSON 다운로드는 사용할 수 있습니다.')
+        : renderStateName === 'render-limited' ? '문서 요소 한도로 토폴로지를 표시할 수 없습니다. 원시 JSON 다운로드는 사용할 수 있습니다.'
           : renderStateName === 'render-empty' ? renderEmptyMessage
-            : { idle: '입력을 확인하고 실행해 주세요.', loading: purpose === 'diagnostics' ? '진단 중입니다.' : '경로 분석 중입니다.', ready: purpose === 'topology' ? '네트워크 응답과 화면 표시가 완료되었습니다.' : '분석이 완료되었습니다.', error: '요청을 완료하지 못했습니다.', cancelled: CANCELLATION_MESSAGE }[lane.phase];
+            : { idle: '입력을 확인하고 실행해 주세요.', loading: '경로 분석 중입니다.', ready: '네트워크 응답과 화면 표시가 완료되었습니다.', error: '요청을 완료하지 못했습니다.', cancelled: CANCELLATION_MESSAGE }[lane.phase];
   }
   function publishError(purpose, error, { focus = true } = {}) {
     const normalized = normalizeRequestError(error); const alert = doc.querySelector('#request-alert');
     const retrySeconds = normalized.retryable && Number.isFinite(normalized.retryAt)
       ? Math.min(3600, Math.max(0, Math.ceil((normalized.retryAt - clock()) / 1000))) : 0;
-    const action = normalized.code === 'unauthorized' ? 'API 주소와 인증 설정을 확인한 뒤 다시 실행해 주세요.'
-      : retrySeconds > 0 ? `${retrySeconds}초 뒤 API 연결 상태를 확인하고 다시 실행해 주세요.`
-        : normalized.retryable ? 'API 연결 상태를 확인한 뒤 다시 실행해 주세요.'
-          : '입력과 API 설정·지원 버전을 확인한 뒤 수정해 주세요.';
-    const message = `${normalized.message} 다음 행동: ${action}`;
-    ui(purpose).error.textContent = message; ui(purpose).error.hidden = false; alert.dataset.purpose = purpose; alert.textContent = `${purpose === 'diagnostics' ? '진단' : '경로 분석'} 실패: ${message}`; alert.hidden = false; doc.querySelector('#request-live').textContent = '';
+    const actionKey = normalized.code === 'unauthorized' ? 'request.auth'
+      : retrySeconds > 0 ? 'request.wait' : normalized.retryable ? 'request.retry' : 'request.check';
+    const delay = lang === 'ko' ? `${retrySeconds}초` : `${retrySeconds} ${retrySeconds === 1 ? 'second' : 'seconds'}`;
+    const action = lexLabel(actionKey, lang).replace('{delay}', delay);
+    const message = `${normalized.message}\n${lexLabel('request.next', lang)}: ${action}`;
+    ui(purpose).error.textContent = message; ui(purpose).error.hidden = false;
+    alert.dataset.purpose = purpose; alert.textContent = `${lexLabel(`request.${purpose}`, lang)}: ${message}`;
+    alert.hidden = false; doc.querySelector('#request-live').textContent = '';
     if (!focus) return;
     if (normalized.code === 'unauthorized') { doc.querySelector('#connection-settings').open = true; doc.querySelector('#bearer-token').focus(); } else alert.focus();
   }
@@ -1887,7 +1935,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         } finally {
           active.delete(purpose);
           try { lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_FINALIZED', ownerId: request.ownerId, inputSignature: request.signature }); }
-          finally { clearPurpose(purpose); renderState(purpose); doc.querySelector('#request-live').textContent = CANCELLATION_MESSAGE; if (reason === 'user') ui(purpose).run.focus(); }
+          finally { clearPurpose(purpose); renderState(purpose); doc.querySelector('#request-live').textContent = lexLabel('diagnostics.cancelled', lang); if (reason === 'user') ui(purpose).run.focus(); }
         }
       }
     }
@@ -1907,10 +1955,11 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       : { targets: input.addresses.map(address => ({ kind: 'traceroute', address, attempts: input.attempts })), timeout_ms: input.timeout_ms, topology_mode: 'compact' };
     const startedAt = clock(); const total = clientTimeoutMS(payload);
     const request = { ownerId, signature, apiBaseURL: input.apiBaseURL, controller, reason: null, timer: null }; active.set(purpose, request); laneBases.set(purpose, input.apiBaseURL);
-    lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_STARTED', ownerId, inputSignature: signature, startedAt }); renderState(purpose); doc.querySelector('#request-live').textContent = purpose === 'diagnostics' ? '진단을 시작했습니다.' : '경로 분석을 시작했습니다.';
+    lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_STARTED', ownerId, inputSignature: signature, startedAt }); renderState(purpose);
+    doc.querySelector('#request-live').textContent = lexLabel(`${purpose}.started`, lang);
     try {
       if (input.authEnabled && credentialIndeterminate.has(input.apiBaseURL)) {
-        throw { kind: 'http', code: 'credential_indeterminate', message: CREDENTIAL_RECONCILIATION_MESSAGE, retryable: false };
+        throw { kind: 'http', code: 'credential_indeterminate', message: lexLabel('credential.unknown', lang), retryable: false };
       }
       const remaining = Math.max(0, total - Math.max(0, clock() - startedAt));
       if (remaining === 0) {
@@ -1919,9 +1968,9 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       }
       request.timer = setTimer(() => { if (active.get(purpose) === request) { request.reason = 'timeout'; controller.abort('timeout'); } }, remaining);
       const headers = { 'Content-Type': 'application/json' }; const token = input.authEnabled ? tokenFor(input.apiBaseURL) : '';
-      if (token) { const url = new URL(input.apiBaseURL); if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname)) throw { kind: 'http', code: 'insecure_auth', message: 'Bearer credential은 HTTPS API에만 전송할 수 있습니다.', retryable: false }; headers.Authorization = `Bearer ${token}`; }
+      if (token) { const url = new URL(input.apiBaseURL); if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname)) throw { kind: 'http', code: 'insecure_auth', message: lexLabel('credential.insecure', lang), retryable: false }; headers.Authorization = `Bearer ${token}`; }
       const response = await fetchImpl(`${input.apiBaseURL}/api/v1/reports?geo_details=1`, { method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal });
-      const body = await readResponseText(response); const parsed = parseResponse(response, body, clock()); if (!parsed.ok) throw parsed.error;
+      const body = await readResponseText(response, lang); const parsed = parseResponse(response, body, clock()); if (!parsed.ok) throw parsed.error;
       let report;
       try { report = sanitizeCredentialReflection(parsed.report, token); }
       catch { throw { kind: 'invalid-response', code: 'credential_reflection', message: 'The server response reflected an authorization credential.', retryable: false }; }
@@ -1944,7 +1993,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         ui(purpose).report.hidden = false;
         startActiveTopologyRender();
       }
-      clearRequestAlert(purpose); doc.querySelector('#request-live').textContent = purpose === 'topology' ? '네트워크 응답을 받았습니다.' : diagnosticsRenderLimited ? DIAGNOSTICS_PRESENTATION_LIMITED : '분석이 완료되었습니다.'; renderState(purpose);
+      clearRequestAlert(purpose); renderState(purpose);
+      doc.querySelector('#request-live').textContent = purpose === 'topology' ? lexLabel('topology.received', lang) : ui(purpose).message.textContent;
       // Align after the cancel button leaves the layout, not while loading.
       if (purpose === 'diagnostics' && activeView === purpose && doc.activeElement === doc.querySelector('#analysis-title')) {
         doc.querySelector('#report-section').scrollIntoView?.({ block: 'start' });
@@ -1973,16 +2023,17 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       apiBaseURL = canonicalDiagnosticsInput({ apiBaseURL: doc.querySelector('#api-base-url').value, targets: [{ kind: 'dns', address: 'credential.invalid' }], timeout_ms: 5000 }).apiBaseURL;
     } catch (error) { publishError('diagnostics', { kind: 'http', code: 'invalid_input', message: error.message }); return; }
     const tokenInput = doc.querySelector('#bearer-token');
+    const feedback = key => { doc.querySelector('#credential-status').textContent = lexLabel(key, lang); };
     const token = tokenInput.value.trim();
     if (!clear && !token) {
-      doc.querySelector('#credential-status').textContent = 'Credential을 입력하거나 삭제 버튼을 사용해 주세요.';
+      feedback('credential.empty');
       tokenInput.focus();
       return;
     }
     let previous;
     try { previous = win.sessionStorage.getItem(authKey(apiBaseURL)); }
     catch {
-      doc.querySelector('#credential-status').textContent = CREDENTIAL_FAILURE_MESSAGE;
+      feedback('credential.failed');
       tokenInput.focus();
       return;
     }
@@ -1990,7 +2041,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       if (clear) win.sessionStorage.removeItem(authKey(apiBaseURL));
       else win.sessionStorage.setItem(authKey(apiBaseURL), token);
     } catch {
-      doc.querySelector('#credential-status').textContent = CREDENTIAL_FAILURE_MESSAGE;
+      feedback('credential.failed');
       tokenInput.focus();
       return;
     }
@@ -2007,19 +2058,21 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       try { rollback = win.sessionStorage.getItem(authKey(apiBaseURL)); rollbackRead = true; }
       catch { /* The final state cannot be established. */ }
       if (!rollbackMutationFailed && rollbackRead && rollback === previous) {
-        doc.querySelector('#credential-status').textContent = CREDENTIAL_FAILURE_MESSAGE;
+        feedback('credential.failed');
         tokenInput.focus();
         return;
       }
       credentialIndeterminate.add(apiBaseURL);
       revisions.set(apiBaseURL, authRevision(apiBaseURL) + 1);
-      doc.querySelector('#credential-status').textContent = CREDENTIAL_RECONCILIATION_MESSAGE;
+      feedback('credential.unknown');
       tokenInput.focus();
       invalidateCredentialBase(apiBaseURL);
       return;
     }
     credentialIndeterminate.delete(apiBaseURL);
-    tokenInput.value = ''; revisions.set(apiBaseURL, authRevision(apiBaseURL) + 1); doc.querySelector('#credential-status').textContent = clear ? '현재 API credential을 삭제했습니다.' : '이 탭에 credential이 설정되었습니다.'; invalidateCredentialBase(apiBaseURL);
+    tokenInput.value = ''; revisions.set(apiBaseURL, authRevision(apiBaseURL) + 1);
+    feedback(clear ? 'credential.cleared' : 'credential.applied');
+    invalidateCredentialBase(apiBaseURL);
   }
   try {
     for (const purpose of ['diagnostics', 'topology']) { listen(ui(purpose).form, 'submit', event => { event.preventDefault(); start(purpose); }); listen(ui(purpose).cancel, 'click', () => cancel(purpose)); renderState(purpose); }
@@ -2097,7 +2150,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       if (!ownsFindingState(analysisRoot, state)) return;
       if (error instanceof PresentationCapacityError) {
         showLimitedDiagnosticsPresentation(); renderState('diagnostics');
-        doc.querySelector('#request-live').textContent = DIAGNOSTICS_PRESENTATION_LIMITED;
+        doc.querySelector('#request-live').textContent = lexLabel('diagnostics.render-limited', lang);
         doc.querySelector('#analysis-title').focus();
       } else {
         invalidate('diagnostics'); publishError('diagnostics', error);

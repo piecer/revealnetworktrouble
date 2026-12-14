@@ -17,22 +17,21 @@
     </nav>
     <header class="product-header">
       <p class="eyebrow">CHECKNETWORK</p>
-      <h1>네트워크 진단</h1>
-      <p class="lead">통합 진단과 경로 추적은 브라우저가 아닌 API 서버에서 실행됩니다.</p>
+      <h1 data-ui="title">네트워크 진단</h1>
+      <p class="lead" data-ui="lead">진단과 경로 추적은 브라우저가 아닌 API 서버에서 실행됩니다.</p>
+      <details id="connection-settings" class="connection-settings">
+        <summary data-ui="connection">API 연결 설정</summary>
+        <div class="connection-grid">
+          <label for="api-base-url" data-ui="api">API 주소</label>
+          <input id="api-base-url" type="url" value="http://localhost:9090" inputmode="url">
+          <label class="auth-toggle" data-ui="auth"><input id="public-auth-enabled" type="checkbox"> 공개 API Bearer 인증 사용</label>
+          <label for="bearer-token" data-ui="credential">Bearer 인증 정보</label>
+          <input id="bearer-token" type="password" autocomplete="new-password" spellcheck="false">
+          <div class="connection-actions"><button id="apply-bearer" type="button" class="secondary" data-ui="apply">현재 탭에 적용</button><button id="clear-bearer" type="button" class="secondary" data-ui="clear">인증 정보 삭제</button></div>
+          <p id="credential-status" role="status" aria-live="polite"></p>
+        </div>
+      </details>
     </header>
-
-    <details id="connection-settings" class="connection-settings">
-      <summary>API 연결 설정</summary>
-      <div class="connection-grid">
-        <label for="api-base-url">API 주소</label>
-        <input id="api-base-url" type="url" value="http://localhost:9090" inputmode="url">
-        <label class="auth-toggle"><input id="public-auth-enabled" type="checkbox"> 공개 API Bearer 인증 사용</label>
-        <label for="bearer-token">Bearer credential</label>
-        <input id="bearer-token" type="password" autocomplete="new-password" spellcheck="false">
-        <div class="connection-actions"><button id="apply-bearer" type="button" class="secondary">현재 탭에 적용</button><button id="clear-bearer" type="button" class="secondary">credential 삭제</button></div>
-        <p id="credential-status" role="status" aria-live="polite"></p>
-      </div>
-    </details>
     <p id="request-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="request-alert" class="request-alert" tabindex="-1" role="alert" aria-live="assertive" aria-atomic="true" hidden></p>
     <p id="fullscreen-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -40,7 +39,7 @@
     <div id="diagnostics-view" class="app-view" data-view="diagnostics">
     <section class="panel" aria-labelledby="setup-title">
       <div class="section-head setup-head">
-        <div><p class="step">01 / SETUP</p><h2 id="setup-title">검사 설정</h2></div>
+        <div><p class="step">01</p><h2 id="setup-title" data-ui="setup">검사 설정</h2></div>
         <span id="target-count"></span>
       </div>
       <section id="symptom-presets" class="symptom-presets" role="group">
@@ -51,26 +50,26 @@
       <form id="check-form">
         <div id="targets" class="targets"></div>
         <div class="actions">
-          <button class="secondary" id="add-target" type="button">+ 검사 추가</button>
+          <button class="secondary" id="add-target" type="button" data-ui="add">+ 검사 추가</button>
           <label><span id="samples-label">반복 횟수</span><input id="samples" type="number" min="1" max="10" value="1" required aria-describedby="samples-help"></label>
-          <label>제한 시간<input id="timeout" type="number" min="100" max="30000" value="5000" aria-describedby="samples-help"><span>ms</span></label>
-          <button class="primary" id="run" type="submit">진단 시작 <span>→</span></button>
-          <button class="secondary cancel-request" id="cancel-diagnostics" type="button" hidden>취소</button>
+          <label data-ui="timeout">제한 시간<input id="timeout" type="number" min="100" max="30000" value="5000" aria-describedby="samples-help"><span>ms</span></label>
+          <button class="primary" id="run" type="submit">진단 시작 <span aria-hidden="true">→</span></button>
+          <button class="secondary cancel-request" id="cancel-diagnostics" type="button" data-ui="cancel" hidden>취소</button>
         </div>
         <p id="samples-help"></p>
       </form>
     </section>
 
     <section id="diagnostics-workspace" class="panel diagnostic-workspace" data-state="idle" aria-labelledby="workspace-title" aria-busy="false">
-      <div class="workspace-status"><p class="step">02 / ANALYSIS</p><h2 id="workspace-title">분석 워크스페이스</h2><p id="diagnostics-state-message">진단을 실행하면 분석이 표시됩니다.</p></div>
+      <div class="workspace-status"><p class="step">02</p><h2 id="workspace-title" data-ui="analysis">결과 분석</h2><p id="diagnostics-state-message">진단을 실행하면 분석이 표시됩니다.</p></div>
     <section id="report-section" class="report-panel" hidden>
       <div class="section-head">
-        <div><h2 id="analysis-title" tabindex="-1">진단 결과</h2></div>
-        <div class="report-actions"><button class="secondary" id="download-human" type="button" disabled>사람용 보고서</button><button class="secondary" id="download" type="button" disabled>원본 JSON</button></div>
+        <div><h2 id="analysis-title" tabindex="-1" data-ui="results">진단 결과</h2></div>
+        <div class="report-actions"><button class="secondary" id="download-human" type="button" data-ui="report" disabled>보고서 저장</button><button class="secondary" id="download" type="button" data-ui="json" disabled>원본 JSON</button></div>
       </div>
       <div id="summary" class="summary"></div>
       <section id="analysis-report" aria-labelledby="analysis-title" hidden></section>
-      <details class="secondary-results"><summary>원시 측정 카드</summary><div id="results" class="results"></div></details>
+      <details class="secondary-results"><summary data-ui="measurements">검사별 측정 결과</summary><div id="results" class="results"></div></details>
     </section>
     </section>
     <p id="error" class="error" hidden></p>
