@@ -33,9 +33,9 @@ async function checkResultArrival(page) {
   assert.ok(arrival.titleTop >= 0 && arrival.verdictBottom <= arrival.height, `result must arrive in view: ${JSON.stringify(arrival)}`);
 }
 
-async function checkSetupLayout(page, width) {
+async function checkSetupLayout(page, width, lang) {
   const original = page.viewportSize();
-  for (const size of width === 375 ? [320, 375] : [768, 1366]) {
+  for (const size of width === 375 ? [320, 375, 390, 480] : [621, 768, 900, 1366]) {
     await page.setViewportSize({ width: size, height: 768 });
     const layout = await page.evaluate(() => {
       const nav = document.querySelector('.main-nav');
@@ -53,18 +53,38 @@ async function checkSetupLayout(page, width) {
         runBottom: document.querySelector('#run').getBoundingClientRect().bottom,
         checksFit: rows.every(row => {
           const kind = row.querySelector('select'), address = row.querySelector('input');
-          return fits(kind, kind.selectedOptions[0].text, 18) && fits(address, address.value) && row.scrollWidth <= row.clientWidth;
+          const status = row.querySelector('.expected');
+          return [...kind.options].every(option => fits(kind, option.text, 18)) && fits(address, address.value)
+            && (status.hidden || fits(status, '599', 18)) && row.scrollWidth <= row.clientWidth;
         }),
         removeEdges: rows.map(row => row.querySelector('button').getBoundingClientRect().right),
         expectation: document.querySelector('.expected:not([hidden])').labels[0]?.innerText,
-        presetFits: document.querySelector('#symptom-presets').scrollWidth <= document.querySelector('#symptom-presets').clientWidth
+        presetFits: fits(document.querySelector('#preset-host'), 'example.com') &&
+          document.querySelector('#symptom-presets').scrollWidth <= document.querySelector('#symptom-presets').clientWidth,
+        settingsFit: document.querySelector('.product-header').scrollWidth <= document.querySelector('.product-header').clientWidth
       };
     });
     const evidence = `${size}: ${JSON.stringify(layout)}`;
-    assert.ok(layout.navFits && layout.presetFits && layout.checksFit && layout.repeatFits, evidence);
+    assert.ok(layout.navFits && layout.settingsFit && layout.presetFits && layout.checksFit && layout.repeatFits, evidence);
     assert.equal(new Set(layout.removeEdges).size, 1, evidence);
-    assert.match(layout.expectation, /기대 상태/, evidence);
+    assert.match(layout.expectation, lang === 'ko' ? /기대 상태/ : /Expect/, evidence);
+    if (size === 375) assert.ok(layout.runBottom <= 1080, `default form must fit within two short phone screens: ${evidence}`);
     if (size >= 768) assert.ok(layout.runBottom <= 768, evidence);
+  }
+  if (width === 375) {
+    await page.locator('#connection-settings summary').click();
+    await page.locator('#apply-bearer').click(); // Empty draft: exercise feedback without storing a credential.
+    for (const size of [320, 375, 621]) {
+      await page.setViewportSize({ width: size, height: 768 });
+      const settings = await page.locator('.connection-grid').evaluate(grid => {
+        const css = getComputedStyle(grid);
+        const available = grid.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+        const fields = [...grid.querySelectorAll('#api-base-url, #bearer-token, #credential-status')];
+        return fields.every(field => field.offsetWidth >= available - 1) && grid.scrollWidth <= grid.clientWidth;
+      });
+      assert.ok(settings, `open settings must use the full mobile column at ${size}/${lang}`);
+    }
+    await page.locator('#connection-settings summary').click();
   }
   await page.setViewportSize(original);
 }
@@ -136,7 +156,13 @@ async function startAPI(mode = 'trusted-local') {
       assert.equal(await page.locator('#api-base-url').getAttribute('readonly'), '');
       await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.dataset.viewLink), 'diagnostics');
-      await checkSetupLayout(page, width);
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.viewLink), 'topology');
+      await page.locator('#connection-settings summary').focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await page.locator('#preset-host').evaluate(input => input === document.activeElement && parseFloat(getComputedStyle(input).outlineWidth) >= 2),
+        'keyboard focus on the first editable field needs a visible outline');
+      await checkSetupLayout(page, width, 'ko');
       while (await page.locator('#targets .target-row').count() > 1) await page.locator('#targets .target-row').last().locator('button').click();
       const row = page.locator('#targets .target-row').first();
       await row.locator('select').selectOption('tcp');
@@ -178,6 +204,8 @@ async function startAPI(mode = 'trusted-local') {
       for (const lang of ['ko', 'en']) {
         await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
         await page.goto(`${base}/?lang=${lang}`);
+        assert.equal(await page.locator('html').getAttribute('lang'), lang);
+        if (lang === 'en') await checkSetupLayout(page, width, lang);
         const previousRequests = requests.length;
         const host = page.locator('#preset-host');
         await host.fill('127.0.0.1');
@@ -271,9 +299,17 @@ async function startAPI(mode = 'trusted-local') {
         assert.ok(await samples.evaluate(field => field.validity.rangeOverflow && field === document.activeElement));
         assert.equal(requests.filter(url => url === endpoint).length, before);
         const repeated = page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'POST');
+        // Capture the real pending layout synchronously, even on a fast loopback response.
+        await page.locator('#check-form').evaluate(form => form.addEventListener('submit', () => {
+          const run = form.querySelector('#run').getBoundingClientRect();
+          const cancel = form.querySelector('#cancel-diagnostics').getBoundingClientRect();
+          window.pendingLayout = { sameRow: Math.abs(run.top - cancel.top) <= 2 && cancel.left >= run.right,
+            fits: cancel.width >= 44 && cancel.right <= form.getBoundingClientRect().right && form.scrollWidth <= form.clientWidth };
+        }, { once: true }));
         await samples.fill('3');
         await samples.press('Enter');
         const reply = await repeated;
+        assert.deepEqual(await page.evaluate(() => window.pendingLayout), { sameRow: true, fits: true });
         assert.equal(reply.status(), 200);
         assert.deepEqual(reply.request().postDataJSON(), { targets: [{ kind: 'http', address, expected_status: 200, samples: 3 }], timeout_ms: 5000 });
         const body = await reply.json();
@@ -287,12 +323,26 @@ async function startAPI(mode = 'trusted-local') {
         assert.equal(await page.locator('#diagnostics-workspace').getAttribute('data-state'), 'ready');
         await checkResultArrival(page);
         assert.match(await page.locator('#summary .status-line').innerText(), lang === 'ko' ? /반복.*실패/ : /failed/i);
+        assert.match(await page.locator('#summary .status-line').innerText(), lang === 'ko' ? /3회 중 1회 실패/ : /1 of 3 repeat runs failed/);
         const row = page.locator('[data-analysis-section="samples"] li');
+        const bar = await row.locator('strong').evaluate(el => {
+          const style = getComputedStyle(el, '::after');
+          return { rate: style.getPropertyValue('--success-rate'), height: parseFloat(style.height), paint: style.backgroundImage };
+        });
+        assert.equal(bar.rate, '67%');
+        assert.ok(bar.height >= 4 && bar.paint.includes('67%'), `rate bar must reflect measured runs: ${JSON.stringify(bar)}`);
         const text = await row.innerText();
         assert.match(text, lang === 'ko' ? /성공률 67%.*성공 2회.*실패 1회/s : /67% success.*2 succeeded.*1 failed/s);
         assert.ok(text.includes(`p50 ${stats.p50_ms} ms`) && text.includes(`p95 ${stats.p95_ms} ms`));
         assert.ok(!text.includes(target));
         assert.ok(await row.evaluate(item => item.scrollWidth <= item.clientWidth && item.getBoundingClientRect().right <= innerWidth));
+        await page.locator('.secondary-results summary').click();
+        for (const size of width === 375 ? [320, 414, 700] : [768, width]) {
+          await page.setViewportSize({ width: size, height: 768 });
+          assert.ok(await page.locator('#results .result').evaluate(item => item.clientWidth > 0 && item.scrollWidth <= item.clientWidth
+            && [...item.children].every(field => field.scrollWidth <= field.clientWidth + 1)), `measurement overflow at ${size}/${lang}`);
+        }
+        await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
       }
       await page.goto(base);
       // Topology/Geo below intentionally replay a producer fixture, never claim live path measurements.

@@ -1022,6 +1022,76 @@ test('setup identifies where checks run, counts rows and protects the final chec
   } finally { app.destroy(); dom.window.close(); }
 });
 
+test('English diagnostics keep the form, accessible row names and request controls in the selected language', async () => {
+  const pending = deferred();
+  const { app, document, dom } = setup(() => pending.promise, { url: 'https://ui.example.test/?lang=en' });
+  const get = selector => document.querySelector(selector);
+  try {
+    assert.equal(document.documentElement.lang, 'en');
+    assert.match(get('.main-nav [aria-current]').textContent, /Diagnostics/);
+    assert.match(get('.lead').textContent, /API server/);
+    assert.match(get('#setup-title').textContent, /checks/i);
+    assert.match(get('#target-count').textContent, /4 \/ 20/);
+    assert.match(get('#timeout').labels[0].textContent, /Timeout/);
+    assert.match(get('#targets .expected:not([hidden])').labels[0].textContent, /Expect/);
+    assert.match(get('#analysis-title').textContent, /Results/);
+    assert.doesNotMatch(get('#diagnostics-view').textContent + get('#connection-settings').textContent, /[가-힣]/);
+    get('#targets button').click(); get('#add-target').click();
+    assert.equal(get('#targets .target-row:last-child select').getAttribute('aria-label'), 'Check 4 type');
+    assert.equal(get('#targets .expected:not([hidden])').getAttribute('aria-label'), 'Check 2 expected HTTP status');
+    assert.equal(get('#targets .icon-button').getAttribute('aria-label'), 'Remove check 1');
+    assert.match(get('#request-live').textContent, /4 checks/);
+    get('#targets .target-row:last-child > input').value = 'example.test';
+    const request = app.start('diagnostics');
+    assert.match(get('#run').textContent, /Running/);
+    assert.match(get('#cancel-diagnostics').textContent, /Cancel/);
+    assert.match(get('#request-live').textContent, /started/);
+    get('#cancel-diagnostics').click();
+    assert.match(get('#run').textContent, /Run checks/);
+    assert.match(get('#diagnostics-state-message').textContent, /cancelled/i);
+    assert.equal(document.activeElement, get('#run'));
+    pending.resolve(response(JSON.stringify(report('late')))); await request;
+    assert.equal(app.getState().diagnostics.phase, 'cancelled');
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('English connection feedback and diagnostic recovery follow the selected language without resubmitting', async () => {
+  const contract = JSON.parse(await readFile(new URL('../testdata/api-error-contract.json', import.meta.url), 'utf8'));
+  const errors = ['unauthorized', 'rate_limited'].map(code => contract.errors.find(item => item.code === code));
+  let posts = 0;
+  const { dom, app, document } = setup(async () => {
+    const fixture = errors[posts++];
+    return response(fixture.body, fixture.status, { 'Retry-After': '30' });
+  }, { url: 'https://ui.example.test/?lang=en', clock: () => 1000 });
+  const get = selector => document.querySelector(selector);
+  try {
+    await app.start('diagnostics');
+    assert.equal(document.activeElement, get('#bearer-token'));
+    assert.match(get('#request-alert').textContent, /Next step:.*API URL.*authentication/);
+    get('#apply-bearer').click();
+    assert.match(get('#credential-status').textContent, /enter.*credential/i);
+    get('#clear-bearer').click();
+    assert.match(get('#credential-status').textContent, /cleared/i);
+    get('#run').focus(); // A new run from the form, not an active settings draft.
+    await app.start('diagnostics');
+    assert.equal(document.activeElement, get('#request-alert'));
+    assert.match(get('#error').textContent, /30 seconds/);
+    assert.doesNotMatch(get('#request-alert').textContent + get('#error').textContent, /[가-힣]|HOSTILE-SERVER-PROSE/);
+    assert.equal(posts, 2);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('English retry hints use a singular second at the lower bound', async () => {
+  const contract = JSON.parse(await readFile(new URL('../testdata/api-error-contract.json', import.meta.url), 'utf8'));
+  const limit = contract.errors.find(item => item.code === 'rate_limited');
+  const { dom, app, document } = setup(async () => response(limit.body, limit.status, { 'Retry-After': '1' }),
+    { url: 'https://ui.example.test/?lang=en', clock: () => 1000 });
+  try {
+    await app.start('diagnostics');
+    assert.match(document.querySelector('#request-alert').textContent, /1 second\b/);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('target rows stop exactly at 20 and survive remove, re-add, and HMR without leaked ownership', t => {
   let audit;
   const { dom, document, app } = setup(undefined, { configureWindow(win) {
@@ -1827,6 +1897,8 @@ test('repeated results show mixed outcomes even when the final check passed, wit
       const section = document.querySelector('[data-analysis-section="samples"]');
       assert.ok(section && !section.closest('[hidden],details'), 'no disclosure required to see failures');
       assert.match(document.querySelector('#summary .status-line').textContent, lang === 'ko' ? /반복.*실패/ : /failed/i);
+      assert.match(document.querySelector('#summary .status-line').textContent, lang === 'ko' ? /3회 중 2회 실패/ : /2 of 3 repeat runs failed/);
+      assert.equal(section.querySelector('strong').style.getPropertyValue('--success-rate'), '33%');
       assert.match(document.querySelector('#summary').textContent, lang === 'ko' ? /최종 결과/ : /final result/i);
       assert.match(section.textContent, lang === 'ko' ? /검사 1.*TCP.*성공률 33%.*3회 중 성공 1회.*실패 2회/ : /Check 1.*TCP.*33% success.*1 succeeded.*2 failed/);
       assert.match(section.textContent, /p50 100 ms.*p95 100 ms.*0 ms/);
@@ -1834,6 +1906,16 @@ test('repeated results show mixed outcomes even when the final check passed, wit
       assert.match(markdown, /Check 1.*TCP.*33% success.*1 succeeded.*2 failed.*p50 100 ms.*p95 100 ms.*jitter 0 ms/);
       assert.match(markdown, /50th.*95th.*nearest.rank/i);
       assert.doesNotMatch(markdown + section.textContent, /198\.51\.100\.23/);
+      const toggle = document.querySelector('.finding-toggle');
+      const collapsed = toggle.textContent;
+      toggle.click();
+      assert.match(toggle.textContent, lang === 'ko' ? /접기/ : /Hide/);
+      assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+      const fact = document.querySelector('.finding-panel td').textContent;
+      assert.equal(document.querySelector('.finding-panel').textContent.split(fact).length, 2, 'each fact is presented only once');
+      toggle.click();
+      assert.equal(toggle.textContent, collapsed);
+      assert.equal(toggle.getAttribute('aria-expanded'), 'false');
       assert.deepEqual(value, mixed);
     } finally { app.destroy(); dom.window.close(); }
   }
@@ -1878,6 +1960,8 @@ test('sampled HTTP failures do not display zero latency as a measured distributi
     const samples = () => document.querySelector('[data-analysis-section="samples"]')?.textContent || '';
     assert.match(samples(), /성공률 0%.*3회 중 성공 0회.*실패 3회/);
     assert.match(samples(), /5회 요청.*3회/);
+    assert.match(document.querySelector('#summary .status-line').textContent, /3회 중 3회 실패.*불완전/);
+    assert.equal(document.querySelector('[data-analysis-section="samples"] strong').style.getPropertyValue('--success-rate'), '0%');
     assert.match(samples(), /성공한 검사가 없어/);
     assert.doesNotMatch(samples(), /p50|p95|0 ms/);
     document.querySelector('#samples').value = '9'; // uncommitted DOM changes cannot alter a completed report
@@ -1906,8 +1990,28 @@ test('repeated checks distinguish missing aggregates from successful zero-ms sam
     assert.match(rows[0].textContent, /100%.*p50 0 ms.*p95 0 ms/);
     assert.match(rows[1].textContent, /집계 없음/);
     assert.doesNotMatch(rows[1].textContent, /%|p50|p95/);
+    assert.equal(rows[0].querySelector('strong').style.getPropertyValue('--success-rate'), '100%');
+    assert.equal(rows[1].querySelector('strong').style.getPropertyValue('--success-rate'), '');
+    const headline = document.querySelector('#summary .status-line');
+    assert.match(headline.textContent, /불완전/);
+    assert.doesNotMatch(headline.textContent, /실패/);
     assert.match(markdown, /Check 2.*2 requested.*no aggregate/i);
     assert.match(markdown, /Automated analysis: unavailable/);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('repeat headline totals only observed runs across checks, not missing samples or trace attempts', async () => {
+  const counts = { count: 3, successes: 2, failures: 1, success_rate: 67, p50_ms: 0, p95_ms: 1, jitter_ms: 1, latency_distribution_available: true };
+  const value = report('sampling', { results: [
+    result({ details: { sample_stats: counts } }), result({ details: { sample_stats: { ...counts, count: 2, successes: 1, success_rate: 50 } } }),
+    result(), compactTraceResult('example.test')
+  ], summary: { total: 4, passed: 4, failed: 0 } });
+  const { presentReport } = await import('./app.js');
+  const { dom, app, document } = setup(undefined, { url: 'https://ui.example.test/?lang=en' });
+  try {
+    presentReport(document, value, { sampleCounts: [3, 3, 3, undefined] });
+    assert.match(document.querySelector('#summary .status-line').textContent, /2 of 5 repeat runs failed.*incomplete/i);
+    assert.deepEqual([...document.querySelectorAll('#summary dd')].slice(0, 3).map(node => node.textContent), ['4', '4', '0']);
   } finally { app.destroy(); dom.window.close(); }
 });
 
@@ -2310,6 +2414,8 @@ test('maximum producer report lazily owns one bounded finding panel and rejects 
     toggle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: index % 2 ? 'Enter' : ' ', bubbles: true }));
     const panel = document.getElementById(toggle.getAttribute('aria-controls'));
     assert.ok(panel?.isConnected, `panel ${index}`);
+    assert.match(toggle.textContent, /접기/);
+    if (index) assert.match(toggles[index - 1].textContent, /보기/);
     assert.equal(document.activeElement, toggle, `focus ${index}`);
     assert.equal(root.querySelectorAll('.finding-panel').length, 1, `owned panel ${index}`);
     assert.deepEqual([...toggle.closest('article').querySelectorAll('[data-semantic-key]')].map(node => node.dataset.semanticKey),
@@ -3506,6 +3612,48 @@ test('human export omits targets, producer prose, and report ID and uses a gener
   assert.match(exported, /### cause \[finding\.dns_resolution_failed\]/);
 });
 
+test('oversized responses use the selected language in both diagnostic error surfaces', async () => {
+  for (const lang of ['en', 'ko']) {
+    const { app, dom, document } = setup(async () => response('', 200, { 'Content-Length': String(8 * 1024 * 1024 + 1) }),
+      { url: `https://ui.example.test/?lang=${lang}` });
+    try {
+      await app.start('diagnostics');
+      assert.equal(app.getState().diagnostics.error.code, 'response_too_large');
+      for (const selector of ['#request-alert', '#error']) {
+        const message = document.querySelector(selector).textContent;
+        assert.match(message, lang === 'en' ? /response.*(limit|too large)/i : /서버 응답.*크기/);
+        if (lang === 'en') assert.doesNotMatch(message, /[가-힣]/);
+      }
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
+test('English diagnostics and Korean topology retain the correct language for shared announcements', async () => {
+  const { app, dom, document } = setup(async () => { throw new TypeError('do not expose'); },
+    { url: 'https://ui.example.test/?lang=en#topology' });
+  const get = selector => document.querySelector(selector);
+  try {
+    assert.equal(get('#topology-view').hidden, false);
+    const task = app.start('topology');
+    assert.match(get('#request-live').textContent, /Route analysis started/);
+    assert.equal(get('#request-live').closest('[lang]').lang, 'en');
+    await task;
+    for (const selector of ['#topology-error', '#request-alert']) {
+      assert.match(get(selector).textContent, /Next step:/);
+      assert.doesNotMatch(get(selector).textContent, /do not expose|[가-힣]/);
+      assert.equal(get(selector).closest('[lang]').lang, 'en', selector);
+    }
+    get('#geo-map-view').requestFullscreen = undefined;
+    get('#geo-map-fullscreen').click(); await flush();
+    assert.match(get('#fullscreen-status').textContent, /지원하지/);
+    assert.equal(get('#fullscreen-status').closest('[lang]').lang, 'ko');
+    get('[data-view-link="diagnostics"]').click();
+    get('#add-target').click();
+    assert.match(get('#request-live').textContent, /checks/);
+    assert.equal(get('#request-live').closest('[lang]').lang, 'en');
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('Content-Length rejects an oversized response before body allocation', async () => {
   let readerRequested = false;
   const oversized = {
@@ -4226,12 +4374,12 @@ test('every text color clears WCAG AA against the surface that rule renders on',
     '.common-prefix-card': '#101210', '.topology': '#0b0e0b', '.topology-foot': '#0e110e',
     '.topology-color-legend': '#162014', '.ip-context-panel': '#101510', '.geo-target-legend': '#101510',
     '.geo-node-panel': '#101510', '.topology-geo-list button': '#101510', '.node-card': '#131612',
-    '.finding': '#151713', '.standalone-topology .topology-node': '#111510', '.topology-link': '#0e1313',
+    '.finding': '#191c17', '.standalone-topology .topology-node': '#111510', '.topology-link': '#0e1313',
     '.topology-route': '#101217', '.topology-inspector': '#101210', '.secondary-results': '#0b0d0b',
     '.connection-settings': '--panel', '.error': '#271412', '.request-alert': '#271412',
     'input': '#0f110f', 'textarea': '#0f110f', '.mapping-table input': '#10120f',
     '.target-filter-actions button': '#111410', '.target-toggles label': '#111410',
-    '.unknown-node-toggle': '#111410', '.finding-toggle': '#111410',
+    '.unknown-node-toggle': '#111410', '.finding-toggle': '#161b14',
     '.topology-view-controls span': '#0d110d', '.common-family': '#0d0f0c', '.common-members li': '#0d0f0c',
     '.ip-context-controls button': '#1b251b', '.mapping-delete': '#271412', '.topology-node-tooltip': '#0b1729',
     '.common-prefix-skipped': '#101210', '.topology-badge': '#0b0e0b', '.summary': '--panel',
