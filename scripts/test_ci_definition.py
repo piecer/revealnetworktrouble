@@ -125,16 +125,42 @@ class PipelineDefinitionTests(unittest.TestCase):
                          "platforms;android-37.0 build-tools;36.0.0"):
             self.assertIn(required, toolchain)
 
+    def test_android_ci_caches_dependencies_without_bypassing_verification(self):
+        action = (ROOT / '.github/actions/toolchain/action.yml').read_text()
+        steps = re.split(r'^    - ', action, flags=re.M)[1:]
+        caches = [step for step in steps if 'uses: actions/cache@' in step]
+        self.assertEqual(len(caches), 1, 'share one dependency cache between Android PR and Full')
+        cache = caches[0]
+        self.assertIn("if: inputs.android == 'true' && github.workflow == 'CI'\n", cache)
+        self.assertEqual(re.findall(r'^        ([\w-]+):', cache, re.M), ['path', 'key'])
+        paths = cache.partition('        path: |\n')[2].partition('        key: ')[0]
+        self.assertEqual([line.strip() for line in paths.splitlines()], [
+            '~/.gradle/caches/modules-2/files-*',
+            '~/.gradle/caches/modules-2/metadata-*',
+            '~/.gradle/caches/modules-2/resources-*',
+            '~/.m2/repository/org/robolectric/android-all-instrumented',
+            '~/.cache/checknetwork/robolectric',
+        ])
+        self.assertIn("${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('android/**/*.gradle.kts', "
+                      "'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}", cache)
+        seed = [step for step in steps if 'run: bash scripts/ci-android-runtime.sh' in step]
+        self.assertEqual(len(seed), 1)
+        self.assertIn("if: inputs.android == 'true' && github.workflow == 'CI'\n", seed[0])
+        self.assertLess(steps.index(cache), steps.index(seed[0]))
+
     def test_pr_android_and_independent_browser_jobs_use_canonical_gates(self):
         body = (ROOT / '.github/workflows/ci.yml').read_text()
+        self.assertRegex(body, r'(?m)^name: CI$')
         pairs = re.findall(r'^  ([a-z_]+):\n(.*?)(?=^  [a-z_]+:|\Z)', body.split('\njobs:\n', 1)[1], re.M | re.S)
         jobs = dict(pairs)
         self.assertEqual(len(pairs), len(jobs), 'no duplicate jobs')
-        for name in ('android_pr', 'browser', 'required'):
+        for name in ('full', 'android_pr', 'browser', 'required'):
             self.assertIn(name, jobs)
+        for job in ('full', 'android_pr'):
+            self.assertIn("uses: ./.github/actions/toolchain\n        with:\n          android: 'true'", jobs[job])
+            self.assertNotIn('cache-hit', jobs[job])
         android = jobs['android_pr']
         self.assertIn("if: github.event_name == 'pull_request'", android)
-        self.assertIn("android: 'true'", android)
         browser = jobs['browser']
         self.assertNotRegex(browser, r'(?m)^    (?:needs|if):', 'browser cannot inherit Full skipping')
         for name, target in (('android_pr', 'android-check'), ('browser', 'ci-browser')):

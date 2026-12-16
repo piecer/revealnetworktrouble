@@ -17,6 +17,10 @@
 
 `CI required` 작업은 `if: always()`로 선행 작업 실패 후에도 결과를 검사한다. `scripts/ci-status.py`는 누락·실패·취소·예기치 않은 skip을 실패로 반환한다. 비활성 Full/Android PR도 결과가 필요하며 success 또는 해당 모드에서 허용한 skipped만 수용한다. 위 표의 skip은 실제 workflow의 실행 조건이다. 워크플로 자체에는 paths 필터를 두지 않아 문서 PR에서도 필수 상태가 누락되지 않는다. gate 스크립트는 실제 종료 코드를 보존하고, Bash의 pipefail로 `tee`가 검사 실패를 숨기지 않게 한다.
 
+Android PR과 Full은 Gradle 모듈과 Robolectric 런타임을 OS·아키텍처와 Android 빌드·Gradle 설정 파일의 해시로 캐시한다. 캐시가 있어도 wrapper 검증, 테스트, lint와 APK 빌드를 생략하지 않는다. 릴리스 후보 검증은 이 캐시를 사용하지 않는다.
+
+`scripts/ci-android-runtime.sh`는 `org.robolectric:nativeruntime-dist-compat:1.0.20`의 POM과 JAR을 준비한다. 캐시에 없으면 Maven Central에서 받고 HTTP 429일 때만 Google의 Maven Central 미러를 한 번 사용한다. 캐시 파일도 매번 SHA-256을 검증하며, 두 파일이 모두 일치해야 해당 버전 전용 임시 저장소를 `CHECKNETWORK_ROBOLECTRIC_REPO`로 전달한다. 다른 의존성의 저장소는 바꾸지 않는다. 최종 다운로드 또는 검증 실패는 CI 실패다.
+
 ## 로컬 실행
 
 Git, Docker CLI/Compose, Python 3, Go 및 Node가 필요하다. `make ci`의 Compose 통합 교차 검증은 daemon 변경 없이 Docker Compose CLI를 사용한다. 기본 `make test`의 Compose 구성 계약은 순수 Go로 검사하므로 Docker CLI가 없어도 강제된다. Full/Android PR에는 Linux 호스트 C11 컴파일러·링커/개발 헤더, JDK 17, Android platform 37.0/build-tools 36.0.0, NDK 27.2.12479018 및 CMake 3.22.1이 추가로 필요하다. host JNI 검증을 포함한 [전체 Android 필수 환경](../android/README.md)을 따른다.
