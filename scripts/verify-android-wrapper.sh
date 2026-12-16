@@ -7,8 +7,8 @@ jar="$wrapper_dir/gradle-wrapper.jar"
 properties="$wrapper_dir/gradle-wrapper.properties"
 # Independently checked against Gradle's version-specific official checksum endpoints.
 expected_jar_sha="621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8"
-expected_distribution_sha="4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
-expected_distribution_url='distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.3-bin.zip'
+expected_distribution_sha="b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
+expected_distribution_url='distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.4-bin.zip'
 
 [ -f "$jar" ] || { printf 'missing Gradle wrapper JAR: %s\n' "$jar" >&2; exit 1; }
 [ -f "$properties" ] || { printf 'missing Gradle wrapper properties: %s\n' "$properties" >&2; exit 1; }
@@ -83,6 +83,6 @@ actual_distribution_url=$(awk '$0 ~ /^distributionUrl=/ { print }' "$properties"
     exit 1
 }
 
-printf 'Gradle wrapper verified: 9.9.3\n'
+printf 'Gradle wrapper verified: 9.9.4\n'
 printf 'wrapper JAR SHA-256: %s\n' "$actual_jar_sha"
 printf 'distribution SHA-256: %s\n' "$actual_distribution_sha"
