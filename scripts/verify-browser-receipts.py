@@ -33,7 +33,7 @@ VERSION = 1
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
-BROWSER = '159.0.8154.6'
+BROWSER = '160.0.8195.19'
 ASSETS = ('index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js',
           'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'geo-map.js')
 GATES = ('graph-first', 'route-visual', 'label-integrity', 'topology-empty', 'ip-context',
