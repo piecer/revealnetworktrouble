@@ -23,7 +23,3 @@ func windowsTraceArguments(timeout time.Duration, address string) []string {
 func traceCommandGrammars() []traceCommandGrammar {
 	return []traceCommandGrammar{{arguments: windowsTraceArguments}}
 }
-
-func traceCommandSpec(timeout time.Duration, address string) (string, []string) {
-	return traceExecutableName(), windowsTraceArguments(timeout, address)
-}

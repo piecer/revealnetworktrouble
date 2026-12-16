@@ -940,7 +940,7 @@ func typedStageTimingBlock(details map[string]any) (map[string]int64, bool) {
 }
 
 func isStageTimingKey(key string) bool {
-	return key == ResultDetailDNSPhaseMS || key == ResultDetailConnectPhaseMS || key == ResultDetailTLSPhaseMS || key == ResultDetailTTFBPhaseMS
+	return stageTimingPhaseName(key) != ""
 }
 
 func typedSampleStatsBlock(details map[string]any) (SampleStats, bool) {
@@ -1510,7 +1510,7 @@ func validateTraceAttempts(attempts []TraceAttempt) ([]TraceAttempt, bool) {
 			}
 			continue
 		}
-		if attempt.Topology == nil || attempt.Status != topologyStatus(*attempt.Topology) {
+		if !traceAttemptEligible(attempt) {
 			return nil, false
 		}
 	}
@@ -1568,7 +1568,7 @@ func eligibleCompletedTraceAttempts(attempts []TraceAttempt, reached, unreached 
 		if attempt.ErrorCode != "" {
 			continue
 		}
-		if attempt.Topology == nil || attempt.Status != topologyStatus(*attempt.Topology) {
+		if !traceAttemptEligible(attempt) {
 			return nil, false
 		}
 		eligible = append(eligible, attempt)

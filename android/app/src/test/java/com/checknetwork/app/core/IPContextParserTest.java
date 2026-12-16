@@ -1,6 +1,7 @@
 package com.checknetwork.app.core;
 
 import static org.junit.Assert.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -15,11 +16,22 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 35)
 public final class IPContextParserTest {
     public static JSONObject corpus() throws Exception {
-        return new JSONObject(new String(Files.readAllBytes(Path.of("../../testdata/ip-context-corpus.json")), java.nio.charset.StandardCharsets.UTF_8));
+        return new JSONObject(new String(Files.readAllBytes(Path.of("../../testdata/ip-context-corpus.json")), StandardCharsets.UTF_8));
+    }
+    @Test public void decodedStringsRequirePairedSurrogatesInKeysAndValues() {
+        String pair = "\\ud83d\\ude00";
+        String valid = "{\"" + pair + "\":\"" + pair + "\"}";
+        assertEquals(Map.of("😀", "😀"), IPContextJson.parse(valid.getBytes(StandardCharsets.UTF_8)));
+        for (String broken : new String[]{"\\ud83d", "\\ude00", "\\ud83dx", "\\ude00\\ud83d"}) {
+            String key = "{\"" + broken + "\":0}";
+            String value = "{\"name\":\"" + broken + "\"}";
+            assertThrows(IllegalArgumentException.class, () -> IPContextJson.parse(key.getBytes(StandardCharsets.UTF_8)));
+            assertThrows(IllegalArgumentException.class, () -> IPContextJson.parse(value.getBytes(StandardCharsets.UTF_8)));
+        }
     }
     @Test public void lexicalAdmissionRejectsDecodedDuplicateKeysBadEscapesDeepValuesAndTinyNonzeroFractions() throws Exception {
         JSONObject row = corpus().getJSONArray("cases").getJSONObject(0);
-        String source = new String(Base64.getDecoder().decode(row.getString("wire_base64")), java.nio.charset.StandardCharsets.UTF_8);
+        String source = new String(Base64.getDecoder().decode(row.getString("wire_base64")), StandardCharsets.UTF_8);
         for (String bad : new String[]{
                 source.replace("\"schema_version\":1", "\"schema_version\":1,\"schema_\\u0076ersion\":1"),
                 source.replace("one.example", "one\\x.example"),
@@ -27,7 +39,7 @@ public final class IPContextParserTest {
                 source.replace("\"omitted\":0", "\"omitted\":1e-999999999999999999999"),
                 source.replace("\"schema_version\":1", "\"schema_version\":1.0000000000000000000000000000000000001"),
                 "{\"extra\":" + "[".repeat(2000) + "0" + "]".repeat(2000) + "}"}) {
-            assertThrows(IllegalArgumentException.class, () -> IPContextParser.parse(bad.getBytes(java.nio.charset.StandardCharsets.UTF_8), "1.1.1.1"));
+            assertThrows(IllegalArgumentException.class, () -> IPContextParser.parse(bad.getBytes(StandardCharsets.UTF_8), "1.1.1.1"));
         }
     }
     public static Object normalize(Object value) throws Exception {

@@ -341,24 +341,12 @@ func applyGeoIPConfig(lookup diagnostic.GeoIPLookup, disabled bool) {
 	}
 }
 
-// buildCheckers binds validated opt-in configuration to the production checker.
-func (config runtimeConfig) buildCheckers(policy *diagnostic.NetworkPolicy, geoIP diagnostic.GeoIPLookup, capability *diagnostic.TracerouteCapability) []diagnostic.Checker {
-	checkers := buildCheckers(config.server.Mode, policy, geoIP, capability)
-	for i, checker := range checkers {
-		if dns, ok := checker.(diagnostic.DNSChecker); ok {
-			dns.Reference = config.dnsReference
-			checkers[i] = dns
-		}
-	}
-	return checkers
-}
-
-func buildCheckers(mode api.DeploymentMode, policy *diagnostic.NetworkPolicy, geoIP diagnostic.GeoIPLookup, tracerouteCapability *diagnostic.TracerouteCapability) []diagnostic.Checker {
-	if mode != api.ModePublic {
+func (config runtimeConfig) buildCheckers(policy *diagnostic.NetworkPolicy, geoIP diagnostic.GeoIPLookup, tracerouteCapability *diagnostic.TracerouteCapability) []diagnostic.Checker {
+	if config.server.Mode != api.ModePublic {
 		policy = nil
 	}
 	checkers := []diagnostic.Checker{
-		diagnostic.DNSChecker{Policy: policy},
+		diagnostic.DNSChecker{Policy: policy, Reference: config.dnsReference},
 		diagnostic.TCPChecker{Policy: policy},
 		diagnostic.HTTPChecker{Policy: policy},
 		diagnostic.HTTPSChecker{Policy: policy},

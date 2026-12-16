@@ -356,6 +356,10 @@ func TestTracerouteMalformedLatencyCannotBecomeHealthy(t *testing.T) {
 	}
 }
 
+func traceCommandSpec(timeout time.Duration, address string) (string, []string) {
+	return traceExecutableName(), traceCommandGrammars()[0].arguments(timeout, address)
+}
+
 func TestTraceroutePassesPlatformCommandSpecToInjectedCommand(t *testing.T) {
 	const timeout = 1750 * time.Millisecond
 	wantName, wantArgs := traceCommandSpec(timeout, "example.test")

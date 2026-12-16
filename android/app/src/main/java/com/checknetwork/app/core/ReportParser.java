@@ -33,12 +33,6 @@ public final class ReportParser {
             "tls_certificate_expired", "tls_certificate_not_yet_valid", "tls_downgrade",
             "tls_handshake_failed", "tls_hostname_mismatch", "tls_untrusted",
             "traceroute_execution_incomplete", "traceroute_failed", "traceroute_unavailable", "unexpected_status");
-    private static final Set<String> HTTP_RESULT_ERRORS = Set.of(
-            "network_policy_blocked", "invalid_url", "timeout", "cancelled", "connection_failed",
-            "response_read_failed", "checker_panic", "checker_capacity_unavailable", "unexpected_status");
-    private static final Set<String> SERVICE_RESULT_ERRORS = Set.of(
-            "network_policy_blocked", "invalid_address", "timeout", "cancelled", "connection_failed",
-            "checker_panic", "checker_capacity_unavailable");
     /** Registered closed aggregate blocks, read whole or refused. */
     private static final Set<String> AGGREGATE_BLOCK_KEYS = Set.of("resolver_comparison", "sample_stats", "stage_timing");
     private static final Set<String> UNOBSERVED_OUTCOME_CODES = Set.of(
@@ -123,7 +117,7 @@ public final class ReportParser {
                 if (frame.object) {
                     owner = reader.nextName();
                     if (frames.size() == 1 && owner.equals("geo_details")) hasGeoDetails = true;
-                    if (!wellFormedUtf16(owner)) throw error("report", "malformed UTF-16 field name");
+                    if (!Utf16.isWellFormed(owner)) throw error("report", "malformed UTF-16 field name");
                     if (!frame.names.add(owner)) throw error("report", "duplicate field");
                 } else {
                     if ("nodes".equals(frame.owner) && ++nodes > ContractLimits.MAX_TOPOLOGY_NODES_TOTAL) {
@@ -148,7 +142,7 @@ public final class ReportParser {
                 case BEGIN_ARRAY -> beginContainer(false, owner);
                 case STRING -> {
                     String value = reader.nextString();
-                    if (!wellFormedUtf16(value)) throw error("report", "malformed UTF-16 string");
+                    if (!Utf16.isWellFormed(value)) throw error("report", "malformed UTF-16 string");
                     stringChars += value.length();
                     if (stringChars > ContractLimits.MAX_REPORT_STRING_CHARS) {
                         throw error("report", "aggregate string budget exceeded");
@@ -184,16 +178,6 @@ public final class ReportParser {
             this.owner = owner;
             this.names = object ? new HashSet<>() : Collections.emptySet();
         }
-    }
-
-    private static boolean wellFormedUtf16(String value) {
-        for (int index = 0; index < value.length(); index++) {
-            char current = value.charAt(index);
-            if (Character.isHighSurrogate(current)) {
-                if (++index >= value.length() || !Character.isLowSurrogate(value.charAt(index))) return false;
-            } else if (Character.isLowSurrogate(current)) return false;
-        }
-        return true;
     }
 
     private static Report parseReport(JSONObject source, GeoDetails geoDetails) throws JSONException {
@@ -261,7 +245,7 @@ public final class ReportParser {
         if(generalNoDetail.contains(errorCode)){
             if(status!=Report.Status.UNREACHABLE||!hasErrorCode)throw error(path+".status","contradicts terminal error");
             if(kind==CheckKind.TRACEROUTE&&hasDetails&&(errorCode.equals("cancelled")||errorCode.equals("timeout"))){
-                validateTraceResultShape(path,status,errorCode,details,!errorCode.equals("cancelled"));
+                validateTraceDetails(path,details,!errorCode.equals("cancelled"));
             }else if(hasDetails&&(details.length()==0||!nonBlockKeys(details).isEmpty())
                     &&!((kind==CheckKind.DNS||kind==CheckKind.TCP)&&!"cancelled".equals(errorCode)))
                 throw error(path+".details","must be absent");
@@ -325,15 +309,15 @@ public final class ReportParser {
         if(isServiceKind(kind)&&status==Report.Status.HEALTHY&&errorCode.isEmpty()){
             if(hasErrorCode)throw error(path+".error_code","must be absent");
             if(details==null)throw error(path+".details","required");
-            Set<String> allowed=isImplicitTlsServiceKind(kind)
+            boolean implicitTls=isImplicitTlsServiceKind(kind);
+            Set<String> required=implicitTls
                     ?Set.of("certificate_expires_at","certificate_subject","cipher_suite","tls_version","verification_scope")
                     :Set.of("verification_scope");
-            if(!allowed.containsAll(nonBlockKeys(details))||!details.has("verification_scope")
-                    ||(isImplicitTlsServiceKind(kind)&&!jsonKeys(details).containsAll(allowed)))
+            if(!required.equals(nonBlockKeys(details)))
                 throw error(path+".details","does not match a producer service detail shape");
             if(!"server_greeting".equals(text(details,"verification_scope",path+".details.verification_scope",true,64)))
                 throw error(path+".details.verification_scope","unsupported value");
-            if(isImplicitTlsServiceKind(kind))validateOptionalTLSObservationDetails(details,path+".details");
+            if(implicitTls)validateOptionalTLSObservationDetails(details,path+".details");
             return;
         }
         if(kind==CheckKind.TRACEROUTE){
@@ -345,7 +329,7 @@ public final class ReportParser {
             if((status==Report.Status.HEALTHY||status==Report.Status.DEGRADED)&&hasErrorCode)
                 throw error(path+".error_code","must be absent");
             if(details==null)throw error(path+".details","required");
-            validateTraceResultShape(path,status,errorCode,details,true);
+            validateTraceDetails(path,details,true);
             return;
         }
         throw error(path,"unsupported producer result shape");
@@ -359,13 +343,7 @@ public final class ReportParser {
         if(details.has("expected_status"))integer(details,"expected_status",path+".expected_status",0,Integer.MAX_VALUE);
         if(details.has("protocol"))text(details,"protocol",path+".protocol",false,ContractLimits.MAX_STRING_CHARS);
         if(details.has("status_code"))integer(details,"status_code",path+".status_code",0,Integer.MAX_VALUE);
-        if(details.has("tls_version")){
-            String value=text(details,"tls_version",path+".tls_version",true,ContractLimits.MAX_STRING_CHARS);
-            if(value.trim().isEmpty())throw error(path+".tls_version","must not be blank");
-        }
-        if(details.has("cipher_suite"))text(details,"cipher_suite",path+".cipher_suite",false,ContractLimits.MAX_STRING_CHARS);
-        if(details.has("certificate_subject"))text(details,"certificate_subject",path+".certificate_subject",false,ContractLimits.MAX_STRING_CHARS);
-        if(details.has("certificate_expires_at"))utcTimestamp(details,"certificate_expires_at",path+".certificate_expires_at");
+        validateOptionalTLSObservationDetails(details,path);
     }
 
     private static void validateOptionalTLSObservationDetails(JSONObject details,String path)throws JSONException{
@@ -383,39 +361,14 @@ public final class ReportParser {
         exactDetailFields(details,keys,path+".details");
     }
 
-    private static void validateTLSObservationDetails(JSONObject details,String path,boolean includesScope)throws JSONException{
-        String tls=text(details,"tls_version",path+".tls_version",true,ContractLimits.MAX_STRING_CHARS);
-        if(tls.trim().isEmpty())throw error(path+".tls_version","must not be blank");
-        text(details,"cipher_suite",path+".cipher_suite",false,ContractLimits.MAX_STRING_CHARS);
-        text(details,"certificate_subject",path+".certificate_subject",false,ContractLimits.MAX_STRING_CHARS);
-        utcTimestamp(details,"certificate_expires_at",path+".certificate_expires_at");
-        if(includesScope&&!details.has("verification_scope"))throw error(path+".verification_scope","required");
-    }
-
-    private static void validateTraceResultShape(String path,Report.Status status,String errorCode,
-                                                 JSONObject details,boolean requireCounters)throws JSONException{
-        Set<String> allowed=new HashSet<>(Set.of("attempts","attempts_cancelled","attempts_execution_failed",
+    private static void validateTraceDetails(String path,JSONObject details,boolean requireCounters)throws JSONException{
+        Set<String> allowed=Set.of("attempts","attempts_cancelled","attempts_execution_failed",
                 "attempts_failed","attempts_reached","attempts_timed_out","attempts_total","attempts_unreached",
-                "geoip_enrichment","geoip_provider_failures"));
-        boolean topologyAllowed=false;
-        if(status==Report.Status.HEALTHY||status==Report.Status.DEGRADED){
-            if(!errorCode.isEmpty())throw error(path+".error_code","must be empty");
-            topologyAllowed=true;
-        }else if(status==Report.Status.UNREACHABLE&&errorCode.equals("destination_unreached")){
-            topologyAllowed=true;
-        }else if(status==Report.Status.UNREACHABLE
-                &&Set.of("cancelled","timeout","traceroute_failed").contains(errorCode)){
-            topologyAllowed=true;
-        }else if(status==Report.Status.UNREACHABLE&&errorCode.equals("traceroute_execution_incomplete")){
-            topologyAllowed=true;
-        }else throw error(path,"unsupported traceroute result status/error shape");
+                "geoip_enrichment","geoip_provider_failures","topology");
         boolean hasTopology=details.has("topology"),hasEnrichment=details.has("geoip_enrichment"),
                 hasFailures=details.has("geoip_provider_failures");
         if(hasTopology&&details.isNull("topology"))throw error(path+".details.topology","must not be null");
         if(hasEnrichment&&details.isNull("geoip_enrichment"))throw error(path+".details.geoip_enrichment","must not be null");
-        if(!topologyAllowed&&hasTopology)
-            throw error(path+".details.topology","contradicts traceroute outcome");
-        if(hasTopology)allowed.add("topology");
         if(!allowed.containsAll(nonBlockKeys(details)))throw error(path+".details","contains unsupported traceroute detail");
         boolean hasAttempts=details.has("attempts");
         boolean hasCounters=details.has("attempts_total")||details.has("attempts_reached")
@@ -427,7 +380,7 @@ public final class ReportParser {
                     "attempts_execution_failed","attempts_timed_out","attempts_cancelled"))
                 if(!details.has(key))throw error(path+".details."+key,"required");
         }
-        if(!hasAttempts&&!hasCounters&&!jsonKeys(details).isEmpty())
+        if(!hasAttempts&&!hasCounters&&details.length()!=0)
             throw error(path+".details","missing traceroute attempt information");
         if(hasFailures)integer(details,"geoip_provider_failures",path+".details.geoip_provider_failures",0,Integer.MAX_VALUE);
         if(hasEnrichment)validateResultEnrichment(object(details.get("geoip_enrichment"),path+".details.geoip_enrichment"),path+".details.geoip_enrichment");
@@ -473,7 +426,6 @@ public final class ReportParser {
         Set<String> keys=new HashSet<>();Iterator<String> iterator=value.keys();while(iterator.hasNext())keys.add(iterator.next());return keys;
     }
     private static Set<CheckKind> serviceKinds(){return Set.of(CheckKind.IMAP,CheckKind.IMAPS,CheckKind.POP3,CheckKind.POP3S,CheckKind.SMTP,CheckKind.SMTPS,CheckKind.SSH,CheckKind.SUBMISSION);}
-    private static Set<CheckKind> serviceAndTraceKinds(){return Set.of(CheckKind.IMAP,CheckKind.IMAPS,CheckKind.POP3,CheckKind.POP3S,CheckKind.SMTP,CheckKind.SMTPS,CheckKind.SSH,CheckKind.SUBMISSION,CheckKind.TRACEROUTE);}
     private static Set<CheckKind> tlsKinds(){return Set.of(CheckKind.HTTPS,CheckKind.IMAPS,CheckKind.POP3S,CheckKind.SMTPS);}
     private static boolean isServiceKind(CheckKind kind){return serviceKinds().contains(kind);}
     private static boolean isImplicitTlsServiceKind(CheckKind kind){return kind==CheckKind.IMAPS||kind==CheckKind.POP3S||kind==CheckKind.SMTPS;}
@@ -627,8 +579,8 @@ public final class ReportParser {
     }
 
     private static Set<String> nonBlockKeys(JSONObject details){
-        Set<String> keys=new HashSet<>();
-        for(String key:jsonKeys(details))if(!AGGREGATE_BLOCK_KEYS.contains(key))keys.add(key);
+        Set<String> keys=jsonKeys(details);
+        keys.removeAll(AGGREGATE_BLOCK_KEYS);
         return keys;
     }
 

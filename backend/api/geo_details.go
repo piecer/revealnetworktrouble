@@ -15,9 +15,10 @@ func marshalReportResponse(report diagnostic.Report, mode diagnostic.TopologyMod
 	var err error
 	limit := maxFullResponseBytes
 	if mode == diagnostic.TopologyModeCompact {
+		// Reserve the final newline; the complete compact response must stay below the cap.
 		limit = diagnostic.CompactTopologyMaxResponseBytes - 1
 		legacy, err = marshalCompactResponseRetainingSnapshot(report, func(value diagnostic.Report) ([]byte, error) {
-			return marshalClosedResponse(value, diagnostic.CompactTopologyMaxResponseBytes-1, false)
+			return marshalClosedResponse(value, limit, false)
 		}, diagnostic.BuildCompactTopologyWithOptions, &winner)
 	} else {
 		legacy, err = marshalFullResponse(report)

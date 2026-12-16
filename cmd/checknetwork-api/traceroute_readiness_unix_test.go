@@ -35,7 +35,8 @@ func TestLiveGNUInetutilsReadinessAndTracerouteShareWorkingCapability(t *testing
 	}
 
 	var traceroute diagnostic.TracerouteChecker
-	for _, checker := range buildCheckers(api.ModeTrustedLocal, nil, nil, capability) {
+	config := runtimeConfig{server: api.ServerConfig{Mode: api.ModeTrustedLocal}}
+	for _, checker := range config.buildCheckers(nil, nil, capability) {
 		if candidate, ok := checker.(diagnostic.TracerouteChecker); ok {
 			traceroute = candidate
 			break

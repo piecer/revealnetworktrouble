@@ -299,11 +299,7 @@ func BuildPresentationContract(sources []PresentationScenarioSource, coveragePro
 			return PresentationContract{}, fmt.Errorf("primary scenario count for %q = %d, want 1", finding.Code, primaryCounts[finding.Code])
 		}
 	}
-	observedEvidenceSignals := make([]string, 0, len(observedEvidence))
-	for signal := range observedEvidence {
-		observedEvidenceSignals = append(observedEvidenceSignals, signal)
-	}
-	sort.Strings(observedEvidenceSignals)
+	observedEvidenceSignals := sortedKeys(observedEvidence)
 	registeredEvidenceSignals := make([]string, len(presentationEvidenceSignalRegistry))
 	for index, signal := range presentationEvidenceSignalRegistry {
 		registeredEvidenceSignals[index] = signal.Signal
@@ -332,12 +328,7 @@ func relevantCoverageSignals(coverage Coverage, finding Finding, evidenceByID ma
 			values[issue.Signal] = struct{}{}
 		}
 	}
-	result := make([]string, 0, len(values))
-	for value := range values {
-		result = append(result, value)
-	}
-	sort.Strings(result)
-	return result
+	return sortedKeys(values)
 }
 
 func registeredCoverageSignal(signal string) bool {

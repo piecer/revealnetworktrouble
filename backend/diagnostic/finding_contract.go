@@ -195,13 +195,8 @@ func aggregateBlocks(kinds []Kind, status Status, code string) []ResultDetailCon
 			blocks[ResultDetailStageTiming] = ResultDetailContract{Key: ResultDetailStageTiming, Type: DetailTypeStageTimingBlock}
 		}
 	}
-	keys := make([]string, 0, len(blocks))
-	for key := range blocks {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	details := make([]ResultDetailContract, 0, len(keys))
-	for _, key := range keys {
+	details := make([]ResultDetailContract, 0, len(blocks))
+	for _, key := range sortedKeys(blocks) {
 		details = append(details, blocks[key])
 	}
 	return details
@@ -319,11 +314,6 @@ func tlsServiceKinds() []Kind {
 
 func tlsKinds() []Kind {
 	return []Kind{KindHTTPS, KindIMAPS, KindPOP3S, KindSMTPS}
-}
-
-func validFindingCode(code FindingCode) bool {
-	index := sort.Search(len(findingRegistry), func(index int) bool { return findingRegistry[index].Code >= code })
-	return index < len(findingRegistry) && findingRegistry[index].Code == code
 }
 
 func ProducerFindingContract() FindingContract {

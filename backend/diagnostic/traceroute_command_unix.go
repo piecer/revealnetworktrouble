@@ -25,8 +25,3 @@ func traceCommandGrammars() []traceCommandGrammar {
 		{arguments: unixTraceArguments(false)},
 	}
 }
-
-func traceCommandSpec(timeout time.Duration, address string) (string, []string) {
-	grammar := traceCommandGrammars()[0]
-	return traceExecutableName(), grammar.arguments(timeout, address)
-}

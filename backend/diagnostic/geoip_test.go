@@ -730,7 +730,7 @@ func TestEnrichTopologiesOnlyLooksUpUniquePublicIPs(t *testing.T) {
 		{Status: StatusUnreachable, Topology: &Topology{Nodes: []TopologyNode{{Address: "10.0.0.1"}, {Address: "8.8.8.8"}, {Address: "8.8.8.8"}}}},
 		{Status: StatusUnreachable, Topology: &Topology{Nodes: []TopologyNode{{Address: "192.0.2.1"}, {Address: "1.1.1.1"}}}},
 	}
-	enrichTopologies(context.Background(), attempts, lookup)
+	enrichTopologiesWithCoverage(context.Background(), attempts, lookup)
 
 	if len(lookup.calls) != 2 || lookup.calls["8.8.8.8"] != 1 || lookup.calls["1.1.1.1"] != 1 {
 		t.Fatalf("calls = %#v", lookup.calls)
@@ -746,7 +746,8 @@ func TestEnrichTopologiesOnlyLooksUpUniquePublicIPs(t *testing.T) {
 
 func TestEnrichTopologiesCountsProviderFailures(t *testing.T) {
 	attempts := []TraceAttempt{{Status: StatusUnreachable, Topology: &Topology{Nodes: []TopologyNode{{Address: "8.8.8.8"}, {Address: "1.1.1.1"}}}}}
-	if failures := enrichTopologies(context.Background(), attempts, failingGeoIP{}); failures != 2 {
+	coverage := enrichTopologiesWithCoverage(context.Background(), attempts, failingGeoIP{})
+	if failures := enrichmentFailureCount(coverage.Failures); failures != 2 {
 		t.Fatalf("failures = %d", failures)
 	}
 }

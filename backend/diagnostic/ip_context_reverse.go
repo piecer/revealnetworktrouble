@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"sort"
 	"strings"
 	"time"
 )
@@ -75,11 +74,7 @@ func (s *IPContextService) reverse(ctx context.Context, address string) (out IPC
 		}
 		unique[name] = true
 	}
-	names := make([]string, 0, len(unique))
-	for name := range unique {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := sortedKeys(unique)
 	if len(names) == 0 {
 		return
 	}
