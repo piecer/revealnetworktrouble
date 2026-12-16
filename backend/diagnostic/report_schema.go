@@ -3,6 +3,7 @@ package diagnostic
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,10 +13,9 @@ import (
 // JSON tags and the result shape registry. It is the single source ARC-2 asks
 // for: consumers read the same key sets the producer is allowed to write.
 //
-// The schema expresses structure only. Relationships a JSON Schema cannot state
-// (canonical spelling, block-internal key sets, threshold semantics) stay owned
-// by the producer fixtures and the mutation corpus, and the schema says so in
-// its own notes rather than pretending otherwise.
+// This is a registry, not a standalone JSON Schema: consumers start at
+// types.report. The OpenAPI bundle relocates its refs to components.schemas.
+// Producer fixtures still own semantic relationships and thresholds.
 const ReportSchemaV1 = "report-schema-v1"
 
 // canonicalUTCFormatPattern is the format the producer writes; the schema keeps
@@ -39,7 +39,7 @@ var enumValuesByTypeName = map[string][]string{
 // detailTypeNodes maps the registered detail types to the JSON constructs they
 // mean. The stage timing block is derived from the phase constants the observer
 // can write, so the schema and the producer cannot disagree about a phase key.
-func detailTypeNodes() map[string]any {
+func detailTypeNodes(types map[string]any) map[string]any {
 	phaseProperties := map[string]any{}
 	for _, phase := range []string{ResultDetailDNSPhaseMS, ResultDetailConnectPhaseMS, ResultDetailTLSPhaseMS, ResultDetailTTFBPhaseMS} {
 		phaseProperties[phase] = map[string]any{"type": "integer", "minimum": 0}
@@ -51,26 +51,31 @@ func detailTypeNodes() map[string]any {
 		DetailTypeUTCTimestamp:            map[string]any{"type": "string", "pattern": canonicalUTCFormatPattern},
 		DetailTypeNonNegativeInteger:      map[string]any{"type": "integer", "minimum": 0},
 		DetailTypeStringArray:             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		DetailTypeTraceAttempts:           map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-		DetailTypeTopology:                map[string]any{"type": "object"},
-		DetailTypeEnrichment:              map[string]any{"type": "object"},
+		DetailTypeTraceAttempts:           nodeForField(reflect.TypeOf([]TraceAttempt{}), types),
+		DetailTypeTopology:                nodeForField(reflect.TypeOf(Topology{}), types),
+		DetailTypeEnrichment:              nodeForField(reflect.TypeOf(EnrichmentCoverage{}), types),
 		DetailTypeStageTimingBlock:        map[string]any{"type": "object", "additionalProperties": false, "properties": phaseProperties},
-		DetailTypeSampleStatsBlock:        map[string]any{"type": "object"},
+		DetailTypeSampleStatsBlock:        nodeForField(reflect.TypeOf(SampleStats{}), types),
 		DetailTypeResolverComparisonBlock: map[string]any{"type": "object"},
 	}
 }
 
-// tracerouteGenericShapeCanCarryAggregate reports the one generic outcome where an
-// attempt could actually have run for a traceroute result. The executed outcomes
-// have their own traceroute shapes; invalid_address and connection_failed are
-// recorded before any attempt ran, and the unobserved codes are recorded before
-// any observation, so no aggregate could exist for them. A cancellation is the
-// generic case where an attempt ran and was still recorded as a runner outcome —
-// that is the producer-witnessed case the schema must not reject. Registering the
-// aggregate for a code where no attempt could run would let a consumer accept a
-// block the producer can never write.
-func tracerouteGenericShapeCanCarryAggregate(code string) bool {
-	return code == "cancelled"
+// Multi-kind registry rows union their optional blocks. A trace never carries
+// sample_stats. Separate its pre-observation outcome from a completed checker
+// that published attempt counters, including the cancelled witness.
+func schemaResultShapes() []ResultShapeContract {
+	var shapes []ResultShapeContract
+	for _, row := range producerResultShapeRegistry {
+		if len(row.Kinds) > 1 && ContainsKind(row.Kinds, KindTraceroute) && len(row.OptionalDetails) > 0 {
+			row.Kinds = slices.DeleteFunc(slices.Clone(row.Kinds), func(k Kind) bool { return k == KindTraceroute })
+			shapes = append(shapes, noDetailShape("traceroute_"+row.Name, []Kind{KindTraceroute}, row.Status, row.ErrorCode))
+			if row.ErrorCode == "cancelled" {
+				shapes = append(shapes, traceShape("traceroute_execution_cancelled", row.Status, row.ErrorCode, true))
+			}
+		}
+		shapes = append(shapes, row)
+	}
+	return shapes
 }
 
 func MarshalReportSchema() ([]byte, error) {
@@ -80,8 +85,9 @@ func MarshalReportSchema() ([]byte, error) {
 	if !ok {
 		return nil, nil
 	}
+	detailNodes := detailTypeNodes(types)
 	resultNode["oneOf"] = []any{}
-	for _, shape := range producerResultShapeRegistry {
+	for _, shape := range schemaResultShapes() {
 		kindNode := map[string]any{"type": "string", "const": string(shape.Kinds[0])}
 		if len(shape.Kinds) > 1 {
 			// The producer may write any kind the shape registers, so the schema
@@ -102,7 +108,6 @@ func MarshalReportSchema() ([]byte, error) {
 			"shape": shape.Name,
 		}
 		required := []string{"kind", "status", "address", "latency_ms", "started_at"}
-		detailNodes := detailTypeNodes()
 		detailProperties := map[string]any{}
 		for _, detail := range shape.RequiredDetails {
 			detailProperties[detail.Key] = detailSchemaNode(detail, detailNodes)
@@ -110,13 +115,8 @@ func MarshalReportSchema() ([]byte, error) {
 		for _, detail := range shape.OptionalDetails {
 			detailProperties[detail.Key] = detailSchemaNode(detail, detailNodes)
 		}
-		// The attempt aggregate is the traceroute kind's own block, not a closed
-		// aggregate block, so it is never in OptionalDetails. A generic shape may
-		// only claim it for the outcome where an attempt could actually have run.
-		if ContainsKind(shape.Kinds, KindTraceroute) && tracerouteGenericShapeCanCarryAggregate(shape.ErrorCode) {
-			for _, key := range traceAggregateKeys {
-				detailProperties[key] = detailSchemaNode(ResultDetailContract{Key: key, Type: traceAggregateType(key)}, detailNodes)
-			}
+		if len(shape.RequiredDetails) > 0 {
+			required = append(required, "details")
 		}
 		if len(detailProperties) > 0 {
 			branch["properties"].(map[string]any)["details"] = map[string]any{
@@ -131,7 +131,7 @@ func MarshalReportSchema() ([]byte, error) {
 			required = append(required, "error_code")
 		}
 		branch["required"] = required
-		types["result"].(map[string]any)["oneOf"] = append(types["result"].(map[string]any)["oneOf"].([]any), branch)
+		resultNode["oneOf"] = append(resultNode["oneOf"].([]any), branch)
 	}
 
 	document := map[string]any{
@@ -161,7 +161,7 @@ func buildTypeNode(t reflect.Type, types map[string]any) any {
 	node := map[string]any{"type": "object", "additionalProperties": false}
 	types[name] = node
 	properties := map[string]any{}
-	var required []string
+	required := []string{}
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
 		tag := field.Tag.Get("json")
@@ -190,8 +190,10 @@ func nodeForField(t reflect.Type, types map[string]any) any {
 	switch t.Kind() {
 	case reflect.String:
 		return map[string]any{"type": "string"}
-	case reflect.Int, reflect.Int64:
+	case reflect.Int, reflect.Int64, reflect.Uint:
 		return map[string]any{"type": "integer", "minimum": 0}
+	case reflect.Float64:
+		return map[string]any{"type": "number"}
 	case reflect.Bool:
 		return map[string]any{"type": "boolean"}
 	case reflect.Slice:
