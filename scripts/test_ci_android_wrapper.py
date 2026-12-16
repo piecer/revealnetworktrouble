@@ -30,7 +30,11 @@ class AndroidWrapperVerificationTests(unittest.TestCase):
     def test_checked_in_wrapper_matches_independently_pinned_release(self):
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Gradle wrapper verified: 9.9.3", result.stdout)
+        self.assertIn("Gradle wrapper verified: 9.9.4", result.stdout.splitlines())
+        self.assertIn("wrapper JAR SHA-256: 621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
+                      result.stdout.splitlines())
+        self.assertIn("distribution SHA-256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
+                      result.stdout.splitlines())
 
     def test_canonical_comments_and_blank_lines_are_accepted(self):
         properties = self.wrapper / "gradle-wrapper.properties"
@@ -78,11 +82,11 @@ class AndroidWrapperVerificationTests(unittest.TestCase):
     def test_other_distribution_url_is_rejected(self):
         properties = self.wrapper / "gradle-wrapper.properties"
         original = properties.read_text()
-        pinned_url = "https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip"
+        pinned_url = "https\\://services.gradle.org/distributions/gradle-9.9.4-bin.zip"
         self.assertIn(pinned_url, original)
         for other_url in (
-            pinned_url.replace("9.9.3", "9.9.2"),
-            pinned_url.replace("9.9.3", "9.9.4"),
+            pinned_url.replace("9.9.4", "9.9.3"),
+            pinned_url.replace("9.9.4", "9.9.5"),
             pinned_url.replace("services.gradle.org", "example.invalid"),
         ):
             with self.subTest(url=other_url):
@@ -94,8 +98,8 @@ class AndroidWrapperVerificationTests(unittest.TestCase):
     def test_previous_distribution_pins_are_rejected(self):
         properties = self.wrapper / "gradle-wrapper.properties"
         previous_pins = {
-            "distributionUrl": "https\\://services.gradle.org/distributions/gradle-9.9.2-bin.zip",
-            "distributionSha256Sum": "971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b",
+            "distributionUrl": "https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip",
+            "distributionSha256Sum": "4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b",
         }
         properties.write_text("\n".join(
             key + "=" + previous_pins[key] if key in previous_pins else line
