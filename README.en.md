@@ -59,6 +59,10 @@ curl --fail -X POST http://127.0.0.1:8080/api/v1/reports \
   -d '{"timeout_ms":5000,"targets":[{"kind":"dns","address":"example.com"},{"kind":"https","address":"https://example.com"}]}'
 ```
 
+## External LLM tools
+
+Use the [integration guide](docs/LLM.md), [self-contained OpenAPI 3.1 file](docs/openapi.json) and [document index](llms.txt). Set a trusted API origin in a private import copy; keep Bearer credentials in the connector, not the prompt. Start with `getChecks`, then call `createReport` once for authorized targets. Measurements originate at the API host. HTTP 200 can contain failed checks. `lookupIPContext` is a separate, consent-based lookup; never send every hop automatically.
+
 ## Typical workflows
 
 | Symptom | Checks | Interpretation |

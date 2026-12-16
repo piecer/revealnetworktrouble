@@ -13,6 +13,7 @@
 - `CHECKNETWORK_API_KEY`: `public` 모드에서 필수인 Bearer API key
 - `CHECKNETWORK_RATE_LIMIT_PER_MINUTE`: `public` 모드에서 필수인 source IP별 분당 요청 상한. 활성 client window는 프로세스당 최대 4096개로 제한된다.
 - `CHECKNETWORK_ALLOWED_ORIGINS`: 쉼표로 구분한 웹 origin, 기본값은 로컬 3000 포트
+- `CHECKNETWORK_GEOIP`: `on`(기본) 또는 `off`. `off`면 traceroute의 GeoIP 공급자 조회를 하지 않는다. [IP 추가 정보](IP-CONTEXT.md)와 DNS 조회는 별개다. 기본 Compose는 이 변수를 전달하지 않으므로 필요하면 운영자가 관리하는 API 서비스 환경에 명시한다.
 - `CHECKNETWORK_GEOIP_URL`: traceroute 공인 IP의 위치/ASN 조회 API base URL, 기본값 `https://ipwho.is/`
 - `CHECKNETWORK_DNS_REFERENCE`: 선택적 DNS A 레코드 비교용 기준 해석기의 IP literal과 포트. 미설정·빈 값이면 추가 비교 조회를 하지 않는다. 명시한 값은 `IP:port` 또는 `[IPv6]:port` 형식이어야 하며 hostname·zone·비정규 포트·값 주변 공백은 시작 단계에서 거부한다. `public` 모드는 기준 IP에도 기존 공인 주소 정책을 적용한다.
 
@@ -25,7 +26,7 @@ Android release는 빈 API base로 시작해 운영 HTTPS origin을 명시적으
 
 `FileProvider`는 exported=false이고 `cache/shared-reports/`만 노출하며 chooser에는 read grant만 준다. raw URI lease 15분은 wall clock expiry를 앱 프로세스가 `observe()`한 경우 revoke/delete하는 **process-observed** policy다. process death 뒤 stock provider grant expiry, recipient의 already-open descriptor 또는 복사본은 제어하지 못한다. 이 동작은 emulator/physical-device process-death acceptance 전까지 보장으로 확대하지 않는다.
 
-traceroute의 공인 IP는 서버에서 GeoIP 제공자에 전달된다. 사내 정책상 외부 조회를 제한해야 한다면 호환되는 내부 프록시를 `CHECKNETWORK_GEOIP_URL`로 지정한다. 성공 조회는 프로세스 메모리에 최대 2048개, 24시간 TTL의 LRU 캐시로 보관되며 GeoIP 실패는 traceroute 상태에 영향을 주지 않는다.
+기본 설정에서는 traceroute의 공인 IP가 서버에서 GeoIP 제공자에 전달될 수 있다. 조회를 금지하려면 `CHECKNETWORK_GEOIP=off`를 사용한다. 승인된 내부 프록시로만 조회하려면 호환되는 프록시 주소를 `CHECKNETWORK_GEOIP_URL`로 지정한다. 성공 조회는 프로세스 메모리에 최대 2048개, 24시간 TTL의 LRU 캐시로 보관되며 GeoIP 실패는 traceroute 상태에 영향을 주지 않는다.
 
 Geo 상세정보는 같은 공급자 응답의 추가 필드를 보존한다. 이를 위해 IP별 별도 조회나 새 공급자를 추가하지 않는다. `geo_details=1`은 report 응답 확장에 대한 선택이며 GeoIP 외부 조회를 끄는 설정이 아니다. Web/Android가 이 쿼리를 보내도 구서버의 기본 응답을 재시도 없이 사용할 수 있어 서버와 클라이언트를 순차 갱신할 수 있다. 기존 클라이언트의 쿼리 없는 응답 형식은 유지된다. 별도 DB·유료 플랜·새 환경변수는 필요 없다.
 
