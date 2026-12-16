@@ -17,6 +17,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -26,12 +33,9 @@ public final class LocalProbeTransport {
     interface Resolver { InetAddress[] resolve(String host) throws IOException; }
     private static final java.util.concurrent.Semaphore EXECUTIONS=new java.util.concurrent.Semaphore(2);
     private static final java.util.concurrent.ThreadFactory DAEMONS=task->{Thread thread=new Thread(task,"local-probe");thread.setDaemon(true);return thread;};
-    // A cancelled Future is not a retired native lookup. ThreadPoolExecutor retains
-    // its physical worker until resolve actually returns; the handoff queue holds no work.
-    private static final java.util.concurrent.ThreadPoolExecutor DNS=new java.util.concurrent.ThreadPoolExecutor(
-        2,2,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.SynchronousQueue<>(),DAEMONS);
+    private static final DnsPool DNS=new DnsPool();
     private static final java.util.concurrent.ScheduledThreadPoolExecutor WATCHDOG=new java.util.concurrent.ScheduledThreadPoolExecutor(2,DAEMONS);
-    static { DNS.allowCoreThreadTimeOut(true);WATCHDOG.setRemoveOnCancelPolicy(true); }
+    static { WATCHDOG.setRemoveOnCancelPolicy(true); }
     private final Resolver resolver;
     private final javax.net.ssl.SSLSocketFactory tlsFactory;
     private final int totalBudgetMs;
@@ -275,22 +279,51 @@ public final class LocalProbeTransport {
         }
         return text.length()==prefix.length()||text.charAt(prefix.length())==' ';
     }
+    // A worker may not yet be waiting for another job when its last result is
+    // published. Buffer that handoff, but never admit more than two lookups
+    // (including those still running after cancellation) across all calls.
+    static class DnsPool extends ThreadPoolExecutor {
+        private static final int LIMIT=2;
+        private final Semaphore slots=new Semaphore(LIMIT);
+
+        DnsPool() {
+            super(LIMIT,LIMIT,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(LIMIT),DAEMONS);
+            allowCoreThreadTimeOut(true);
+        }
+
+        Lookup lookup(Callable<InetAddress[]> query) throws Capacity {
+            Lookup task=new Lookup(query);
+            if(!slots.tryAcquire())throw new Capacity();
+            try {execute(task);}
+            catch(java.util.concurrent.RejectedExecutionException e){slots.release();throw new Capacity();}
+            return task;
+        }
+
+        final class Lookup extends FutureTask<InetAddress[]> {
+            private final CountDownLatch retired=new CountDownLatch(1);
+            Lookup(Callable<InetAddress[]> query){super(query);}
+            @Override public void run() {
+                try {super.run();}
+                finally {
+                    // done() can run on the cancelling thread before native DNS exits.
+                    slots.release();
+                    retired.countDown();
+                }
+            }
+        }
+    }
     private InetAddress[] resolve(String host,Scope scope) throws IOException {
         scope.check();
-        java.util.concurrent.Future<InetAddress[]> future;
-        try {future=DNS.submit(()->resolver.resolve(host));}
-        catch(java.util.concurrent.RejectedExecutionException e){throw new Capacity();}
+        DnsPool.Lookup future=DNS.lookup(()->{scope.check();return resolver.resolve(host);});
         try {
-            while(true) {
+            while(!future.retired.await(Math.min(25,remaining(scope.deadline)),TimeUnit.MILLISECONDS)) {
                 scope.check();
-                try {
-                    InetAddress[] values=future.get(Math.min(25,remaining(scope.deadline)),java.util.concurrent.TimeUnit.MILLISECONDS);
-                    scope.check();
-                    if(values==null||values.length==0||values.length>64)throw new IOException();
-                    for(InetAddress value:values)if(value==null)throw new IOException();
-                    return values.clone();
-                } catch(java.util.concurrent.TimeoutException e){scope.check();}
             }
+            scope.check();
+            InetAddress[] values=future.get();
+            if(values==null||values.length==0||values.length>64)throw new IOException();
+            for(InetAddress value:values)if(value==null)throw new IOException();
+            return values.clone();
         } catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException();}
           catch(java.util.concurrent.ExecutionException e){throw new IOException();}
         finally {future.cancel(true);}

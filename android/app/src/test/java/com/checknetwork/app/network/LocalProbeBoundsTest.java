@@ -110,6 +110,33 @@ public final class LocalProbeBoundsTest {
         }finally{release.countDown();assertTrue(finished.await(1,TimeUnit.SECONDS));Thread.sleep(30);}
         assertEquals("healthy",result(new LocalProbeTransport(),CheckKind.DNS,"localhost",1000).getString("status"));
     }
+    @Test public void completedLookupsDoNotBlockAdmissionWhileWorkersReturnToThePool() throws Exception {
+        // Hold each worker after its Future publishes, before it can take the next job.
+        CountDownLatch retiring=new CountDownLatch(2), release=new CountDownLatch(1);
+        LocalProbeTransport.DnsPool pool=new LocalProbeTransport.DnsPool() {
+            @Override protected void afterExecute(Runnable job,Throwable error) {
+                retiring.countDown();
+                try {release.await(5,TimeUnit.SECONDS);}
+                catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+            }
+        };
+        try {
+            InetAddress[] answers={InetAddress.getLoopbackAddress()};
+            for(int i=0;i<2;i++)assertSame(answers,pool.lookup(()->answers).get(1,TimeUnit.SECONDS));
+            assertTrue(retiring.await(1,TimeUnit.SECONDS));
+            Future<InetAddress[]> next=pool.lookup(()->answers);
+            AtomicInteger cancelledCalls=new AtomicInteger();
+            Future<InetAddress[]> cancelled=pool.lookup(()->{cancelledCalls.incrementAndGet();return answers;});
+            assertThrows(java.io.IOException.class,()->pool.lookup(()->answers));
+            assertTrue(cancelled.cancel(true));
+            release.countDown();
+            assertSame(answers,next.get(1,TimeUnit.SECONDS));
+            pool.shutdown();assertTrue(pool.awaitTermination(2,TimeUnit.SECONDS));
+            assertEquals(0,cancelledCalls.get());
+        } finally {
+            release.countDown();pool.shutdownNow();assertTrue(pool.awaitTermination(2,TimeUnit.SECONDS));
+        }
+    }
     @Test public void twentyTargetsAreSerialAndSummaryCountsMatch() throws Exception {
         AtomicInteger active=new AtomicInteger(),maximum=new AtomicInteger(),count=new AtomicInteger();
         LocalProbeTransport engine=engine(h->{int n=active.incrementAndGet();maximum.accumulateAndGet(n,Math::max);count.incrementAndGet();try{return new InetAddress[]{InetAddress.getLoopbackAddress()};}finally{active.decrementAndGet();}});
