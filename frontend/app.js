@@ -141,10 +141,6 @@ export function normalizeIPLabelRows(rows, maximum = LABEL_RECORDS) {
   return { labels: new Map(kept), invalid, omitted: duplicates + Math.max(0, sorted.length - kept.length) };
 }
 
-function escapeHTML(value) {
-  return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
-}
-
 function sanitizeCredentialReflection(value, credential) {
   if (!credential) return value;
   const escaped = credential.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -4371,9 +4371,9 @@ test('every text color clears WCAG AA against the surface that rule renders on',
   // A rule resolves on the background it declares, otherwise on its container surface.
   const containerSurface = {
     'body': 'body', '.panel': '--panel', '.mapping-table th': '#10120f', '.mapping-table td': '#101210',
-    '.common-prefix-card': '#101210', '.topology': '#0b0e0b', '.topology-foot': '#0e110e',
+    '.common-prefix-card': '#101210',
     '.topology-color-legend': '#162014', '.ip-context-panel': '#101510', '.geo-target-legend': '#101510',
-    '.geo-node-panel': '#101510', '.topology-geo-list button': '#101510', '.node-card': '#131612',
+    '.geo-node-panel': '#101510', '.topology-geo-list button': '#101510',
     '.finding': '#191c17', '.standalone-topology .topology-node': '#111510', '.topology-link': '#0e1313',
     '.topology-route': '#101217', '.topology-inspector': '#101210', '.secondary-results': '#0b0d0b',
     '.connection-settings': '--panel', '.error': '#271412', '.request-alert': '#271412',
@@ -4382,7 +4382,7 @@ test('every text color clears WCAG AA against the surface that rule renders on',
     '.unknown-node-toggle': '#111410', '.finding-toggle': '#161b14',
     '.topology-view-controls span': '#0d110d', '.common-family': '#0d0f0c', '.common-members li': '#0d0f0c',
     '.ip-context-controls button': '#1b251b', '.mapping-delete': '#271412', '.topology-node-tooltip': '#0b1729',
-    '.common-prefix-skipped': '#101210', '.topology-badge': '#0b0e0b', '.summary': '--panel',
+    '.common-prefix-skipped': '#101210', '.summary': '--panel',
     '.result': '--panel', 'h1': 'body', '.lead': 'body', '.section-description': '--panel',
     'dl div': '--panel', '.main-nav a': 'body'
   };

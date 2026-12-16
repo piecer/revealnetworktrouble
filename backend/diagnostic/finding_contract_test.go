@@ -8,6 +8,11 @@ import (
 	"testing"
 )
 
+func validFindingCode(code FindingCode) bool {
+	index := sort.Search(len(findingRegistry), func(index int) bool { return findingRegistry[index].Code >= code })
+	return index < len(findingRegistry) && findingRegistry[index].Code == code
+}
+
 func TestProducerFindingContractIsSortedCompleteAndDeterministic(t *testing.T) {
 	first, err := MarshalFindingContract()
 	if err != nil {

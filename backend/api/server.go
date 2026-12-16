@@ -690,23 +690,6 @@ func reportHasResultCode(report diagnostic.Report, code string) bool {
 	return false
 }
 
-func marshalCompactResponse(report diagnostic.Report) ([]byte, error) {
-	return marshalCompactResponseWithBuilder(report, func(value diagnostic.Report) ([]byte, error) {
-		// Leave one byte outside this candidate cap for the final newline. A
-		// candidate that reaches the cap is still classified as non-fitting by
-		// the strict exclusive response check below.
-		return marshalClosedResponse(value, diagnostic.CompactTopologyMaxResponseBytes-1, false)
-	}, diagnostic.BuildCompactTopologyWithOptions)
-}
-
-func marshalCompactResponseForTest(report diagnostic.Report, marshal compactReportMarshaler) ([]byte, error) {
-	return marshalCompactResponseWithBuilder(report, marshal, diagnostic.BuildCompactTopologyWithOptions)
-}
-
-func marshalCompactResponseWithBuilder(report diagnostic.Report, marshal compactReportMarshaler, buildTopology compactTopologyBuilder) ([]byte, error) {
-	return marshalCompactResponseRetainingSnapshot(report, marshal, buildTopology, nil)
-}
-
 // Retain the exact typed winner; optional extensions must not reconstruct it
 // from JSON or run topology rollback again after legacy fitting has finished.
 func marshalCompactResponseRetainingSnapshot(report diagnostic.Report, marshal compactReportMarshaler, buildTopology compactTopologyBuilder, winner *diagnostic.Report) ([]byte, error) {

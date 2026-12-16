@@ -34,7 +34,6 @@ import com.checknetwork.app.core.ReportRequest;
 import com.checknetwork.app.network.ApiConnectionConfig;
 import com.checknetwork.app.network.TransportException;
 import com.checknetwork.app.state.RequestState;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;

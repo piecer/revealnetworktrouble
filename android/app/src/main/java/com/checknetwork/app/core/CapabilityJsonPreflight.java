@@ -80,7 +80,7 @@ final class CapabilityJsonPreflight {
                 Set<String> names = new HashSet<>();
                 while (reader.hasNext()) {
                     String name = reader.nextName();
-                    if (!wellFormedUtf16(name) || !names.add(name)) throw invalid();
+                    if (!Utf16.isWellFormed(name) || !names.add(name)) throw invalid();
                     validateValue(reader, depth + 1);
                 }
                 reader.endObject();
@@ -92,23 +92,13 @@ final class CapabilityJsonPreflight {
                 reader.endArray();
             }
             case STRING -> {
-                if (!wellFormedUtf16(reader.nextString())) throw invalid();
+                if (!Utf16.isWellFormed(reader.nextString())) throw invalid();
             }
             case NUMBER -> reader.nextString();
             case BOOLEAN -> reader.nextBoolean();
             case NULL -> reader.nextNull();
             default -> throw invalid();
         }
-    }
-
-    private static boolean wellFormedUtf16(String value) {
-        for (int index = 0; index < value.length(); index++) {
-            char current = value.charAt(index);
-            if (Character.isHighSurrogate(current)) {
-                if (++index >= value.length() || !Character.isLowSurrogate(value.charAt(index))) return false;
-            } else if (Character.isLowSurrogate(current)) return false;
-        }
-        return true;
     }
 
     static IllegalArgumentException invalid() {

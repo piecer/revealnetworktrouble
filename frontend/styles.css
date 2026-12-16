@@ -31,14 +31,9 @@ textarea { width:100%; min-height:112px; margin-top:6px; padding:13px 14px; resi
 textarea:focus { border-color:#6b754e; box-shadow:0 0 0 2px rgba(201,255,70,.08); }
 .topology-inputs label:nth-child(2) input,.topology-inputs label:nth-child(3) input { padding-right:40px; }
 .topology-inputs .primary { height:48px; }
-.standalone-topology .topology { margin-top:24px; }
 #topology-view { width:calc(100vw - 32px); margin-left:calc((100% - 100vw) / 2 + 16px); }
 #geo-map-view { width:calc(100vw - 32px); margin-left:calc((100% - 100vw) / 2 + 16px); }
 #topology-report-section { padding:24px; }
-#topology-result-summary dl { flex-wrap:wrap; justify-content:flex-end; }
-#topology-result-summary dd small { color:var(--text-3); font-size:8px; letter-spacing:.08em; }
-#topology-result-summary .metric-hop { border-left-color:#67d5ff; }
-#topology-result-summary .metric-node { border-left-color:var(--lime); }
 .empty-topology { padding:30px; color:var(--muted); text-align:center; }
 .button-link { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; }
 
@@ -80,7 +75,6 @@ textarea:focus { border-color:#6b754e; box-shadow:0 0 0 2px rgba(201,255,70,.08)
 .topology-label-actions { display:flex; align-items:center; gap:7px; }
 .topology-label-actions .primary { height:39px; padding:0 15px; }
 .topology-label-form .mapping-message { grid-column:2/-1; min-height:14px; margin:0; }
-.import-button { cursor:pointer; font-size:12px; }
 .ip-label-form { display:grid; grid-template-columns:1fr 1.4fr 1.4fr auto; align-items:end; gap:10px; }
 .ip-label-form label { color:var(--muted); font-size:11px; }
 .ip-label-form input { margin-top:6px; }
@@ -116,11 +110,9 @@ textarea:focus { border-color:#6b754e; box-shadow:0 0 0 2px rgba(201,255,70,.08)
 .empty-mapping { padding:28px !important; color:var(--muted); text-align:center; }
 .section-head { display:flex; justify-content:space-between; align-items:end; gap:24px; margin-bottom:28px; }
 h2 { margin:5px 0 0; font-size:26px; letter-spacing:-.03em; }
-.api-field { min-width:300px; color:var(--muted); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
 input,select,button { font:inherit; }
 input,select { width:100%; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--surface); color:var(--ink); padding:13px 14px; outline:none; }
 input:focus,select:focus { border-color:#6b754e; box-shadow:0 0 0 2px rgba(201,255,70,.08); }
-.api-field input { margin-top:6px; padding:9px 11px; color:#c8c9c0; font-family:ui-monospace, monospace; font-size:12px; text-transform:none; }
 .section-head.setup-head { flex-direction:row; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
 .setup-head > div,.workspace-status { display:flex; align-items:center; gap:10px; }
 #diagnostics-view h2 { font-size:22px; line-height:1.3; margin:0; }
@@ -201,50 +193,14 @@ dt { color:var(--muted); font-size:11px; } dd { margin:3px 0 0; font:600 17px ui
 .result p { margin:3px 0 0; color:#b9bdb4; font-size:14px; }
 .result strong { font-size:14px; }
 .result time { text-align:right; color:#c4c5bd; font:14px ui-monospace,monospace; font-variant-numeric:tabular-nums; }
-.topology { --route-color:var(--lime); grid-column:1/-1; min-width:0; margin-top:4px; border:1px solid #343b2b; border-radius:8px; overflow:hidden; background:radial-gradient(circle at 12% 0%,rgba(201,255,70,.07),transparent 28%),#0b0e0b; box-shadow:inset 0 1px rgba(255,255,255,.025); }
-.topology-head { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:18px 20px 14px; }
-.topology-kicker { display:block; color:var(--text-3); font:700 9px ui-monospace,monospace; letter-spacing:.18em; }
 .topology-color-legend { padding:14px 18px; border:1px solid #303b2d; background:linear-gradient(115deg,#162014,#0c120f); border-radius:8px; color:#b9c3b4; font:11px/1.8 ui-monospace,monospace; }
 .topology-color-legend p { margin:4px 0; }
 .topology-color-legend strong { color:#e5eddc; letter-spacing:.08em; margin-right:12px; }
 .rtt-scale { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; }
 .rtt-scale span::before { content:""; display:inline-block; width:10px; height:10px; margin-right:7px; border-radius:50%; background:var(--rtt); box-shadow:0 0 0 3px color-mix(in srgb,var(--rtt) 15%,transparent); }
 #topology-target-filter .target-toggles label i { background:var(--route-color); box-shadow:0 0 8px color-mix(in srgb,var(--route-color) 35%,transparent); }
-.topology h4 { margin:3px 0 0; color:var(--ink); font-size:17px; letter-spacing:-.02em; }
-.topology-badge { display:flex; align-items:center; gap:7px; padding:6px 10px; border:1px solid currentColor; border-radius:99px; background:color-mix(in srgb,currentColor 8%,transparent); font:700 9px ui-monospace,monospace; letter-spacing:.07em; }
-.topology-badge i,.node-card small i { width:6px; height:6px; border-radius:50%; background:currentColor; box-shadow:0 0 8px currentColor; }
-.topology-stats { display:flex; gap:0; margin:0 20px; border-block:1px solid #292d27; background:rgba(255,255,255,.015); }
-.topology-stats div { display:flex; align-items:baseline; gap:8px; min-width:140px; padding:10px 14px; border-right:1px solid #292d27; }
-.topology-stats strong { color:var(--ink); font:600 15px ui-monospace,monospace; }
-.topology-stats span { color:var(--text-3); font-size:10px; font-variant-numeric:tabular-nums; }
-.topology-viewport { overflow-x:auto; padding:27px 20px 22px; scrollbar-color:#4b5144 transparent; scrollbar-width:thin; outline:none; }
-.topology-viewport:focus-visible { box-shadow:inset 0 0 0 2px rgba(201,255,70,.45); }
-.topology-flow { display:flex; align-items:flex-start; min-width:max-content; }
 .topology-node { width:116px; flex:0 0 116px; position:relative; color:var(--route-color); }
-.node-marker { position:relative; display:flex; align-items:center; justify-content:center; width:30px; height:30px; margin:0 auto 12px; border:1px solid currentColor; border-radius:50%; background:#11150f; box-shadow:0 0 0 5px color-mix(in srgb,currentColor 9%,transparent),0 0 18px color-mix(in srgb,currentColor 13%,transparent); z-index:2; }
-.node-marker span { color:currentColor; font:700 10px ui-monospace,monospace; }
-.node-card { min-height:86px; padding:10px 11px; border:1px solid #30352c; border-radius:5px; background:linear-gradient(145deg,rgba(255,255,255,.025),transparent),#131612; text-align:left; }
-.node-hop { display:block; color:currentColor; font:700 9px ui-monospace,monospace; letter-spacing:.1em; }
-.node-card strong { display:block; margin-top:7px; color:var(--ink); font:500 10px ui-monospace,monospace; overflow-wrap:anywhere; }
-.node-card small { display:flex; align-items:center; gap:5px; margin-top:7px; color:#aeb2aa; font:10px ui-monospace,monospace; }
-.node-card small i { width:5px; height:5px; color:inherit; }
-.topology-node.degraded { --route-color:var(--amber); }
-.topology-node.unknown { --route-color:#8f958b; }
-.topology-node.failure { --route-color:var(--red); }
-.topology-node.degraded .node-card,.topology-node.failure .node-card { border-color:color-mix(in srgb,currentColor 42%,#30352c); }
-.topology-node.unknown .node-marker { border-style:dashed; box-shadow:none; }
 .topology-link { --route-color:var(--lime); position:relative; width:60px; height:30px; flex:0 0 60px; margin-top:0; color:var(--route-color); }
-.topology-link > span { position:absolute; inset:14px -3px auto; height:2px; background:currentColor; box-shadow:0 0 7px color-mix(in srgb,currentColor 35%,transparent); }
-.topology-link > span::after { content:""; position:absolute; right:-1px; top:-3px; border:4px solid transparent; border-left-color:currentColor; }
-.topology-link small { position:absolute; top:-12px; left:50%; transform:translateX(-50%); padding:1px 4px; border-radius:3px; background:#20241d; color:currentColor; font:8px ui-monospace,monospace; white-space:nowrap; }
-.topology-link.degraded { --route-color:var(--amber); }
-.topology-link.unknown { --route-color:#8f958b; }
-.topology-link.failure { --route-color:var(--red); }
-.topology-link.unknown > span,.topology-link.failure > span { height:1px; background:repeating-linear-gradient(90deg,currentColor 0 5px,transparent 5px 9px); box-shadow:none; }
-.topology-foot { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:12px 20px; border-top:1px solid #292d27; background:#0e110e; }
-.topology-legend { display:flex; align-items:center; gap:14px; flex-wrap:wrap; color:var(--muted); font:600 9px ui-monospace,monospace; letter-spacing:.04em; }
-.topology-legend span::before { content:""; display:inline-block; width:6px; height:6px; margin-right:5px; border-radius:50%; background:currentColor; box-shadow:0 0 5px currentColor; }
-.topology-foot p { max-width:430px; margin:0; color:var(--text-3); text-align:right; font-size:9px; line-height:1.45; }
 .error { padding:15px 18px; border:1px solid #773c35; background:#271412; color:#ff9b8e; }
 [hidden] { display:none !important; }
 @media (max-width:700px) {
@@ -255,7 +211,6 @@ dt { color:var(--muted); font-size:11px; } dd { margin:3px 0 0; font:600 17px ui
   .topology-label-form { grid-template-columns:1fr; }
   .topology-label-form .mapping-message { grid-column:1; }
   .topology-inputs .topology-target-field { grid-row:auto; }
-  .api-field { min-width:0; width:100%; }
   .primary { width:100%; }
   dl { width:100%; } dl div { flex:1; min-width:0; padding-left:10px; }
   #summary dl > div:nth-child(n+5) { grid-column:1/-1; }
@@ -263,15 +218,8 @@ dt { color:var(--muted); font-size:11px; } dd { margin:3px 0 0; font:600 17px ui
   .result { grid-template-columns:minmax(0,1fr) max-content; }
   .result time { grid-area:1/2; }
   .result > div,.result strong { grid-column:1/-1; }
-  .topology { grid-column:1/-1; }
-  .topology-head { align-items:flex-start; padding:15px; }
-  .topology-stats { margin:0 15px; }
-  .topology-stats div { min-width:0; flex:1; display:grid; gap:0; padding:9px 8px; }
-  .topology-viewport { padding:27px 15px 19px; }
   .topology-node { width:104px; flex-basis:104px; }
   .topology-link { width:38px; flex-basis:38px; }
-  .topology-foot { align-items:flex-start; flex-direction:column; padding:12px 15px; }
-  .topology-foot p { text-align:left; }
 
   #topology-view { width:100%; margin-left:0; }
   #geo-map-view { width:100%; margin-left:0; }
@@ -365,7 +313,7 @@ dt { color:var(--muted); font-size:11px; } dd { margin:3px 0 0; font:600 17px ui
 .native-import { display:flex; min-width:0; flex-direction:column; gap:5px; color:var(--muted); font-size:11px; }
 .native-file-input { max-width:320px; padding:5px; }.native-file-input::file-selector-button { min-height:38px; margin-right:10px; border:1px solid #4a4c45; background:#151815; color:var(--ink); }
 :where(a,button,input,select,textarea,summary,[tabindex]):focus-visible { outline:2px solid var(--lime); outline-offset:2px; box-shadow:0 0 0 2px #0d0f0d; }
-.target-toggles label:has(input:focus-visible),.geo-route-legend label:has(input:focus-visible),.unknown-node-toggle:has(input:focus-visible) { outline:2px solid var(--lime); outline-offset:2px; }
+.target-toggles label:has(input:focus-visible),.unknown-node-toggle:has(input:focus-visible) { outline:2px solid var(--lime); outline-offset:2px; }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto !important; animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } }
 @media (max-width:960px) {
   .symptom-presets { grid-template-columns:minmax(0,1fr) repeat(4,auto); }
@@ -404,7 +352,7 @@ dt { color:var(--muted); font-size:11px; } dd { margin:3px 0 0; font:600 17px ui
   .target-row select { font-weight:500; }
   .summary { gap:12px; }
   .analysis-verdict strong { flex-basis:100%; font-size:19px; }
-  .evidence-scroll,[data-analysis-section="raw"] details,.topology-viewport,.mapping-table-wrap { max-width:100%; overflow-x:auto; }
+  .evidence-scroll,[data-analysis-section="raw"] details,.mapping-table-wrap { max-width:100%; overflow-x:auto; }
 }
 @media (max-width:400px) { .connection-actions { display:grid; } }
 @media (max-width:680px) {

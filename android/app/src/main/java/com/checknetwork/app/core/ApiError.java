@@ -48,7 +48,7 @@ public final class ApiError {
     }
 
     private static Definition definition(int status, String body) {
-        if (body == null || body.length() > MAX_ERROR_BODY_CHARS || !isWellFormedUtf16(body)) return null;
+        if (body == null || body.length() > MAX_ERROR_BODY_CHARS || !Utf16.isWellFormed(body)) return null;
         try (JsonReader reader = new JsonReader(new StringReader(body))) {
             reader.setLenient(false);
             ParsedError parsed = new StrictErrorReader(reader).read();
@@ -57,16 +57,6 @@ public final class ApiError {
         } catch (IOException | RuntimeException malformed) {
             return null;
         }
-    }
-
-    private static boolean isWellFormedUtf16(String value) {
-        for (int index = 0; index < value.length(); index++) {
-            char current = value.charAt(index);
-            if (Character.isHighSurrogate(current)) {
-                if (++index >= value.length() || !Character.isLowSurrogate(value.charAt(index))) return false;
-            } else if (Character.isLowSurrogate(current)) return false;
-        }
-        return true;
     }
 
     private static ApiError invalid(int status) {
@@ -191,7 +181,7 @@ public final class ApiError {
             countToken();
             if (++properties > MAX_PROPERTIES) throw malformed();
             String name = reader.nextName();
-            if (name.length() > MAX_WIRE_STRING_CHARS || !isWellFormedUtf16(name) || !seen.add(name))
+            if (name.length() > MAX_WIRE_STRING_CHARS || !Utf16.isWellFormed(name) || !seen.add(name))
                 throw malformed();
             return name;
         }
@@ -199,7 +189,7 @@ public final class ApiError {
         private String nextBoundedString() throws IOException {
             if (nextToken() != JsonToken.STRING) throw malformed();
             String value = reader.nextString();
-            if (value.length() > MAX_WIRE_STRING_CHARS || !isWellFormedUtf16(value)) throw malformed();
+            if (value.length() > MAX_WIRE_STRING_CHARS || !Utf16.isWellFormed(value)) throw malformed();
             return value;
         }
 

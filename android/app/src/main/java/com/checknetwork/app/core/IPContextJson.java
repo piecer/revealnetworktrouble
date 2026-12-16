@@ -106,13 +106,7 @@ final class IPContextJson {
                 }
             } else out.append(c);
         }
-        if (!closed) throw invalid();
-        for (int i = 0; i < out.length(); i++) {
-            char c = out.charAt(i);
-            if (Character.isHighSurrogate(c)) {
-                if (++i == out.length() || !Character.isLowSurrogate(out.charAt(i))) throw invalid();
-            } else if (Character.isLowSurrogate(c)) throw invalid();
-        }
+        if (!closed || !Utf16.isWellFormed(out)) throw invalid();
         return out.toString();
     }
     private void space() { while (at < text.length() && " \t\r\n".indexOf(text.charAt(at)) >= 0) at++; }

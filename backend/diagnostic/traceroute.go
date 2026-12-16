@@ -314,10 +314,6 @@ func traceAttemptEligible(attempt TraceAttempt) bool {
 	return attempt.ErrorCode == "" && attempt.Topology != nil && attempt.Status == topologyStatus(*attempt.Topology)
 }
 
-func enrichTopologies(ctx context.Context, attempts []TraceAttempt, lookup GeoIPLookup) int {
-	return enrichmentFailureCount(enrichTopologiesWithCoverage(ctx, attempts, lookup).Failures)
-}
-
 func enrichTopologiesWithCoverage(ctx context.Context, attempts []TraceAttempt, lookup GeoIPLookup) EnrichmentCoverage {
 	type enrichment struct {
 		public   bool

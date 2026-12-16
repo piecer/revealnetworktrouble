@@ -229,7 +229,7 @@ func sortedDetailKeys(details []ResultDetailContract) []string {
 	return keys
 }
 
-func sortedKeys(m map[string]any) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for key := range m {
 		keys = append(keys, key)

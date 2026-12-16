@@ -239,8 +239,8 @@ func TestBuildCheckersAppliesPolicyOnlyInPublicModeAndRetainsProbedTraceroute(t 
 	}
 
 	publicPolicy := diagnostic.NewNetworkPolicy(nil, nil)
-	trusted := buildCheckers(api.ModeTrustedLocal, publicPolicy, nil, capability)
-	public := buildCheckers(api.ModePublic, publicPolicy, nil, capability)
+	trusted := runtimeConfig{server: api.ServerConfig{Mode: api.ModeTrustedLocal}}.buildCheckers(publicPolicy, nil, capability)
+	public := runtimeConfig{server: api.ServerConfig{Mode: api.ModePublic}}.buildCheckers(publicPolicy, nil, capability)
 	if len(trusted) != len(public) || len(public) != 13 {
 		t.Fatalf("trusted=%d public=%d", len(trusted), len(public))
 	}
@@ -276,7 +276,7 @@ func TestBuildCheckersAppliesPolicyOnlyInPublicModeAndRetainsProbedTraceroute(t 
 }
 
 func TestBuildCheckersRetainsUnavailableTracerouteForTruthfulReports(t *testing.T) {
-	checkers := buildCheckers(api.ModeTrustedLocal, nil, nil, nil)
+	checkers := runtimeConfig{server: api.ServerConfig{Mode: api.ModeTrustedLocal}}.buildCheckers(nil, nil, nil)
 	if len(checkers) != 13 {
 		t.Fatalf("checker inventory=%d, want 13 including unavailable traceroute", len(checkers))
 	}

@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 
 NDK_VERSION = "27.2.12479018"
 CMAKE_VERSION = "3.22.1"

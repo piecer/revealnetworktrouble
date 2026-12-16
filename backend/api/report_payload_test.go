@@ -16,6 +16,18 @@ import (
 	"github.com/network-troubleshooting-company/checknetwork/backend/diagnostic"
 )
 
+func marshalCompactResponse(report diagnostic.Report) ([]byte, error) {
+	return marshalReportResponse(report, diagnostic.TopologyModeCompact, false)
+}
+
+func marshalCompactResponseForTest(report diagnostic.Report, marshal compactReportMarshaler) ([]byte, error) {
+	return marshalCompactResponseWithBuilder(report, marshal, diagnostic.BuildCompactTopologyWithOptions)
+}
+
+func marshalCompactResponseWithBuilder(report diagnostic.Report, marshal compactReportMarshaler, buildTopology compactTopologyBuilder) ([]byte, error) {
+	return marshalCompactResponseRetainingSnapshot(report, marshal, buildTopology, nil)
+}
+
 func TestMarshalFullResponseMatchesEncodingJSONForGeoIPEnrichmentDTOs(t *testing.T) {
 	coverage := diagnostic.EnrichmentCoverage{
 		Provider: "geoip", Source: diagnostic.EnrichmentSourceMixed, CacheHits: 1, UpstreamFetches: 2, MaxAgeMS: 1234,

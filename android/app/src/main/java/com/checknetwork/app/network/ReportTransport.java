@@ -4,7 +4,6 @@ import com.checknetwork.app.core.ApiError;
 import com.checknetwork.app.core.CheckKind;
 import com.checknetwork.app.core.ContractLimits;
 import com.checknetwork.app.core.Report;
-import com.checknetwork.app.core.ReportParseException;
 import com.checknetwork.app.core.ReportParser;
 import com.checknetwork.app.core.ReportRequest;
 import com.checknetwork.app.core.TargetInput;
