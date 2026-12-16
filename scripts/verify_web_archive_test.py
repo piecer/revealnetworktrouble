@@ -21,7 +21,7 @@ BASE_RUNTIME = {
     "ExposedPorts": {"80/tcp": {}},
     "Env": [
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "NGINX_VERSION=1.31.10", "NJS_VERSION=1.0.2", "NJS_RELEASE=1~trixie",
+        "NGINX_VERSION=1.31.11", "NJS_VERSION=1.0.2", "NJS_RELEASE=1~trixie",
         "ACME_VERSION=0.4.2", "PKG_RELEASE=1~trixie", "DYNPKG_RELEASE=1~trixie",
     ],
     "Entrypoint": ["/docker-entrypoint.sh"],

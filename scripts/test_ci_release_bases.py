@@ -67,7 +67,10 @@ class ReleaseBaseTests(unittest.TestCase):
 
     def test_nginx_build_and_release_consumers_share_the_pinned_base(self):
         mod = module()
-        reference = mod.BASES[1]
+        reference = "nginx@sha256:de707b1306d43065f013aa76e07e2730dc380dd813e45cfd4d36a3cd54fc195d"
+        self.assertEqual(mod.BASES[1], reference)
+        self.assertEqual(verify_web_archive.PINNED_NGINX_CONFIG_DIGEST,
+                         "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268")
         for name in ("frontend/Dockerfile", "scripts/verify_web_archive_real_test.sh",
                      "scripts/verify-release.sh"):
             with self.subTest(path=name):
@@ -85,7 +88,7 @@ class ReleaseBaseTests(unittest.TestCase):
         # These config IDs are the linux/amd64 descriptors of the pinned indexes.
         config_ids = (
             "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
-            "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b",
+            "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268",
         )
         values = []
         for ref, config_id in zip(mod.BASES, config_ids):
@@ -135,7 +138,7 @@ class ReleaseBaseTests(unittest.TestCase):
         mod = module()
         config_ids = (
             "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
-            "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b",
+            "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268",
         )
         for index, ref in enumerate(mod.BASES):
             for field, value in (

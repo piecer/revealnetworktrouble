@@ -256,7 +256,7 @@ func TestAPIOfflineArchiveFoundationIsTaglessAndDaemonReadOnly(t *testing.T) {
 func TestWebOfflineArchiveRealBuildxGateIsSinglePlatformTaglessAndDaemonReadOnly(t *testing.T) {
 	realTest := repositoryFile(t, "scripts/verify_web_archive_real_test.sh")
 	for _, required := range []string{
-		"web-base-context", "chmod 0700", "FROM nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3",
+		"web-base-context", "chmod 0700", "FROM nginx@sha256:de707b1306d43065f013aa76e07e2730dc380dd813e45cfd4d36a3cd54fc195d",
 		"--platform linux/amd64", "--no-cache --provenance=false", "SOURCE_DATE_EPOCH=0",
 		"rewrite-timestamp=true", "verify_web_archive.py", "cmp -s \"$base_archive_one\" \"$base_archive_two\"",
 		"cmp -s \"$archive_one\" \"$archive_two\"", "daemon image inventory changed",
