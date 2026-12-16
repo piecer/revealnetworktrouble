@@ -29,6 +29,22 @@ runs:
       with:
         distribution: temurin
         java-version: '17.0.21+9'
+    # Reuse Maven downloads, not the wrapper, build outputs or test results.
+    - name: Cache Android dependencies
+      if: inputs.android == 'true' && github.workflow == 'CI'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches/modules-2/files-*
+          ~/.gradle/caches/modules-2/metadata-*
+          ~/.gradle/caches/modules-2/resources-*
+          ~/.m2/repository/org/robolectric/android-all-instrumented
+          ~/.cache/checknetwork/robolectric
+        key: android-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+    - name: Verify Robolectric native runtime
+      if: inputs.android == 'true' && github.workflow == 'CI'
+      shell: bash
+      run: bash scripts/ci-android-runtime.sh
     - if: inputs.android == 'true'
       uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
       with:
