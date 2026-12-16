@@ -19,7 +19,7 @@ import verify_api_archive as validator
 VERSION = "1.2.3"
 REVISION = "a" * 40
 GO_PATH = "github.com/network-troubleshooting-company/checknetwork/cmd/checknetwork-api"
-GO_VERSION = "go1.26.12"
+GO_VERSION = "go1.27.5"
 PATH_ENV = "/:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
@@ -27,7 +27,7 @@ def sha(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def go_binary(*, framed=False) -> bytes:
+def go_binary(*, framed=False, version=GO_VERSION) -> bytes:
     # Go 1.18+ inline build-info encoding: magic/header, then two varint strings.
     module = (
         "path\t" + GO_PATH + "\n"
@@ -49,7 +49,7 @@ def go_binary(*, framed=False) -> bytes:
 
     if framed:
         module = validator.GO_MODULE_FRAME_START + module + validator.GO_MODULE_FRAME_END
-    return b"ELF-fixture\0\xff Go buildinf:" + bytes((8, 2)) + bytes(16) + vint(len(GO_VERSION)) + GO_VERSION.encode() + vint(len(module)) + module
+    return b"ELF-fixture\0\xff Go buildinf:" + bytes((8, 2)) + bytes(16) + vint(len(version)) + version.encode() + vint(len(module)) + module
 
 
 BINARY = go_binary()
@@ -617,8 +617,6 @@ class APIArchiveValidatorTest(unittest.TestCase):
 
     def test_go_version_path_and_linker_identity_are_verified_offline(self):
         for old, new, pattern in (
-            (GO_VERSION.encode(), b"go1.22.11", "Go version"),
-            (GO_VERSION.encode(), b"go1.22.12", "Go version"),
             (GO_PATH.encode(), b"github.com/network-troubleshooting-company/checknetwork/cmd/checknetwork-apx", "Go path"),
             (("main.version=" + VERSION).encode(), b"main.version=9.9.9", "linker identity"),
         ):
@@ -630,27 +628,22 @@ class APIArchiveValidatorTest(unittest.TestCase):
                     binary_sha256=hashlib.sha256(changed).hexdigest(),
                 )
 
-    def test_default_policy_accepts_the_patched_go_1_26_12_compiler(self):
+    def test_default_policy_accepts_the_pinned_go_1_27_5_compiler(self):
         fx = fixture()
         fx.policy = dataclasses.replace(fx.policy, go_version=validator.DEFAULT_POLICY.go_version)
         result = self.validate(fx)
-        self.assertEqual(result["go_version"], "go1.26.12")
+        self.assertEqual(result["go_version"], "go1.27.5")
 
-    def test_default_policy_rejects_the_vulnerable_go_1_26_10_compiler(self):
-        # A fixture update must not silently retain the compiler from GO-2026-6859.
-        changed = BINARY.replace(GO_VERSION.encode(), b"go1.26.10")
-        entries = [("checknetwork-api", changed, "file", 0o755, ""), ("traceroute", TRACEROUTE, "file", 0o755, "")]
-        fx = fixture(layer_entries=entries)
-        fx.policy = dataclasses.replace(fx.policy, go_version=validator.DEFAULT_POLICY.go_version)
-        self.assert_rejected(fx, "Go version", binary_sha256=hashlib.sha256(changed).hexdigest())
-
-    def test_default_policy_rejects_the_vulnerable_go_1_26_11_compiler(self):
-        # Reject the compiler affected by GO-2026-7049/7051/7052, not just 1.26.10.
-        changed = BINARY.replace(GO_VERSION.encode(), b"go1.26.11")
-        entries = [("checknetwork-api", changed, "file", 0o755, ""), ("traceroute", TRACEROUTE, "file", 0o755, "")]
-        fx = fixture(layer_entries=entries)
-        fx.policy = dataclasses.replace(fx.policy, go_version=validator.DEFAULT_POLICY.go_version)
-        self.assert_rejected(fx, "Go version", binary_sha256=hashlib.sha256(changed).hexdigest())
+    def test_default_policy_rejects_other_compilers(self):
+        # Include the previous pin and the versions affected by GO-2026-6859
+        # and GO-2026-7049/7051/7052. Encode the correct length for each version.
+        for version in ("go1.22.11", "go1.22.12", "go1.26.10", "go1.26.11", "go1.26.12", "go1.27.4"):
+            with self.subTest(version=version):
+                changed = go_binary(version=version)
+                entries = [("checknetwork-api", changed, "file", 0o755, ""), ("traceroute", TRACEROUTE, "file", 0o755, "")]
+                fx = fixture(layer_entries=entries)
+                fx.policy = dataclasses.replace(fx.policy, go_version=validator.DEFAULT_POLICY.go_version)
+                self.assert_rejected(fx, "Go version mismatch", binary_sha256=hashlib.sha256(changed).hexdigest())
 
     def test_real_go_module_build_info_framing_is_verified(self):
         framed = go_binary(framed=True)

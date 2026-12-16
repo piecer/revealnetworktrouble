@@ -12,7 +12,7 @@ RUN test -n "${SOURCE_DATE_EPOCH}" && \
     CGO_ENABLED=0 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" go build -trimpath -buildvcs=false \
       -ldflags="-s -w -buildid= -X main.version=${VERSION} -X main.revision=${REVISION}" \
       -o /checknetwork-api ./cmd/checknetwork-api && \
-    test "$(go version -m /checknetwork-api | sed -n '1p')" = '/checknetwork-api: go1.26.12' && \
+    test "$(go version -m /checknetwork-api | sed -n '1p')" = '/checknetwork-api: go1.27.5' && \
     touch -d "@${SOURCE_DATE_EPOCH}" /checknetwork-api
 
 FROM alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS traceroute
