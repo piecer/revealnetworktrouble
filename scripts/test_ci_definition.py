@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class PipelineDefinitionTests(unittest.TestCase):
     def test_release_builder_and_archive_contract_use_the_reviewed_ci_toolchain(self):
         # Keep the independently pinned image, compiler and offline contract together.
-        version = "1.26.12"
-        builder = "sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff"
+        version = "1.27.5"
+        builder = "sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb"
         required = {
             "Dockerfile": ("FROM golang@" + builder + " AS build", "/checknetwork-api: go" + version),
             ".github/actions/toolchain/action.yml": ("go-version: '" + version + "'",),
@@ -31,7 +31,7 @@ class PipelineDefinitionTests(unittest.TestCase):
             "README.en.md": ("GOTOOLCHAIN=go" + version + " go run ./cmd/checknetwork-api",),
             "CONTRIBUTING.md": ("Go " + version,),
             "SECURITY.md": ("Go " + version,),
-            "docs/CI.md": ("golang:" + version + "-bookworm", builder),
+            "docs/CI.md": ("golang:" + version + "-trixie", builder),
             "docs/ARCHITECTURE.md": ("Go " + version,),
             "docs/OPERATIONS.md": ("Go `" + version + "`",),
             "docs/TESTING.md": ("Go " + version,),
@@ -121,7 +121,7 @@ class PipelineDefinitionTests(unittest.TestCase):
             self.assertIn(required, release)
         toolchain = files[2].read_text()
         self.assertIn("make release-vuln", release)
-        for required in ("go-version: '1.26.12'", "node-version: '22.23.1'", "java-version: '17.0.21+9'",
+        for required in ("go-version: '1.27.5'", "node-version: '22.23.1'", "java-version: '17.0.21+9'",
                          "platforms;android-37.0 build-tools;36.0.0"):
             self.assertIn(required, toolchain)
 
