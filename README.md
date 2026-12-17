@@ -28,7 +28,7 @@ Go 1.22 이상이 있으면 정적 UI를 내장한 API를 한 프로세스로 �
 
 ```sh
 # 바이너리 기본값은 off다. Compose 기본 구성은 단일 포트 내장 UI로 실행한다.
-CHECKNETWORK_WEB_UI=on GOTOOLCHAIN=go1.26.12 go run ./cmd/checknetwork-api
+CHECKNETWORK_WEB_UI=on GOTOOLCHAIN=go1.27.5 go run ./cmd/checknetwork-api
 ```
 
 브라우저에서 `http://127.0.0.1:8080`을 여세요. Python 웹 서버나 API 주소 수동 입력 없이 현재 페이지와 같은 주소의 API에 연결합니다. 측정은 여전히 API 서버에서 수행되므로 내 PC의 네트워크를 검사하려면 그 PC에서 실행하세요. 포트는 `CHECKNETWORK_ADDR`로 변경할 수 있습니다.
@@ -71,7 +71,7 @@ Go 1.22 이상과 Python 3가 필요합니다. 경로 추적에는 운영체제�
 
 ```bash
 # 보안 수정 툴체인을 명시해 실행한다.
-GOTOOLCHAIN=go1.26.12 go run ./cmd/checknetwork-api
+GOTOOLCHAIN=go1.27.5 go run ./cmd/checknetwork-api
 ```
 
 두 번째 터미널에서도 저장소 루트를 기준으로 웹 서버를 실행합니다.
@@ -152,7 +152,11 @@ curl --fail -X POST http://localhost:8080/api/v1/reports \
   }'
 ```
 
-응답 구조, 인증과 오류 코드는 [API 명세](docs/API.md)에 정리되어 있습니다.
+응답 구조, 인증과 오류 코드는 [API 명세](docs/API.md)에 정리되어 있습니다. HTTP 200이어도 개별 검사는 실패할 수 있습니다.
+
+### 외부 LLM에서 진단 요청하기
+
+[LLM 연동 가이드](docs/LLM.md)와 [OpenAPI 3.1 파일](docs/openapi.json)을 사용하세요. 도구 실행기에 승인된 API 주소와 인증을 설정한 뒤 `getChecks`로 지원 범위를 확인하고 `createReport`를 호출합니다. 측정 위치는 API 서버입니다. 키를 모델에 전달하거나 로컬 서버를 그대로 공개하지 마세요.
 
 ## 연결이 안 될 때
 
@@ -175,7 +179,7 @@ Go/Web 기본 테스트에는 Go 1.22 이상, Node.js 22 이상, npm, Python 3, 
 
 ```bash
 # CI와 같은 보안 수정 툴체인을 사용한다.
-export GOTOOLCHAIN=go1.26.12
+export GOTOOLCHAIN=go1.27.5
 npm --prefix frontend ci
 make test             # Go/Web 테스트 및 Android 환경 탐색 스크립트 검사
 make test-integration # pure Compose contract + 실제 Compose CLI 교차 검증; daemon·컨테이너 시작 없음
@@ -195,6 +199,7 @@ Android 환경까지 준비했다면 `make android-check`로 Android 테스트·
 | --- | --- |
 | Android 설정과 빌드 | [Android 안내](android/README.md) |
 | 요청·응답과 오류 코드 | [API 명세](docs/API.md) |
+| 외부 LLM·자동화 연동 | [호출 가이드](docs/LLM.md), [OpenAPI](docs/openapi.json), [문서 색인](llms.txt) |
 | 실행 설정, 보안, 자원 제한, 배포 | [운영 문서](docs/OPERATIONS.md) |
 | 구성 요소와 처리 흐름 | [아키텍처](docs/ARCHITECTURE.md) |
 | 지도 사용과 GeoIP 정보의 한계 | [Geo 지도](docs/GEO-MAP.md), [Geo 상세 계약](docs/GEO-DETAILS.md) |
@@ -202,6 +207,7 @@ Android 환경까지 준비했다면 `make android-check`로 Android 테스트·
 | 테스트 실행과 아직 검증하지 않은 범위 | [테스트 기준](docs/TESTING.md) |
 | 구현 이력과 남은 검증·개선 항목 | [구현 이력](docs/archive/IMPLEMENTATION-HISTORY.md) |
 | 이전 README의 내부 계약·검증 기록 | [기술 참고 문서](docs/archive/README-TECHNICAL-NOTES.md) |
+
 [English](README.en.md) · [사용/운영](docs/OPERATIONS.md) · [API](docs/API.md) · [기여](CONTRIBUTING.md) · [보안](SECURITY.md)
 
 [![CI](https://github.com/piecer/revealnetworktrouble/actions/workflows/ci.yml/badge.svg)](https://github.com/piecer/revealnetworktrouble/actions/workflows/ci.yml)
@@ -219,22 +225,22 @@ DNS·TCP·HTTP(S)·traceroute·SSH/메일 계열 상태를 검사하고 관측 �
 ```sh
 # 저장소 루트에서 실행한다. 사용 중인 서비스/포트와 충돌하지 않는지 먼저 확인한다.
 docker compose up --build --wait
-# API 기본 host port는 8090, Web은 3000이다.
+# 기본 구성은 내장 Web과 API가 host port 8090을 공유한다.
 curl --fail http://127.0.0.1:8090/readyz
 curl --fail http://127.0.0.1:8090/api/v1/health
 ```
 
-브라우저에서 `http://localhost:3000`을 연다. API 기본 주소는 `http://localhost:8090`이다. `/livez`는 프로세스 생존, `/readyz`는 traceroute capability와 drain을 포함한 준비 상태, `/api/v1/health`는 build identity다. health 한 경로의 성공을 전체 readiness와 혼동하지 않는다.
+브라우저에서 `http://localhost:8090`을 연다. 별도 Web 포트 `3000`은 `COMPOSE_PROFILES=standalone-web`일 때만 사용한다. `/livez`는 프로세스 생존, `/readyz`는 traceroute capability와 drain을 포함한 준비 상태, `/api/v1/health`는 build identity다. health 한 경로의 성공을 전체 readiness와 혼동하지 않는다.
 
-다른 API host port가 필요하면 `CHECKNETWORK_API_PORT=18090 docker compose up --build --wait`처럼 설정한다. API publish와 Web build-time 기본값이 함께 바뀌므로 Web 재빌드가 필요하다. 컨테이너 내부 API port는 8080이다.
+다른 API host port가 필요하면 `CHECKNETWORK_API_PORT=18090 docker compose up --build --wait`처럼 설정한다. 별도 Web 프로필에서는 Web build-time 기본값도 바뀌므로 Web 재빌드가 필요하다. 컨테이너 내부 API port는 8080이다.
 
 ## 빠른 시작: Go + 정적 Web
 
-필요: Go 1.22 이상(검증 툴체인은 Go 1.26.12), Python 3, platform traceroute 실행 파일. traceroute가 없거나 startup loopback probe가 실패하면 `/readyz`는 503이며 기능을 준비 완료로 간주하지 않는다. 시스템 패키지 설치는 해당 OS의 검증된 패키지 경로를 사용한다.
+필요: Go 1.22 이상(검증 툴체인은 Go 1.27.5), Python 3, platform traceroute 실행 파일. traceroute가 없거나 startup loopback probe가 실패하면 `/readyz`는 503이며 기능을 준비 완료로 간주하지 않는다. 시스템 패키지 설치는 해당 OS의 검증된 패키지 경로를 사용한다.
 
 ```sh
 # 터미널 1: 이 명령에만 검증 툴체인을 적용한다. 기본 API bind는 127.0.0.1:8080이다.
-GOTOOLCHAIN=go1.26.12 go run ./cmd/checknetwork-api
+GOTOOLCHAIN=go1.27.5 go run ./cmd/checknetwork-api
 ```
 
 ```sh
@@ -299,7 +305,7 @@ make android-assemble
 
 ```sh
 # Node 22+, Docker Compose CLI, Go를 준비한다. 전체 CI에는 Android 환경도 필요하다.
-export GOTOOLCHAIN=go1.26.12
+export GOTOOLCHAIN=go1.27.5
 make ci-quick
 make ci-workflows
 # 도구와 의존성 취약점·secret·보안 회귀를 검사한다.

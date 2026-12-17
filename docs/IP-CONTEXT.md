@@ -1,7 +1,8 @@
 # On-demand IP context — backend v1
 
-This producer is separate from diagnostic reports. The Web and Android context
-controls/parsers are subsequent stages, not implemented by this backend change.
+This producer is separate from diagnostic reports. The [Web](IP-CONTEXT-WEB.md)
+and [Android](IP-CONTEXT-ANDROID.md) clients provide explicit lookup controls.
+External tools should use the same [consent and selection rules](LLM.md).
 The controlling reviewed contract is campaign `contract-v1.md`, SHA-256
 `0f3e987b665c231a82d2c20fdaac4cfb8f54593fe82c4262012df4829be339b0`.
 
