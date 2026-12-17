@@ -6,13 +6,13 @@ import runpy
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.65.2"
-CHROMIUM_REVISION = "1255"
-BROWSER_VERSION = "159.0.8154.6"
+VERSION = "1.66.0"
+CHROMIUM_REVISION = "1259"
+BROWSER_VERSION = "160.0.8195.19"
 # Exact npm registry integrity values, verified independently of the lock writer.
 INTEGRITIES = {
-    "playwright": "sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==",
-    "playwright-core": "sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==",
+    "playwright": "sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==",
+    "playwright-core": "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==",
 }
 
 

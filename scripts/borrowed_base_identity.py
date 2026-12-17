@@ -8,11 +8,11 @@ import sys
 # containerd stores expose the index ID. Both identities describe linux/amd64.
 BASES = (
     "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc",
-    "nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3",
+    "nginx@sha256:de707b1306d43065f013aa76e07e2730dc380dd813e45cfd4d36a3cd54fc195d",
 )
 CONFIG_IDS = {
     BASES[0]: "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
-    BASES[1]: "sha256:f603a61590af41c726dca7900c169a4c4768f834e540170da73e295f6726ba9b",
+    BASES[1]: "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268",
 }
 
 
