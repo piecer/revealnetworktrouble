@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -188,6 +189,62 @@ func TestCommittedReportSchemaMatchesGeneratedRegistry(t *testing.T) {
 	}
 }
 
+func TestReportSchemaExternalConsumers(t *testing.T) {
+	schema := readCommittedReportSchema(t)
+	types := schema["types"].(map[string]any)
+	for name, value := range types {
+		if _, ok := value.(map[string]any)["required"].([]any); !ok {
+			t.Errorf("%s.required must be an array, not null", name)
+		}
+	}
+	for _, name := range []string{"geo-details-rich-compact-report", "geo-details-rich-full-report", "traceroute-timeout-compact-report", "traceroute-timeout-full-report"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "testdata", name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report map[string]any
+		if err := json.Unmarshal(data, &report); err != nil {
+			t.Fatal(err)
+		}
+		if failures := validateNode(types["report"], report, name, schema); len(failures) > 0 {
+			t.Errorf("%s: %v", name, failures)
+		}
+	}
+	// A runner timeout before observation and a checker timeout with attempt
+	// counters are distinct. Both must match exactly one branch.
+	result := map[string]any{"kind": "traceroute", "address": "route.example", "latency_ms": 0.0,
+		"started_at": "2026-01-01T00:00:00Z", "status": "unreachable", "error_code": "timeout"}
+	if failures := validateNode(types["result"], result, "timeout", schema); len(failures) > 0 {
+		t.Error(failures)
+	}
+	for _, name := range []string{"timeout", "connection_failed", "invalid_address", "cancelled"} {
+		result["error_code"] = name
+		result["details"] = map[string]any{"sample_stats": diagnostic.SampleStats{Count: 1, Failures: 1}.DetailValue()}
+		if len(validateNode(types["result"], result, name, schema)) == 0 {
+			t.Errorf("traceroute %s accepted non-trace sampling stats", name)
+		}
+	}
+	for _, name := range []string{"samplestats", "topology", "traceattempt"} {
+		if types[name] == nil || len(validateNode(types[name], map[string]any{}, name, schema)) == 0 {
+			t.Errorf("%s is not a structured detail schema", name)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		value map[string]any
+		valid bool
+	}{
+		{"geolocation", map[string]any{"latitude": -1.25, "longitude": 0.0}, true},
+		{"asninfo", map[string]any{"number": 1.5}, false},
+		{"asninfo", map[string]any{"number": map[string]any{}}, false},
+		{"result", map[string]any{"kind": "dns", "status": "healthy", "latency_ms": 0.0, "address": "a.example", "started_at": result["started_at"]}, false},
+	} {
+		if failures := validateNode(types[tc.name], tc.value, tc.name, schema); (len(failures) == 0) != tc.valid {
+			t.Errorf("%s %v: want valid=%t, errors=%v", tc.name, tc.value, tc.valid, failures)
+		}
+	}
+}
+
 // A gate that reports nothing because it never looked is a false pass: mutate
 // one byte of the committed bytes and confirm the comparison still fails.
 func TestReportSchemaFreshnessRejectsOneByteMutation(t *testing.T) {
@@ -319,6 +376,9 @@ func validateNode(node any, value any, path string, root map[string]any) []strin
 	case float64:
 		if n["type"] != "integer" && n["type"] != "number" {
 			return append(violations, path+": number where the schema declares "+jsonValue(n["type"]))
+		}
+		if n["type"] == "integer" && math.Trunc(typed) != typed {
+			violations = append(violations, path+": not an integer")
 		}
 		if minimum, ok := n["minimum"].(float64); ok && typed < minimum {
 			violations = append(violations, path+": "+jsonNumber(int(typed))+" is below the declared minimum")

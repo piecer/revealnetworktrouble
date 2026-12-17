@@ -1,46 +1,85 @@
 # REST API v1
 
+[외부 LLM 호출 가이드](LLM.md) · [OpenAPI 3.1 단일 파일](openapi.json) · [운영 설정](OPERATIONS.md) · [오류와 재시도](#오류와-재시도)
+
+측정은 **API 프로세스의 네트워크**에서 이루어진다. HTTP 도구에 주소를 등록할 때는 경로를 제외한 origin을 지정한다. 기본값은 Go 직접 실행 `http://127.0.0.1:8080`, Compose 호스트 `http://127.0.0.1:8090`이다. 명세는 저장소 파일이며 서버에 `/openapi.json` 경로가 생기는 것은 아니다.
+
+| 메서드와 경로 | OpenAPI `operationId` | 성공 시 반환 |
+|---|---|---|
+| `GET /api/v1/checks` | `getChecks` | 검사 종류·모드·상한 |
+| `GET /api/v1/health` | `getHealth` | API 빌드 식별 정보 |
+| `POST /api/v1/reports` | `createReport` | 대상별 결과가 담긴 동기 보고서 |
+| `POST /api/v1/ip-context` | `lookupIPContext` | 명시적으로 선택한 공인 IP 하나의 별도 정보 |
+| `GET`, `HEAD /livez` | `getLiveness`, `headLiveness` | 프로세스 생존 여부 |
+| `GET`, `HEAD /readyz` | `getReadiness`, `headReadiness` | 기동·종료 상태 및 경로 검사 준비 여부 |
+
+### 인증과 전송
+
+- `public`은 `/api/v1/*`의 업무 호출마다 `Authorization: Bearer <API_KEY>`가 필요하다. HTTPS와 출발지별 요청 제한을 사용한다. `health`와 `checks`도 한도를 소비하며 프록시 뒤에서는 직접 연결한 주소 기준이다. `trusted-local`은 인증이 없고 사설 주소 검사도 가능하므로 외부에 공개하지 않는다.
+- POST는 `Content-Type: application/json`으로 UTF-8 JSON 객체 하나만 보낸다. 키의 대소문자를 지키고 중복 키, `null`, 미사용 필드를 보내지 않는다. 정수는 `3.0`, `3e0`, `"3"`이 아닌 `3`처럼 쓴다. OpenAPI는 권장 입력 구조를 기술하며 원문 토큰, 바이트 수, 공인 IP 여부, 주소별 정책, 필드 간 산술 관계는 별도로 확인한다.
+- `/api/v1/` 아래의 `OPTIONS`는 인증·할당량을 적용하지 않는 CORS 사전 요청으로 `204`와 빈 본문을 돌려준다. 도구로 등록할 필요가 없다. 브라우저의 CORS 허용은 인증이 아니다. `HEAD`는 아래 두 운영 경로에만 사용한다.
+
 ## `GET /api/v1/health`
 
-business API의 상태와 immutable build identity를 다음 exact schema로 반환한다. 이 route는 `public` 모드에서 다른 `/api/v1/*`와 동일하게 Bearer 인증과 source rate limit을 사용한다. 개발 실행은 `version`/`revision`이 명시적 `dev`이고 release는 `VERSION`의 `0.1.0`과 정확한 40자리 lowercase Git SHA를 사용한다.
+빌드 식별자를 반환한다. 아래는 기본 Go 개발 실행의 예다. Compose 기본 빌드는 `0.1.0-dev`와 0으로 채운 40자리 revision을 사용한다. 릴리스 빌드는 `VERSION`과 40자리 소문자 Git SHA를 사용한다. 이 값만으로 준비 상태나 배포 출처를 보증하지 않는다.
 
 ```json
-{"status":"ok","version":"0.1.0","revision":"0123456789abcdef0123456789abcdef01234567"}
+{"status":"ok","version":"dev","revision":"dev"}
 ```
 
 추가 필드는 없다.
 
 ## `GET|HEAD /livez`, `GET|HEAD /readyz`
 
-두 operational route는 이 exact path/method에서만 business auth/rate middleware 밖에서 처리되며 rate quota를 소비하지 않는다. `HEAD`는 GET과 같은 status/header 및 빈 body를 반환한다. `/livez`는 process liveness만 나타내며 항상 `200 {"status":"live"}`다. `/readyz`의 고정 응답은 다음뿐이다.
+두 운영 경로는 정확한 경로에서만 인증과 요청 제한을 거치지 않는다. `HEAD`는 GET과 같은 상태·헤더 및 빈 본문을 반환한다. 다른 메서드는 `405`, `Allow: GET, HEAD`, `{"status":"method_not_allowed"}`를 반환하며 업무 API 오류 본문과 다르다. `/livez`의 GET은 프로세스 생존만 나타내며 `200 {"status":"live"}`다. `/readyz`의 GET 응답은 다음뿐이다.
 
 - `200 {"status":"ready"}`
 - `503 {"status":"not_ready","reason":"starting"}`
 - `503 {"status":"not_ready","reason":"draining"}`
 - `503 {"status":"not_ready","reason":"traceroute_unavailable"}`
 
-readiness는 startup에서 trusted deployment `PATH`를 resolve하고 `127.0.0.1`만 대상으로 전체 2초/combined-output 32 KiB의 기능 probe가 선택한 exact local traceroute path+argument grammar와 administrative phase만 사용한다. 실행 파일 부재 또는 모든 fixed grammar의 timeout/overflow/nonzero/unparseable/loopback 미도달은 nil capability와 `traceroute_unavailable`로 fail closed한다. 선택 결과는 immutable하게 캐시되며 실제 traceroute 실행은 정확히 그 grammar를 사용한다. nil capability에서 runtime PATH lookup이나 다른 form fallback은 없다. Client screen/export의 exact fixed copy는 `Traceroute capability was unavailable, so no route observation was established.`이고 server prose/target을 반사하지 않는다. 일시적인 connection/report/body/checker 포화, GeoIP 또는 임의 target을 조회하지 않는다. drain 중 `/livez`는 200이고 `/readyz`는 fixed operational 503을 반환한다. Business route는 outer wrapper가 raw body를 쓰지 않고 API closed boundary로 전달하며 **route → public auth → rate limit → server_draining → body decode → report/checker admission** 순서에서 `503 server_draining`과 canonical `Retry-After`를 반환한다. Unauthorized/rate-limited request는 먼저 해당 canonical error로 닫히고 draining request는 body read, report admission, checker/SSRF work를 시작하지 않는다. 다른 method는 405와 `Allow: GET, HEAD`; suffix/escaped alias는 operational route로 취급하지 않는다.
+준비 상태는 기동·종료 단계와 서버의 로컬 traceroute 실행 가능 여부만 반영한다. 특정 대상의 연결 상태, GeoIP 공급자 상태, 일시적인 연결·검사 자원 포화 여부는 확인하지 않는다.
+
+- 기동 시 신뢰하는 배포 환경의 `PATH`에서 traceroute를 찾고 `127.0.0.1`로만 실행해 경로와 인자 형식을 결정한다. 검사 전체 2초, 표준 출력·오류 합계 32 KiB 제한이다. 실행 파일이 없거나 어떤 형식으로도 시간·용량 안에 성공하여 루프백 도달을 확인하지 못하면 `traceroute_unavailable`이다. 실행 중에는 다시 탐색하거나 다른 인자 형식으로 전환하지 않는다.
+- `traceroute_unavailable`은 대상에 도달하지 못했다는 뜻이 아니라 경로를 관측하지 못했다는 뜻이다. 화면과 내보내기에는 서버 문구나 대상 대신 `Traceroute capability was unavailable, so no route observation was established.`를 사용한다.
+- 종료 준비 중에도 `/livez`는 200이지만 `/readyz`는 503이다. 유효한 업무 경로는 인증과 요청 제한을 먼저 적용한 뒤 `503 server_draining`과 `Retry-After`를 반환한다. 이때 요청 본문을 읽거나 검사를 시작하지 않는다. 경로에 접미사를 붙이거나 문자를 이스케이프한 별칭은 운영 경로가 아니다.
 
 ## `GET /api/v1/checks`
 
-지원하는 검사 종류와 제한을 반환한다.
+현재 서버의 응답이다. `kinds`에 `traceroute`가 있어도 실행 파일이 준비됐다는 뜻은 아니다. `/readyz`의 `traceroute_unavailable`은 다른 종류까지 중단됐다는 뜻도 아니다. `samples` 상한, IP 조회·Geo 상세 지원 여부, 인증 모드는 이 응답에 없다.
+
+```json
+{
+  "kinds": ["dns", "tcp", "http", "https", "traceroute", "ssh", "smtp", "submission", "smtps", "imap", "imaps", "pop3", "pop3s"],
+  "topology_modes": ["full", "compact"],
+  "limits": {
+    "max_targets": 20,
+    "max_traceroute_attempts": 10,
+    "timeout_ms_min": 100,
+    "timeout_ms_max": 30000,
+    "compact_topology_nodes": 500,
+    "compact_topology_links": 1000,
+    "compact_response_bytes_exclusive": 1048576,
+    "compact_geo_bundle_bytes": 4096
+  }
+}
+```
 
 ## `POST /api/v1/ip-context`
 
-Explicit, independent lookup for one canonical public IP: `{"address":"1.1.1.1"}`.
-The closed v1 response contains system-resolver reverse/forward naming,
-registration from pinned IANA/RDAP routing, and RIPE RIS origins with per-origin
-RPKI. It never changes a diagnostic report, Geo result, or export. See
-[IP context v1](IP-CONTEXT.md) for exact fields, status/identity validation,
-privacy, work/byte/deadline limits, cache and shutdown ownership, and the
-producer-generated cross-client corpus. Existing error catalog bytes are reused.
-Web and Android context controls are separate follow-on stages.
+`{"address":"1.1.1.1"}`처럼 공인 IPv4 또는 IPv6 하나만 보낸다. 공백을 포함해 최대 256바이트이며 쿼리(빈 `?` 포함), 호스트명, 포트, zone, IPv4 매핑 IPv6, 비정규 표기를 허용하지 않는다. `trusted-local`도 동일하다. 잘못된 JSON·중복 키는 `400 invalid_json`, 잘못된 주소·추가 필드·쿼리는 `422 invalid_request`, 본문 초과는 `413 request_too_large`다.
+
+사용자가 현재 보고서에서 응답한 공인 홉을 선택하고 시스템 해석기·RDAP·RIPE로의 전송을 승인한 경우에만 요청한다. 서버는 보고서를 저장하지 않으므로 소속 확인은 호출자의 책임이다. 진단·Geo 결과나 내보내기에는 추가되지 않는다.
+
+성공 본문은 최대 16,384바이트다. `schema_version: 1`, 요청과 동일한 `address`, `source`, `fetched_at`, `expires_at`, `reverse_dns`, `registration`, `routing`을 확인한다. HTTP 200 안에서도 각 조회와 `routing.origins[].rpki`의 `status`가 다를 수 있다. 빈 200은 성공 응답이 아니다. [필드·상태별 제약](IP-CONTEXT.md) · [Web](IP-CONTEXT-WEB.md) · [Android](IP-CONTEXT-ANDROID.md)
 
 ## `POST /api/v1/reports`
 
+동기 요청이다. 응답의 `id`는 추적용이며 보고서 조회·취소·폴링 API는 없다. **HTTP 200은 보고서 반환을 의미하며 검사 성공을 보장하지 않는다.** [일반·compact 요청 예제](LLM.md) · [응답 해석](#보고서-응답)
+
 ### 선택적 Geo 상세정보
 
-`POST /api/v1/reports?geo_details=1`은 기존 요청 JSON과 중첩 `geolocation`/`asn`을 바꾸지 않고 선택적 최상위 `geo_details` v1을 요청한다. 쿼리를 생략한 응답은 기존 직렬화를 유지한다. Web/Android는 이 쿼리를 한 번의 report POST에 포함하며, 구서버가 확장 없이 응답해도 진단을 재실행하지 않고 기존 정보를 표시한다. 쿼리가 있으면 디코딩된 값 `1` 하나만 허용한다. 빈 값·다른 값·중복 또는 잘못된 쿼리 인코딩은 기존 인증/rate-limit/draining 우선순위 뒤, 검사 실행 전에 `422 invalid_request`로 거부한다.
+`POST /api/v1/reports?geo_details=1`은 본문이나 중첩 `geolocation`/`asn`을 바꾸지 않고 선택적 최상위 `geo_details` v1을 요청한다. **쿼리를 생략해도 GeoIP 외부 조회가 꺼지는 것은 아니다.** 운영자가 `CHECKNETWORK_GEOIP=off`로 설정할 수 있다. `geo_details`는 디코딩된 값 `1` 하나만 허용한다. 빈 값·다른 값·중복 또는 잘못된 쿼리 인코딩은 인증·요청 제한·drain 확인 뒤 본문을 읽기 전에 `422 invalid_request`로 거부한다. 확장이 없어도 재실행하지 않는다.
 
 `geo_details`는 `schema_version`, `total`, `omitted`, `entries`를 포함한다. 항목은 정규화된 공인 IP별로 도시·지역·국가, 대륙·지역 코드·우편번호·시간대, 별도 ISP·조직 도메인 및 공급자/조회 출처를 전달한다. 공급자가 제공하지 않은 선택 필드는 생략한다. 최대 500개 항목과 128 KiB의 독립 인코딩 한도를 적용하며, `total = entries.length + omitted`이다. 전체 응답 한도도 별도로 적용하고 기존 경로 관측을 추가로 제거해 확장을 끼워 넣지 않는다. 확장 전체가 생략될 수도 있다.
 
@@ -48,14 +87,14 @@ Web and Android context controls are separate follow-on stages.
 
 ### 요청 본문
 
-요청 예시:
+서로 다른 종류를 한 번에 요청하는 예다. 예시 주소는 승인된 실제 대상으로 바꾼다.
 
 ```json
 {
   "timeout_ms": 5000,
   "targets": [
     {"kind": "dns", "address": "example.com"},
-    {"kind": "tcp", "address": "1.1.1.1:443"},
+    {"kind": "tcp", "address": "example.com:443"},
     {"kind": "https", "address": "https://example.com", "expected_status": 200},
     {"kind": "traceroute", "address": "example.com", "attempts": 5},
     {"kind": "ssh", "address": "example.com"},
@@ -64,9 +103,38 @@ Web and Android context controls are separate follow-on stages.
 }
 ```
 
-`targets`는 1~20개이며 server와 Web `MAX_TARGETS=20` admission이 같은 upper bound를 사용한다. Web은 target append 전에 hidden retained view를 포함한 current document 전체를 global `MAX_DOCUMENT_ELEMENTS=1200`으로 계산해 20번째 exact fit만 허용하고 cap+1 candidate를 atomic 거부한다. `timeout_ms`는 100~30000이며 생략 시 5000이다. `kind`는 `dns`, `tcp`, `http`, `https`, `traceroute`, `ssh`, `smtp`, `submission`, `smtps`, `imap`, `imaps`, `pop3`, `pop3s` 중 하나다. 13개 kind 모두 `expected_status` 생략 또는 JSON 정수 `0`을 허용한다. 명시적 expectation은 `http`/`https`에만 허용되는 정수 `100..599`이며, 다른 kind의 nonzero 값과 HTTP(S)의 99/600 경계 밖 값은 checker/report admission 전에 `422 invalid_request`다. HTTP client가 redirect를 따른 경우 비교 대상 `details.status_code`는 중간 응답이 아닌 **최종 redirect 응답**의 status다. 생략/0은 기존 default expectation 200을 사용한다.
+| 필드 | 허용 범위 | 생략 또는 0 |
+|---|---|---|
+| `targets` | 필수 배열, 1~20개. 각 객체에 `kind`, 비어 있지 않은 `address` 필수 | 불가 |
+| `timeout_ms` | 100~30000, 관측 한 번의 제한 시간(ms) | 5000 |
+| `topology_mode` | `full` 또는 모든 대상이 `traceroute`일 때만 `compact` | 생략 시 `full`, 숫자 0 불가 |
+| `targets[].expected_status` | `http`·`https`만 100~599 | HTTP(S) 기준 200 |
+| `targets[].samples` | `traceroute` 이외에서 1~10 | 1 |
+| `targets[].attempts` | `traceroute`만 1~10 | 5 |
 
-서비스 주소에 포트를 생략하면 표준 포트를 사용하며 `host:port`로 재정의할 수 있다. traceroute 대상은 `attempts`로 1~10회 반복 실행할 수 있으며, 생략하면 기본 5회 실행한다. `timeout_ms`는 각 반복 실행의 제한 시간으로 적용된다. traceroute 밖의 kind는 `samples`로 1~10회 반복을 요청할 수 있고 생략 시 1회이며, traceroute에는 `samples`를 쓸 수 없다. 반복 window는 target별로 `timeout_ms × samples`이고 요청 deadline은 그 최대를 커버한다 — window를 넘긴 샘플은 자기 error를 보고한다. 반복 집계는 `details.sample_stats`의 `count`·`successes`·`failures`·`success_rate`·`p50_ms`·`p95_ms`·`jitter_ms`·`latency_distribution_available`이고 `count = successes + failures`와 반올림한 `success_rate`가 맞지 않으면 block 자체가 검증 실패다. 실행별 결과는 `details.attempts`에, 전체 횟수·도달·실패 집계는 `details.attempts_total`, `details.attempts_reached`, `details.attempts_failed`에 저장된다. 이전 클라이언트 호환을 위한 대표 경로는 `details.topology`에 유지한다. 각 토폴로지는 `nodes`, `links`, `reached`를 제공하며 노드/구간 상태는 `healthy`, `degraded`, `unknown`, `failure`로 구분한다. 공인 IP 노드에는 `public_ip: true`가 표시되고 식별에 성공하면 `geolocation`(도시·지역·국가·위도·경도)과 `asn`(번호·사업자)이 추가된다. GeoIP 조회 실패는 이 필드만 생략하며 진단 상태를 바꾸지 않는다. 응답의 `status`는 `healthy`, `degraded`, `unreachable` 중 하나다.
+대상별 정수 옵션은 종류와 무관하게 `0`이면 미지정으로 처리한다. 적용되지 않는 옵션은 생략한다. 미등록 본문 필드나 잘못된 JSON 타입은 `400 invalid_json`, 지원하지 않는 종류·범위·조합은 `422 invalid_request`다. 주소 자체의 형식 오류는 검사 단계에서 HTTP 200 안의 `invalid_url`, `invalid_address` 또는 `connection_failed`로 관측될 수도 있다.
+
+| `kind` | `address` 형식 | 확인 범위 |
+|---|---|---|
+| `dns` | 호스트명, 포트·스킴 제외 | API 서버에서 이름 해석. IP 리터럴은 실제 DNS 질의를 입증하지 않는다. |
+| `tcp` | `host:port` 또는 `[IPv6]:port` | 연결 성립 여부. 기본 포트 없음 |
+| `http`, `https` | 절대 URL. `http`는 HTTP·HTTPS 허용, `https`는 HTTPS만 허용 | GET 후 최종 응답 `details.status_code`와 기대 코드 비교. 불일치는 `unexpected_status` |
+| `traceroute` | 호스트명 또는 IP, 포트·스킴 제외 | 경로 실행과 목적지 도달 여부를 구분 |
+| `ssh`, `smtp`, `submission`, `imap`, `pop3` | 호스트 또는 `host:port` | 기본 포트 순서대로 22, 25, 587, 143, 110. 서버 인사말만 확인 |
+| `smtps`, `imaps`, `pop3s` | 호스트 또는 `host:port` | 기본 포트 465, 993, 995. TLS 검증 후 서버 인사말 확인 |
+
+대상은 병렬로 실행하며 한 대상의 반복은 순차적이다. 실행 예산은 `timeout_ms × 대상별 유효 반복 횟수 중 최댓값 + 1000 ms`다. 기본 traceroute는 26초, 최대는 301초다. 연결·요청 전송·응답 읽기 시간은 별도다. 보고서 요청 본문은 공백 포함 최대 1 MiB다.
+
+### 보고서 응답
+
+[실제 직렬화 예제: full](../testdata/geo-details-rich-full-report.json) · [같은 입력의 compact](../testdata/geo-details-rich-compact-report.json) · [분석 시나리오](../testdata/presentation-contract.json). 모두 검증용 데이터이며 실시간 외부 측정이 아니다.
+
+- `id`는 24자리 소문자 16진수, `started_at`은 UTC 시각, `duration_ms`는 실행 경과 시간이다. `results[i]`는 `targets[i]`에 대응한다. 반복해도 대상당 결과 한 개다. `kind`, `address`, `status`, `latency_ms`, `started_at`은 필수이며 `error_code`, `message`, `details`는 결과에 따라 생략된다.
+- `summary.total = passed + failed = results.length`다. `healthy`만 `passed`이며 `degraded`와 `unreachable`은 `failed`다. 모두 `healthy`면 최상위 `status`도 `healthy`, 모두 `unreachable`이면 `unreachable`, 나머지는 `degraded`다. `analysis.verdict`는 별도 판정이다.
+- `samples > 1`일 때 일반적으로 마지막 관측이 대표 결과다. `details.sample_stats`의 `count`는 실제 관측 횟수로 요청보다 적을 수 있다. `successes`는 오류 코드가 없는 관측 수, `failures = count - successes`, `success_rate`는 정수 백분율로 반올림한다. 성공 관측만으로 `p50_ms`, `p95_ms`, `jitter_ms = p95_ms - p50_ms`를 계산한다. `latency_distribution_available=false`일 때 세 값의 0은 관측 부재다. 취소·실행 실패 등으로 집계 자체가 없을 수 있다.
+- 마지막 결과가 `healthy`여도 `count >= 3`이고 실패가 3분의 1 이상이면 `intermittent_connectivity`가 나올 수 있다. 반대로 이 finding이 없어도 반복 실패가 없었다고 단정하지 않는다. 개별 샘플 목록은 제공하지 않는다.
+- HTTP(S) `details.stage_timing`은 마지막 응답의 교환에서 관측된 `dns_ms`, `connect_ms`, `tls_ms`, `ttfb_ms`만 포함한다. 재사용·관측 불가로 생략된 단계와 0 ms를 구분한다. `ttfb_ms`는 요청 쓰기 완료부터 응답 첫 바이트까지이며 서버 내부 처리 시간 자체가 아니다. 합계가 `latency_ms`와 같을 필요가 없다.
+- traceroute의 실행별 `details.attempts`와 대표 `details.topology`는 full 전용이다. `attempts_failed = attempts_unreached + attempts_execution_failed = attempts_total - attempts_reached`다. `attempts_timed_out`·`attempts_cancelled`는 실행 실패의 부분집합이다. 미응답 홉 하나를 패킷 손실로 단정하지 않는다.
 
 ### 선택적 DNS A 레코드 비교
 
@@ -78,24 +146,30 @@ Web and Android context controls are separate follow-on stages.
 
 ### Server-first service greeting
 
-SSH/SMTP/submission/SMTPS/IMAP/IMAPS/POP3/POP3S checker는 연결(implicit TLS kind는 검증된 TLS 포함) 뒤 **0 client bytes**를 쓰고 server-first CRLF line만 읽는다. 전체 read는 정확히 최대 4,096 bytes, 최대 8 lines, line당 CRLF 포함 최대 512 bytes다. bare LF, line/aggregate/line-count 초과, EOF/read error, grammar 불일치는 `degraded` + `service_greeting_unverified`이며 details는 생략된다.
+SSH/SMTP/submission/SMTPS/IMAP/IMAPS/POP3/POP3S 검사는 연결(필요하면 TLS 협상) 뒤 애플리케이션 데이터를 보내지 않고 서버 인사말만 읽는다. 전체 4,096바이트, 최대 8줄, 줄 끝을 포함해 한 줄 512바이트까지다. 아래 SSH 호환 예외 외에는 CRLF가 필요하다. NUL·줄 내부 CR, 한도 초과, 조기 EOF, 문법 불일치는 `degraded`와 `service_greeting_unverified`로 보고한다. 취소·시간 초과가 우선할 수 있다. 인사말 검증 실패 시 단일 관측의 `details`는 없지만 반복 집계는 별도로 붙을 수 있다.
 
-- SSH: 최대 8번째 line까지 pre-banner를 허용하되 `SSH-`로 시작한 첫 line만 판정한다. 그 line은 CRLF 포함 최대 255 bytes이고 `SSH-2.0-`로 시작해야 한다.
-- SMTP/submission/SMTPS: `220-...` continuation 0~7개 뒤 `220 ...` terminal line이어야 한다. 다른 code/delimiter는 즉시 실패한다.
-- IMAP/IMAPS: 첫 line이 `* OK` 또는 `* PREAUTH` 뒤 space 또는 즉시 CRLF delimiter를 가져야 한다.
+- SSH: 처음 8줄 안에서 `SSH-`로 시작하는 첫 줄을 판정한다. `SSH-2.0-`은 CRLF, 호환 형식 `SSH-1.99-`는 첫 줄에서만 CRLF 또는 LF를 허용한다. 실제 줄 끝 포함 최대 255바이트다. 접두사 뒤에는 공백으로 시작하지 않는 비어 있지 않은 출력 가능 ASCII 문자열이 필요하다.
+- SMTP/submission/SMTPS: `220-...` 연속 줄 0~7개 뒤 `220 ...` 또는 `220`만 있는 종료 줄을 허용한다.
+- IMAP/IMAPS: 첫 줄의 `* OK` 또는 `* PREAUTH`를 ASCII 대소문자 구분 없이 비교한다. 뒤에는 공백 또는 즉시 CRLF가 필요하다.
 - POP3/POP3S: 첫 line이 `+OK` 뒤 space 또는 즉시 CRLF delimiter를 가져야 한다.
 
 성공 details에는 정확한 scope `"verification_scope":"server_greeting"`가 있다. 이 결과의 UI/Markdown 의미는 정확히 **“Expected server-first greeting observed; command, authentication, STARTTLS, mailbox, and end-to-end service behavior were not tested.”**이다. greeting 성공은 auth, 명령 transaction, STARTTLS, mailbox 또는 application end-to-end 성공이 아니다.
 
 ### Typed TLS failure result
 
-HTTPS와 implicit-TLS service는 frozen verification time에서 Go typed `tls.CertificateVerificationError` cause만 분류한다. hostname cause는 `tls_hostname_mismatch`, unknown authority는 `tls_untrusted`, `x509.Expired`의 verified certificate에 대해 `now >= NotAfter`는 `tls_certificate_expired`, `now < NotBefore`는 `tls_certificate_not_yet_valid`, 나머지 handshake/callback/prose 오류는 `tls_handshake_failed`다. 문자열 오류 문구나 unrelated unverified certificate를 추측에 사용하지 않는다. expired/not-yet-valid 두 shape만 exact details `certificate_not_before`, `certificate_not_after`를 canonical UTC RFC3339 string으로 요구하며 `not_before < not_after`여야 한다. hostname/untrusted/other failure는 details가 없어야 한다.
+HTTPS와 implicit-TLS service는 frozen verification time에서 Go typed `tls.CertificateVerificationError` cause만 분류한다. hostname cause는 `tls_hostname_mismatch`, unknown authority는 `tls_untrusted`, `x509.Expired`의 verified certificate에 대해 `now >= NotAfter`는 `tls_certificate_expired`, `now < NotBefore`는 `tls_certificate_not_yet_valid`, 나머지 handshake/callback/prose 오류는 `tls_handshake_failed`다. 문자열 오류 문구나 unrelated unverified certificate를 추측에 사용하지 않는다. expired/not-yet-valid 두 shape만 `certificate_not_before`, `certificate_not_after`를 canonical UTC RFC3339 string으로 요구하며 `not_before < not_after`여야 한다. hostname/untrusted/other failure에는 인증서 상세가 없다. 반복 검사에서는 TLS 실패에도 `details.sample_stats`가 있을 수 있다.
 
 ### Independent traceroute facts
 
 각 attempt의 execution과 path reachability는 독립 facts다. parse 가능한 topology라도 timeout/cancel/command error가 있으면 그 failed attempt topology는 full raw `details.attempts`에서만 보존될 수 있으며 completed reachability, representative selection, compact route/node/link/stat, 경로 품질 및 Geo aggregate에 참여하지 않는다. completed attempts만 `attempts_reached` 또는 `attempts_unreached`에 들어가고, execution failures는 `attempts_execution_failed` 및 `attempts_timed_out`/`attempts_cancelled`에 별도 집계된다. 별도 completed route가 있으면 full `timeout` 또는 command-failure result가 그 route의 optional representative `details.topology`를 유지할 수 있다. Generic runner-owned `cancelled` result는 13 kind 모두 details를 금지한다. 대표 경로는 첫 completed topology이며, 뒤의 첫 completed reached topology만 앞선 completed unreached 대표를 승격한다. result status는 reached=0이면 unreachable, 일부만 reach하거나 completed reached path가 degraded면 degraded, 모두 reach하면 healthy다. unreachable execution code는 전부 timeout→`timeout`, 전부 cancel→`cancelled`, 모두 기타→`traceroute_failed`, 혼합→순서 독립 `traceroute_execution_incomplete`다. 분석은 completed reached/unreached가 함께 있으면 execution finding과 별개로 partial reachability를 유지하지만 reached+execution-failure만 있고 completed-unreached가 없으면 partial reachability를 만들지 않는다.
 
-HTTP request body hard limit은 정확히 1 MiB이다. 선언된 `Content-Length` 초과는 body-decode slot 획득 전에 `413 request_too_large`이며, streamed 초과도 413, surplus/malformed JSON은 `400 invalid_json`이다. server header parser limit은 64 KiB이다. Full response는 마지막 newline을 포함해 `<= 8 MiB`, compact response는 `< 1 MiB`이다.
+실제 실행한 traceroute의 `cancelled`에는 실행 집계가 남을 수 있다. full의 각 topology는 `nodes`, `links`, `reached`를 제공한다. 노드·구간 상태는 `healthy`, `degraded`, `unknown`, `failure`다. 공인 IP 표시는 `public_ip: true`이며 선택적으로 `geolocation`과 `asn`이 붙는다.
+
+Unix 경로 검사는 startup probe가 선택한 exact path와 common numeric `-n -q 1 -w 2 -m 30` 또는 compatible `-q 1 -w 2 -m 30` grammar만 사용하며 runtime fallback은 없다. Windows는 startup-selected `tracert.exe -d -w ... -h 30` grammar와 현재 attempt timeout을 millisecond로 제한해 사용한다. Windows의 세 probe에서는 finite latency 최솟값을 node latency로 사용하고 `*` timeout은 제외한다.
+
+### 보고서 전송 한도
+
+보고서 요청 본문의 hard limit은 정확히 1 MiB이다. 선언된 `Content-Length` 초과는 body-decode slot 획득 전에 `413 request_too_large`이며, streamed 초과도 413, surplus/malformed JSON은 `400 invalid_json`이다. server header parser limit은 64 KiB이다. Full response는 마지막 newline을 포함해 `<= 8 MiB`, compact response는 `< 1 MiB`이다.
 
 accepted connection은 handler 생성 전에 기본 128, `CHECKNETWORK_MAX_CONNECTIONS` hard max 256으로 제한된다. pre-handler overflow socket은 HTTP response 없이 즉시 close되고 accept loop에는 interruptible 5 ms backoff가 적용된다. body decode는 route/auth/rate 뒤에 별도 nonblocking slot을 획득하고 기본값은 effective concurrent-report limit, `CHECKNETWORK_MAX_CONCURRENT_BODY_DECODES` hard max는 64다. slot은 단일 object와 EOF를 decode하는 동안만 유지하며 validation/checker/serialization/write에는 유지하지 않는다. 포화 응답은 `Retry-After`를 포함한 고정 `503 body_decode_capacity_unavailable`이다.
 
@@ -121,7 +195,9 @@ Full topology의 directed link는 선택적인 `latency_delta_ms`를 가진다. 
 
 non-traceroute checker가 반환할 때 server는 그 정확한 completion timestamp로 parent/supervisor cancellation, report deadline, checker deadline을 우선 arbitration한다. timestamp가 deadline과 같거나 늦으면 반환값이 healthy여도 timeout이다. HTTP(S)는 headers 뒤 최대 32 KiB body를 bounded observation하고 나서 latency/status를 확정한다. body read timeout/cancel은 해당 stable code, 그 외 read 실패는 `response_read_failed`로 반환하며 healthy로 처리하지 않는다.
 
-새 report는 additive `analysis`를 제공한다. 이전 저장 report처럼 이 필드가 없는 JSON도 유효하다.
+### 분석과 관측 한계
+
+새 report는 `analysis`를 제공한다. 이전 저장 report처럼 이 필드가 없는 JSON도 유효하다. 분석은 배열 순서가 아니라 `evidence_ids`·`action_ids`로 연결한다. 근거의 `result_index`는 0부터, traceroute의 `attempt`는 1부터 시작한다.
 
 - `analysis.verdict`: `healthy`, `attention`, `inconclusive`
 - `analysis.findings[]`: stable `code`, severity/category, 제목·요약, `confidence`, evidence/action 참조
@@ -129,36 +205,41 @@ non-traceroute checker가 반환할 때 server는 그 정확한 completion times
 - `analysis.actions[]`: 안전한 확인 단계, 기대 결과와 escalation 조건
 - `analysis.coverage`: 사용한 signal, 누락 signal, provider failure와 limitation
 
-GeoIP 집계는 `analysis.coverage.enrichment`에 additive하게 나타난다. provider별 최대 한 record이며 현재 정확한 schema는 다음과 같다.
+`analysis.coverage.enrichment`는 공급자별 최대 한 개의 집계가 담긴 선택적 배열이다. 아래는 [생산자 예제](../testdata/geo-details-rich-compact-report.json)의 배열 원소다.
 
 ```json
 {
   "provider": "geoip",
-  "source": "upstream|cache|mixed|none",
-  "cache_hits": 0,
-  "upstream_fetches": 0,
+  "source": "mixed",
+  "cache_hits": 1,
+  "upstream_fetches": 2,
   "max_age_ms": 0,
   "failures": [
-    {"kind": "not_found|rate_limited|timeout|policy|malformed|unavailable|cancelled|busy", "count": 1, "retryable": true}
+    {"kind": "malformed", "count": 1, "retryable": false},
+    {"kind": "unavailable", "count": 1, "retryable": true}
   ]
 }
 ```
 
-`retryable`은 failure kind에 의해 결정되고 counts/age는 topology 관측 수와 24시간 cache TTL 안에서 제한된다. schema에는 provider URL, IP/target, provider message, credential 또는 wall-clock fetch timestamp가 없다. 기존 `analysis.evidence[].provenance` enum은 바뀌지 않는다.
+`source`는 `upstream`, `cache`, `mixed`, `none`이며 분석 계약은 설정상 건너뛴 `disabled`도 구분한다. `retryable`은 `rate_limited`, `timeout`, `unavailable`, `busy`이면 true이고 `not_found`, `policy`, `malformed`, `cancelled`이면 false다. 이는 공급자 실패 분류이지 보고서 POST 재실행 지시가 아니다. 이 집계에는 공급자 URL, IP, 인증 정보나 절대 조회 시각이 없다.
 
-분석 배열은 bounded consumer 계약이다. 현재 `Analyze`가 유효한 최대 20 results에서 만들 수 있는 상한은 HTTPS result당 certificate와 HTTP status finding을 함께 내는 경우의 findings/evidence/actions 각 40개다. coverage의 현재 계산 상한은 `available` 80, `missing` 60, `provider_failures` 20, `limitations` 100개다. Web과 Android는 향후 무제한 증가를 수용하지 않고 findings/evidence/actions를 각각 64개, coverage의 각 목록을 각각 128개에서 제한하며 초과 report 전체를 거부한다. 기존 8 MiB transport, 1,000,000 string characters, 32,768 containers 누적 제한도 그대로 적용된다.
+Web과 Android는 findings/evidence/actions를 각각 64개, coverage의 각 목록을 각각 128개에서 제한하며 초과 report 전체를 거부한다. 이는 클라이언트 방어 한도이며 서버가 항상 이만큼 생성한다는 뜻은 아니다. 서버의 직렬화 한도에는 응답 바이트 외에도 누적 문자열 1,000,000바이트와 컨테이너 32,768개가 있다.
 
 `coverage.missing`은 입력에 존재하지 않아 관측할 수 없었던 신호만 포함한다. 키가 존재하지만 타입·범위·상호 관계가 잘못된 신호는 missing으로 중복 표시하지 않고 `coverage.limitations`의 `malformed_details`로 구분한다.
 
 `confidence`는 원인 확률이 아니라 현재 문장에 대한 관측 근거의 직접성(`direct`, `corroborated`, `limited`)이다. `inconclusive`는 취소, 미지원/malformed details 또는 관측 부족으로 상태를 확정할 수 없음을 뜻한다. traceroute 분석은 도달 여부, 실행 실패, 성공 경로 간 변동, producer가 분류한 경로 저하만 설명하며 packet loss나 root cause를 단정하지 않는다. TLS transport가 연결된 뒤 handshake가 실패하면 `tls_handshake_failed`로 구분한다.
 
-오류는 다음 형태로 반환한다. API response capability는 registry key만 받아 fixed body/header/status를 만들며 business code가 free-form error DTO를 쓰지 않는다.
+## 오류와 재시도
+
+업무 API의 비정상 응답은 아래 형태다. **HTTP 상태와 `error.code`를 함께** 비교한다. `message` 문자열로 분기하지 않는다. 표의 `same`은 wire code가 첫 열과 같다는 뜻이다. `retryable`은 클라이언트 정책용 분류이며 오류 본문 필드가 아니다.
 
 ```json
 {"error":{"code":"invalid_request","message":"request is invalid"}}
 ```
 
-Unix runtime은 startup probe가 선택한 exact path와 common numeric `-n -q 1 -w 2 -m 30` 또는 compatible `-q 1 -w 2 -m 30` grammar만 사용하며 runtime fallback은 없다. Windows는 startup-selected `tracert.exe -d -w ... -h 30` grammar와 현재 attempt timeout을 millisecond로 제한해 사용한다. Windows의 세 probe에서는 finite latency 최솟값을 node latency로 사용하고 `*` timeout은 제외한다.
+- `400/413/422`는 본문·크기·옵션·정책을 확인한다. `public`에서 최종 결과 중 `network_policy_blocked`가 있으면 보고서 전체 대신 422다. 다른 대상의 검사까지 미실행이었다고 추정하거나 우회하지 않는다.
+- `401`은 실행기 인증 설정, `404/405`는 서버 버전·경로·메서드를 확인한다. `public`에서는 인증·요청 제한이 업무 경로의 404/405보다 먼저 적용될 수 있다.
+- `429/503`은 해당 오류에 허용된 유효한 `Retry-After`가 있으면 그 시간 전에는 다시 호출하지 않는다. 연결 종료, `500`, `write_capacity_unavailable` 등은 검사 실행 후에도 발생한다. 멱등성 보장이 없으므로 POST를 자동 반복하지 않는다. HTML·빈 본문·잘린 JSON은 등록된 오류나 성공 보고서로 해석하지 않는다.
 
 응답 JSON은 직렬화에 성공한 뒤 status/header와 함께 기록되며 현재 호환성을 위해 마지막 newline을 유지한다. 서버 응답 값을 직렬화할 수 없으면 부분 `200` 대신 `500`과 `response_serialization_failed` JSON 오류를 반환한다.
 
