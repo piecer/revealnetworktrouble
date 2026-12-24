@@ -9,6 +9,7 @@
 | `GET /api/v1/checks` | `getChecks` | 검사 종류·모드·상한 |
 | `GET /api/v1/health` | `getHealth` | API 빌드 식별 정보 |
 | `POST /api/v1/reports` | `createReport` | 대상별 결과가 담긴 동기 보고서 |
+| `POST /api/v1/tls-expiry` | `checkTLSExpiry` | HTTPS 원본별 인증서 만료 시각 또는 확인 실패 이유 |
 | `POST /api/v1/ip-context` | `lookupIPContext` | 명시적으로 선택한 공인 IP 하나의 별도 정보 |
 | `GET`, `HEAD /livez` | `getLiveness`, `headLiveness` | 프로세스 생존 여부 |
 | `GET`, `HEAD /readyz` | `getReadiness`, `headReadiness` | 기동·종료 상태 및 경로 검사 준비 여부 |
@@ -72,6 +73,20 @@
 사용자가 현재 보고서에서 응답한 공인 홉을 선택하고 시스템 해석기·RDAP·RIPE로의 전송을 승인한 경우에만 요청한다. 서버는 보고서를 저장하지 않으므로 소속 확인은 호출자의 책임이다. 진단·Geo 결과나 내보내기에는 추가되지 않는다.
 
 성공 본문은 최대 16,384바이트다. `schema_version: 1`, 요청과 동일한 `address`, `source`, `fetched_at`, `expires_at`, `reverse_dns`, `registration`, `routing`을 확인한다. HTTP 200 안에서도 각 조회와 `routing.origins[].rpki`의 `status`가 다를 수 있다. 빈 200은 성공 응답이 아니다. [필드·상태별 제약](IP-CONTEXT.md) · [Web](IP-CONTEXT-WEB.md) · [Android](IP-CONTEXT-ANDROID.md)
+
+## `POST /api/v1/tls-expiry`
+
+운영 권한이 있는 사이트의 갱신 일정을 확인한다. API 서버에서 각 원본 주소에 직접 TLS 1.2 이상으로 연결하며 HTTP 요청·리디렉션·인증서 검증 생략은 하지 않는다. 서버에는 목록을 저장하지 않는다.
+
+```json
+{"sites":["https://example.org","https://www.example.org:8443"]}
+```
+
+- 쿼리 없이 최대 8,192바이트, `sites` 한 키만 허용한다. 중복 없는 HTTPS 원본 주소 1~20개를 보낸다. 소문자 ASCII 호스트명(국제화 도메인은 Punycode), 정규 IPv4 또는 대괄호로 감싼 정규 IPv6를 사용한다. 포트는 1~65535이며 443은 생략한다. 인증 정보·경로(마지막 `/` 포함)·쿼리·fragment·zone·IPv4 매핑 IPv6는 거절한다.
+- `Content-Type: application/json`이 필요하다. 잘못된 JSON은 `400`, 본문 초과는 `413`, 미디어 유형·중복 키·잘못된 주소·빈 쿼리를 포함한 형식 위반은 `422`이며 사이트 검사 전에 요청 전체를 거절한다. 인증과 요청 제한, 진단 실행 슬롯과 검사 작업 한도를 공유한다. 사이트당 제한은 5초다.
+- `200`의 `checked_at`은 배치 전체의 검증 기준 시각이다. `results`는 입력과 동일한 수·순서이며 각 `address`가 원본과 일치해야 한다. `expires_at`은 서버가 제시한 **리프 인증서**의 만료 시각이다. 두 시각 모두 UTC 밀리초 표기다. 웹은 응답을 16,384바이트로 제한한다.
+- `error_code`가 없으면 검증에 성공했다. `0 < expires_at - checked_at ≤ 7 × 24시간`은 일주일 이내, `≤ 30 × 24시간`은 한 달 이내다. 만료 시각과 같은 순간부터 `tls_certificate_expired`이며 두 집계에서 제외한다. `tls_certificate_not_yet_valid`는 아직 유효하지 않다. 이 두 오류의 날짜는 관측값이지 신뢰 검증 성공을 뜻하지 않는다.
+- 나머지 오류는 날짜를 반환하지 않는다. `tls_hostname_mismatch`, `tls_untrusted`, `tls_handshake_failed`, `connection_failed`, `network_policy_blocked`, `timeout`, `cancelled`, `checker_capacity_unavailable`, `checker_panic`을 성공으로 해석하지 않는다. `public`에서 정책이 차단한 주소도 해당 행만 실패한다. 다른 행은 계속 확인한다.
 
 ## `POST /api/v1/reports`
 
@@ -237,7 +252,7 @@ Web과 Android는 findings/evidence/actions를 각각 64개, coverage의 각 목
 {"error":{"code":"invalid_request","message":"request is invalid"}}
 ```
 
-- `400/413/422`는 본문·크기·옵션·정책을 확인한다. `public`에서 최종 결과 중 `network_policy_blocked`가 있으면 보고서 전체 대신 422다. 다른 대상의 검사까지 미실행이었다고 추정하거나 우회하지 않는다.
+- `400/413/422`는 본문·크기·옵션·정책을 확인한다. `public`의 `POST /api/v1/reports`에서 최종 결과 중 `network_policy_blocked`가 있으면 보고서 전체 대신 422다. 다른 대상의 검사까지 미실행이었다고 추정하거나 우회하지 않는다.
 - `401`은 실행기 인증 설정, `404/405`는 서버 버전·경로·메서드를 확인한다. `public`에서는 인증·요청 제한이 업무 경로의 404/405보다 먼저 적용될 수 있다.
 - `429/503`은 해당 오류에 허용된 유효한 `Retry-After`가 있으면 그 시간 전에는 다시 호출하지 않는다. 연결 종료, `500`, `write_capacity_unavailable` 등은 검사 실행 후에도 발생한다. 멱등성 보장이 없으므로 POST를 자동 반복하지 않는다. HTML·빈 본문·잘린 JSON은 등록된 오류나 성공 보고서로 해석하지 않는다.
 
