@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Repository-specific CI contracts; actionlint handles the workflow schema."""
 from pathlib import Path
+import hashlib
 import json
 import shlex
 import re
@@ -124,6 +125,53 @@ class PipelineDefinitionTests(unittest.TestCase):
         for required in ("go-version: '1.27.5'", "node-version: '22.23.1'", "java-version: '17.0.21+9'",
                          "platforms;android-37.0 build-tools;36.0.0"):
             self.assertIn(required, toolchain)
+
+    def test_android_uses_only_verified_temurin_release(self):
+        action = (ROOT / '.github/actions/toolchain/action.yml').read_text()
+        steps = re.split(r'^    - ', action, flags=re.M)[1:]
+        fetches = [step for step in steps if 'id: temurin_archive' in step]
+        installers = [step for step in steps if 'uses: actions/setup-java@' in step]
+        self.assertEqual(len(fetches), 1, 'download the pinned JDK without Adoptium API discovery')
+        self.assertEqual(len(installers), 1)
+        fetch, install = fetches[0], installers[0]
+        for step in (fetch, install):
+            self.assertIn("if: inputs.android == 'true'\n", step)
+        self.assertLess(steps.index(fetch), steps.index(install))
+        self.assertIn('distribution: jdkfile', install)
+        self.assertIn("java-version: '17.0.21+9'", install)
+        self.assertIn('jdkFile: ${{ steps.temurin_archive.outputs.path }}', install)
+        digest = '8b9b611d917e3dfd8419d3566b5949226f69b052fed7e109c1368add1dfe8711'
+        url = ('https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/'
+               'OpenJDK17U-jdk_x64_linux_hotspot_17.0.21_9.tar.gz')
+        shell = fetch.split('      run: |\n', 1)[1]
+        self.assertIn(url, shell)
+        self.assertIn(digest, shell)
+        # Run the actual shell offline. For the download failure the bytes still
+        # match the test pin, so ignoring curl's exit would incorrectly publish.
+        with tempfile.TemporaryDirectory(prefix='jdk test ') as directory:
+            tmp = Path(directory)
+            curl = tmp / 'curl'
+            curl.write_text('#!/bin/bash\nset -eu\n[[ "$*" == *"$EXPECTED_URL"* ]]\n'
+                            'while [[ "$1" != --output ]]; do shift; done\n'
+                            'printf fixture > "$2"\nexit "$DOWNLOAD_EXIT"\n')
+            curl.chmod(0o700)
+            fixture = hashlib.sha256(b'fixture').hexdigest()
+            for code, pin in [('0', digest), ('22', fixture), ('0', fixture)]:
+                with self.subTest(download=code, pin=pin):
+                    output = tmp / 'outputs'
+                    output.write_text('')
+                    env = dict(PATH=directory + os.pathsep + os.environ['PATH'], RUNNER_TEMP=directory,
+                               DOWNLOAD_EXIT=code, EXPECTED_URL=url, GITHUB_OUTPUT=str(output))
+                    result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', shell.replace(digest, pin)],
+                                            cwd=tmp, env=env, text=True, capture_output=True)
+                    if code != '0' or pin != fixture:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(output.read_text(), '')
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertTrue(output.read_text().startswith('path='))
+                        archive = Path(output.read_text().strip().removeprefix('path='))
+                        self.assertEqual(archive.read_bytes(), b'fixture')
 
     def test_android_ci_caches_dependencies_without_bypassing_verification(self):
         action = (ROOT / '.github/actions/toolchain/action.yml').read_text()
