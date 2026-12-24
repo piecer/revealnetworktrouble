@@ -19,7 +19,7 @@ class PipelineDefinitionTests(unittest.TestCase):
     def test_release_builder_and_archive_contract_use_the_reviewed_ci_toolchain(self):
         # Keep the independently pinned image, compiler and offline contract together.
         version = "1.27.5"
-        builder = "sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb"
+        builder = "sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a"
         required = {
             "Dockerfile": ("FROM golang@" + builder + " AS build", "/checknetwork-api: go" + version),
             ".github/actions/toolchain/action.yml": ("go-version: '" + version + "'",),
