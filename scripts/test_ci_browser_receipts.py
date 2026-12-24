@@ -31,7 +31,7 @@ assert spec is not None and spec.loader is not None
 v = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(v)
 RUN = "0123456789abcdef0123456789abcdef"
-BROWSER = "160.0.8195.19"
+BROWSER = "161.0.8219.4"
 ASSETS = ('index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js',
           'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'geo-map.js')
 STORAGE_CASES = ('bootstrap-normalization-preserves-original', 'manual-failure-retains-input-and-retries',
@@ -817,7 +817,7 @@ class SyntheticReceipts(unittest.TestCase):
         mutations = [
             (('schema',), 'checknetwork.cors-browser.v2'), (('passed',), False), (('passed',), 1),
             (('deniedOriginBlocked',), False), (('deniedOriginBlocked',), 1), (('errors',), ['execution_failed']),
-            (('browser',), '159.0.8154.6'), (('browser',), '155.0.0.0'),
+            (('browser',), '160.0.8195.19'), (('browser',), '159.0.8154.6'), (('browser',), '155.0.0.0'),
             (('cleanup', 'browserClosed'), False), (('cleanup', 'browserClosed'), 1),
             (('cleanup', 'goClosed'), True), (('cleanup', 'serverClosed'), True), (('run_id',), RUN),
             (('results', 0, 'name'), 'unknown'), (('results', 0, 'status'), 200),
@@ -879,7 +879,7 @@ class SyntheticReceipts(unittest.TestCase):
     def test_embedded_invalid_cleanup_children_browser_and_outcomes(self):
         mutations = [
             (('schema',), 'checknetwork.embedded-browser.v2'), (('passed',), False), (('passed',), 1),
-            (('browser',), '159.0.8154.6'), (('browser',), '155.0.0.0'),
+            (('browser',), '160.0.8195.19'), (('browser',), '159.0.8154.6'), (('browser',), '155.0.0.0'),
             (('errors',), ['api_cleanup_failed']), (('run_id',), RUN),
             (('output',), str(self.outbase / 'embedded-ui')), (('origin',), 'https://example.test'),
             (('origin',), 'http://127.0.0.1:0'), (('origin',), 'http://127.0.0.1:65536'),
