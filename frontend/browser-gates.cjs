@@ -80,7 +80,7 @@ function preflight(frontend) {
   }
   const pkg = readJSON(path.join(frontend, 'package.json'));
   const lock = readJSON(path.join(frontend, 'package-lock.json'));
-  const reviewedVersion = '1.66.0';
+  const reviewedVersion = '1.66.1';
   assert.equal(pkg.devDependencies?.playwright, reviewedVersion, 'exact Playwright package pin required');
   assert.equal(lock.lockfileVersion, 3);
   assert.equal(lock.packages?.['']?.devDependencies?.playwright, reviewedVersion);
@@ -110,7 +110,7 @@ function preflight(frontend) {
   for (const name of ['chromium', 'chromium-headless-shell']) {
     const matches = browsers.filter(browser => browser?.name === name);
     assert.equal(matches.length, 1, 'exact Chromium inventory required');
-    assert.equal(matches[0].revision, '1259'); assert.equal(matches[0].browserVersion, '160.0.8195.19');
+    assert.equal(matches[0].revision, '1260'); assert.equal(matches[0].browserVersion, '161.0.8219.4');
     assert.equal(matches[0].installByDefault, true);
     assert.ok(!Object.hasOwn(matches[0], 'revisionOverrides') || Object.keys(matches[0].revisionOverrides).length === 0,
       'Chromium revision overrides are not canonical');
