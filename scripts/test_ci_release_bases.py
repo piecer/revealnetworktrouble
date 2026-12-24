@@ -30,8 +30,8 @@ class ReleaseBaseTests(unittest.TestCase):
     def test_alpine_build_and_release_consumers_share_the_audited_pin(self):
         # Keep this oracle independent of the producer's constants so updating
         # only Dockerfile (or only the identity helper) cannot hide pin drift.
-        reference = "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
-        config_id = "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd"
+        reference = "alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+        config_id = "sha256:846446f1570e732233d3026bfa80b922f2b2dee4a2bc9f0bf57825171ef9bd49"
         mod = module()
         for consumer, actual, expected in (
                 ("prepared reference", mod.BASES[0], reference),
@@ -87,7 +87,7 @@ class ReleaseBaseTests(unittest.TestCase):
         mod = module()
         # These config IDs are the linux/amd64 descriptors of the pinned indexes.
         config_ids = (
-            "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
+            "sha256:846446f1570e732233d3026bfa80b922f2b2dee4a2bc9f0bf57825171ef9bd49",
             "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268",
         )
         values = []
@@ -137,7 +137,7 @@ class ReleaseBaseTests(unittest.TestCase):
     def test_classic_identity_cannot_bypass_reference_platform_or_shape_checks(self):
         mod = module()
         config_ids = (
-            "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
+            "sha256:846446f1570e732233d3026bfa80b922f2b2dee4a2bc9f0bf57825171ef9bd49",
             "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268",
         )
         for index, ref in enumerate(mod.BASES):
