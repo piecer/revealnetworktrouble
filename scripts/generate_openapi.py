@@ -75,6 +75,22 @@ def request_schemas():
     return {**variants, 'ReportRequest': report, 'IPContextRequest': obj({'address': ref('PublicIP')})}
 
 
+def tls_expiry_schemas():
+    origin = {'type': 'string', 'maxLength': 267, 'pattern': r'^https://(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::[1-9][0-9]{0,4})?$',
+              'description': 'Canonical HTTPS origin only. Lowercase ASCII DNS, IPv4 or bracketed IPv6. Port 1–65535; omit 443. No trailing slash.'}
+    stamp = {'type': 'string', 'format': 'date-time', 'pattern': r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$'}
+    validity = enum('tls_certificate_expired', 'tls_certificate_not_yet_valid')
+    failed = enum('tls_hostname_mismatch', 'tls_untrusted', 'tls_handshake_failed', 'connection_failed',
+                  'network_policy_blocked', 'timeout', 'cancelled', 'checker_panic', 'checker_capacity_unavailable')
+    result = {'oneOf': [obj({'address': origin, 'expires_at': stamp}),
+                        obj({'address': origin, 'expires_at': stamp, 'error_code': validity}),
+                        obj({'address': origin, 'error_code': failed})]}
+    return {
+        'TLSExpiryRequest': obj({'sites': array(origin, minItems=1, maxItems=20, uniqueItems=True)}),
+        'TLSExpiryResponse': obj({'checked_at': stamp, 'results': array(result, minItems=1, maxItems=20)}),
+    }
+
+
 def context_schemas():
     timestamp = {'type': 'string', 'format': 'date-time', 'pattern': r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$'}
     public_ip = {'type': 'string', 'anyOf': [{'format': 'ipv4'}, {'format': 'ipv6'}],
@@ -219,6 +235,13 @@ def build_spec():
                        })
     report['parameters'] = [{'name': 'geo_details', 'in': 'query', 'required': False, 'schema': enum('1'),
                              'description': 'Omit or send 1 once. Requests optional supplemental text, not a GeoIP privacy switch.'}]
+    expiry = operation('checkTLSExpiry', 'Check authorized HTTPS origins via TLS only. No query, redirects or HTTP requests. 8192-byte input limit.',
+                       'TLSExpiryResponse', {'checked_at': '2031-06-01T12:00:00.000Z', 'results': [
+                           {'address': 'https://example.org', 'expires_at': '2031-06-08T12:00:00.000Z'},
+                           {'address': 'https://www.example.org:8443', 'error_code': 'connection_failed'}]},
+                       'Illustrative snapshot. Match results to request order. Compare leaf expiry with checked_at for 7/30-day windows. '
+                       'Rows with error_code are not verified successes; missing dates are unknown, not healthy.',
+                       'TLSExpiryRequest', {'certificates': {'value': {'sites': ['https://example.org', 'https://www.example.org:8443']}}})
     cases = fixture('ip-context-corpus.json')['cases']
     case = next(c for c in cases if c['id'] == 'ipv4' and c['origin'] == 'producer' and c['accept'])
     context = operation('lookupIPContext', 'Only on explicit consent: look up one observed public IP via DNS, RDAP and RIPE. No query string; 256 bytes max.',
@@ -229,7 +252,7 @@ def build_spec():
         'Health': obj({'status': enum('ok'), 'version': TEXT, 'revision': TEXT}),
         'Checks': obj({'kinds': array(enum(*KINDS)), 'topology_modes': array(enum(*MODES)),
                        'limits': obj({key: {'type': 'integer', 'const': value} for key, value in LIMITS.items()})}),
-        **request_schemas(), **context_schemas(), **report_schemas(),
+        **request_schemas(), **context_schemas(), **tls_expiry_schemas(), **report_schemas(),
     }
     return {
         'openapi': '3.1.0',
@@ -241,6 +264,7 @@ def build_spec():
         'security': [{'bearerAuth': []}],
         'paths': {'/api/v1/health': {'get': health}, '/api/v1/checks': {'get': checks},
                   '/api/v1/reports': {'post': report}, '/api/v1/ip-context': {'post': context},
+                  '/api/v1/tls-expiry': {'post': expiry},
                   '/livez': probe('Liveness', 'live'), '/readyz': probe('Readiness', 'ready')},
         'components': {'securitySchemes': {'bearerAuth': {'type': 'http', 'scheme': 'bearer'}},
                        'responses': errors(), 'schemas': schemas},

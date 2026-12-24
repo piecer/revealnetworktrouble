@@ -75,6 +75,12 @@ For intermittent problems, set **Runs per check** in Web diagnostics to 2–10 (
 
 Service checks observe server-first greetings only; they do not test authentication, commands, STARTTLS, mailboxes or end-to-end transactions. Human reports are the default review surface; raw JSON requires privacy care.
 
+## TLS certificate renewal
+
+Open **TLS certificates** (`?lang=en#tls-expiry`), paste one authorized domain or HTTPS URL per line and select **Save to list**. **Check all** verifies the leaf certificate at each original host from the API server without following redirects. Filter by expiry within 7 or 30 days (including the next 7), already expired, or failed. Times are UTC. Recheck or remove individual sites after renewal.
+
+Up to 100 unique HTTPS origins are saved in this browser profile for this Web origin, without paths or queries. Results are snapshots, not scheduled alerts. Reloading restores the list without making requests; check again for new dates.
+
 ## Web workspace
 
 The UI provides integrated diagnostics, 2D/optional 3D topology, an offline Geo map, local IP labels and local common-prefix CIDR/range calculations. 2D/3D modes project the same facts and do not change diagnosis. A common prefix does not prove an observed common route segment.

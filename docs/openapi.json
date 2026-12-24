@@ -418,6 +418,78 @@
         }
       }
     },
+    "/api/v1/tls-expiry": {
+      "post": {
+        "operationId": "checkTLSExpiry",
+        "summary": "Check authorized HTTPS origins via TLS only. No query, redirects or HTTP requests. 8192-byte input limit.",
+        "responses": {
+          "200": {
+            "description": "Illustrative snapshot. Match results to request order. Compare leaf expiry with checked_at for 7/30-day windows. Rows with error_code are not verified successes; missing dates are unknown, not healthy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TLSExpiryResponse"
+                },
+                "example": {
+                  "checked_at": "2031-06-01T12:00:00.000Z",
+                  "results": [
+                    {
+                      "address": "https://example.org",
+                      "expires_at": "2031-06-08T12:00:00.000Z"
+                    },
+                    {
+                      "address": "https://www.example.org:8443",
+                      "error_code": "connection_failed"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidContext"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TLSExpiryRequest"
+              },
+              "examples": {
+                "certificates": {
+                  "value": {
+                    "sites": [
+                      "https://example.org",
+                      "https://www.example.org:8443"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/livez": {
       "get": {
         "operationId": "getLiveness",
@@ -2142,6 +2214,131 @@
           "reverse_dns",
           "registration",
           "routing"
+        ]
+      },
+      "TLSExpiryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 267,
+              "pattern": "^https://(?:[a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::[1-9][0-9]{0,4})?$",
+              "description": "Canonical HTTPS origin only. Lowercase ASCII DNS, IPv4 or bracketed IPv6. Port 1–65535; omit 443. No trailing slash."
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "sites"
+        ]
+      },
+      "TLSExpiryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "address": {
+                      "type": "string",
+                      "maxLength": 267,
+                      "pattern": "^https://(?:[a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::[1-9][0-9]{0,4})?$",
+                      "description": "Canonical HTTPS origin only. Lowercase ASCII DNS, IPv4 or bracketed IPv6. Port 1–65535; omit 443. No trailing slash."
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "expires_at"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "address": {
+                      "type": "string",
+                      "maxLength": 267,
+                      "pattern": "^https://(?:[a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::[1-9][0-9]{0,4})?$",
+                      "description": "Canonical HTTPS origin only. Lowercase ASCII DNS, IPv4 or bracketed IPv6. Port 1–65535; omit 443. No trailing slash."
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+                    },
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "tls_certificate_expired",
+                        "tls_certificate_not_yet_valid"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "expires_at",
+                    "error_code"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "address": {
+                      "type": "string",
+                      "maxLength": 267,
+                      "pattern": "^https://(?:[a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::[1-9][0-9]{0,4})?$",
+                      "description": "Canonical HTTPS origin only. Lowercase ASCII DNS, IPv4 or bracketed IPv6. Port 1–65535; omit 443. No trailing slash."
+                    },
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "tls_hostname_mismatch",
+                        "tls_untrusted",
+                        "tls_handshake_failed",
+                        "connection_failed",
+                        "network_policy_blocked",
+                        "timeout",
+                        "cancelled",
+                        "checker_panic",
+                        "checker_capacity_unavailable"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "error_code"
+                  ]
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 20
+          }
+        },
+        "required": [
+          "checked_at",
+          "results"
         ]
       },
       "action": {

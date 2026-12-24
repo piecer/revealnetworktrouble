@@ -1353,8 +1353,15 @@ test('maximum report navigation and budgeted label import stay within the docume
 
   await app.start('diagnostics'); observe();
   const initialElements = document.querySelectorAll('*').length;
-  assert.equal(initialElements, 1030, 'maximum report baseline including the repeat control, label and hint');
+  const tlsShell = document.querySelectorAll('[data-view-link="tls-expiry"], #tls-expiry-view, #tls-expiry-template');
+  assert.equal(tlsShell.length, 3, 'only a navigation link, empty view and inert template are retained');
+  assert.equal(initialElements - tlsShell.length, 1030, 'maximum report baseline including the repeat control, label and hint');
+  assert.equal(document.querySelector('#tls-expiry-view').childElementCount, 0);
+  document.querySelector('[data-view-link="tls-expiry"]').click(); observe();
+  assert.equal(document.querySelector('#analysis-report').childElementCount, 0);
+  assert.ok(document.querySelector('#tls-sites'));
   document.querySelector('[data-view-link="ip-labels"]').click();
+  assert.equal(document.querySelector('#tls-expiry-view').childElementCount, 0);
   const imported = JSON.stringify(labelRows(500));
   const input = document.querySelector('#ip-label-import');
   Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'labels.json', size: imported.length, text: async () => imported }] });

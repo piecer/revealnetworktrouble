@@ -409,6 +409,32 @@ async function startAPI(mode = 'trusted-local') {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'preset-host');
     await page.keyboard.type('draft.example');
     assert.equal(await host.inputValue(), 'draft.example');
+    // Use the owned loopback fixture: public policy must reject it before a dial.
+    // Exercise both the persisted origin and the real authenticated response.
+    const expiryEndpoint = `${publicBase}/api/v1/tls-expiry`;
+    const expiryCalls = [];
+    page.on('request', request => {
+      if (request.url() === expiryEndpoint) expiryCalls.push(request.postDataJSON());
+    });
+    await page.locator('[data-view-link="tls-expiry"]').click();
+    await page.locator('#tls-sites').fill(`${target}\nhttps://${target}/discard?private`);
+    await page.locator('#tls-add').click();
+    await page.reload();
+    await page.locator('#tls-rows [data-tls-retry]').waitFor();
+    assert.equal(await page.locator('#tls-rows tr').count(), 1);
+    assert.deepEqual(expiryCalls, [], 'saving and restoring a site must not check it');
+    await page.locator('#connection-settings summary').click();
+    await page.locator('#public-auth-enabled').check();
+    await page.locator('#bearer-token').fill('test-only-embedded-key');
+    await page.locator('#apply-bearer').click();
+    const expiryResponse = page.waitForResponse(r => r.url() === expiryEndpoint);
+    await page.locator('#tls-check').click();
+    assert.deepEqual((await (await expiryResponse).json()).results,
+      [{ address: `https://${target}`, error_code: 'network_policy_blocked' }]);
+    assert.deepEqual(expiryCalls, [{ sites: [`https://${target}`] }]);
+    await page.locator('#tls-rows [data-state="failed"]').waitFor();
+    await page.locator('[data-tls-filter="month"]').click();
+    assert.equal(await page.locator('#tls-rows tr').count(), 0, 'failed checks are not renewal dates');
     receipt.cases.push({ view: 'public-mode', source: 'real API, public UI and preserved API Bearer auth', ...auth });
     await page.close(); currentPage = null;
     assert.equal(receipt.cases.length, 13, 'all viewports/views plus public auth must execute');
