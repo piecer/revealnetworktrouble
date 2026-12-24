@@ -64,7 +64,7 @@ resolver가 정확히 읽을 수 없는 구성(anchors, merge keys, tags, multi-
 | `report-budget.browser.cjs` | 변경하지 않은 최대 producer fixture와 최대 입력폼의 합성, 모든 finding 페이지·export·owner 수명 |
 | `geo-focus.browser.cjs` | 고정 producer fixture의 native SELECT 키보드 focus·Tab 이동; 추가 provider 요청 없음 |
 | `cors-retry.browser.cjs` | `TestCORSRetryAfterBrowser`의 실제 loopback Go handler와 native preflight/fetch; API interception 없음 |
-| `embedded-ui.browser.cjs` | 현재 Go 바이너리의 동일 출처 UI/API와 소유한 TCP/HTTP endpoint, public 인증/CSP; topology/Geo만 fixture replay |
+| `embedded-ui.browser.cjs` | 현재 Go 바이너리의 동일 출처 UI/API와 소유한 TCP/HTTP endpoint, public 인증/CSP, TLS 목록 복원·사설 주소 차단; topology/Geo만 fixture replay |
 
 Graph-first는 latency fill과 route-colored link의 실제 pixels를 확인한다. 화면 크기·모드별로 draw-state/semantic DOM/recorded commands를 그대로 둔 채 pixels만 지우는 negative canary가 같은 oracle에서 실패해야 한다. `expected-status`의 미완료 dirty 편집에 focus한 채 임의 `requestSubmit()`을 호출하는 기존 owner-invalidation 동작은 해결된 것으로 보지 않는다. 숨긴 HTTP 옵션의 native-validation 수정과 별개다.
 
@@ -209,7 +209,7 @@ PLAYWRIGHT_PATH=/path/to/playwright node frontend/graph-first.browser.cjs \
 
 [OpenAPI](openapi.json)는 [보고서 구조 레지스트리](../testdata/report-schema.json), [오류 계약](../testdata/api-error-contract.json), 분석·IP 조회 예제와 `scripts/generate_openapi.py`의 HTTP 정의를 합친 산출물이다. 레지스트리 자체는 독립적인 검증 스키마가 아니다. 명세 안의 `#/components/schemas/report`를 진입점으로 사용하고, 참조 해석에는 전체 파일을 제공한다. 본문 바이트 한도, 주소 정책, 시간·집계·참조 관계는 [API 계약](API.md)과 각 소비자 검증을 함께 적용한다.
 
-저장소 루트에서 다음 검사를 실행한다. Go 검사는 [LLM 가이드](LLM.md)의 요청 본문과 명세 예제를 대조하고 실제 HTTP 핸들러에 전달한다. 외부 검사·IP 공급자는 테스트 대역을 사용한다. Python 검사는 표준 라이브러리로 명세 재생성 결과, 로컬 참조와 도구별 경로·인증을 확인한다. 둘 다 `make test`에 포함되며 외부 도구의 가져오기 호환성까지 보증하지 않는다.
+저장소 루트에서 다음 검사를 실행한다. Go 검사는 [LLM 가이드](LLM.md)의 요청 본문과 명세 예제를 대조한다. 진단·IP 조회 예제는 외부 검사·IP 공급자 대역과 실제 HTTP 핸들러를 사용한다. 인증서 예제는 외부로 접속하지 않고 실제 주소 검증기를 통과해야 한다. `go test ./backend/... -run TLSExpiry`는 별도로 로컬 인증서의 TLS 핸드셰이크와 API 요청 제한·정책 차단을 검사한다. Python 검사는 표준 라이브러리로 명세 재생성 결과, 로컬 참조와 도구별 경로·인증을 확인한다. 모두 `make test`에 포함되며 외부 도구의 가져오기 호환성까지 보증하지 않는다.
 
 ```sh
 go test -count=1 ./backend/api -run 'OpenAPI|ReportSchema|ProducerWitnessedReports'
