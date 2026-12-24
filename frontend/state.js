@@ -710,7 +710,60 @@ function rawAPIBase(raw) {
   return raw.apiBaseURL ?? raw.apiBaseUrl ?? raw.apiURL ?? raw.api_url ?? raw.apiBase ?? '';
 }
 
-function canonicalAPIBase(value) {
+export const TLS_SITE_KEY = 'checknetwork.tls-sites.v1';
+export const TLS_SITE_LIMIT = 100;
+export const TLS_BATCH_SIZE = 20;
+
+// Save and send the authority only. Reject browser repairs such as 127.1 ->
+// 127.0.0.1 and backslashes so that operators inspect the intended host.
+export function tlsOrigin(value) {
+  const raw = value.trim().replace(/^https:\/\//i, '');
+  const authority = raw.split(/[/?#]/, 1)[0];
+  if (!authority || /[@%]/.test(authority) || /[\s\\\x00-\x1f\x7f]/.test(raw) || authority.endsWith(':')) throw new TypeError('invalid site');
+  const url = new URL(`https://${raw}`);
+  const host = url.hostname;
+  if (url.port === '0') throw new TypeError('invalid port');
+  if (host.startsWith('[')) contextIP(host.slice(1, -1));
+  else if (/^[0-9.]+$/.test(host)) {
+    if (authority.split(':')[0] !== host) throw new TypeError('ambiguous address');
+  } else if (host.length > 253 || host.split('.').some(part => !/^[a-z0-9-]{1,63}$/.test(part) || part.startsWith('-') || part.endsWith('-'))) {
+    throw new TypeError('invalid hostname');
+  }
+  return url.origin;
+}
+
+export function savedTLSSites(raw) {
+  if (raw === null) return [];
+  if (raw.length > 32768) throw new RangeError('site list too large');
+  const sites = JSON.parse(raw);
+  if (!Array.isArray(sites) || sites.length > TLS_SITE_LIMIT || new Set(sites).size !== sites.length ||
+      sites.some(site => typeof site !== 'string' || tlsOrigin(site) !== site)) throw new TypeError('invalid site list');
+  return sites;
+}
+
+const TLS_FAILURES = new Set(['tls_hostname_mismatch', 'tls_untrusted', 'tls_handshake_failed', 'connection_failed',
+  'network_policy_blocked', 'timeout', 'cancelled', 'checker_panic', 'checker_capacity_unavailable']);
+
+// A result is a snapshot at server verification time, not the browser's clock.
+export function parseTLSExpiry(body, sites) {
+  const value = contextObject(contextJSON(body), 'checked_at results');
+  const checked = contextStamp(value.checked_at);
+  contextRequire(contextArray(value.results, TLS_BATCH_SIZE).length === sites.length);
+  return value.results.map((row, i) => {
+    contextObject(row, 'address', 'expires_at error_code');
+    contextRequire(row.address === sites[i]);
+    const code = row.error_code;
+    const dated = code === undefined || code === 'tls_certificate_expired' || code === 'tls_certificate_not_yet_valid';
+    contextRequire(dated || (TLS_FAILURES.has(code) && row.expires_at === undefined));
+    const expires = dated ? contextStamp(row.expires_at) : null;
+    if (dated) contextRequire((expires <= checked) === (code === 'tls_certificate_expired'));
+    const days = dated ? Math.ceil((expires - checked) / 86400000) : null;
+    const state = code === 'tls_certificate_expired' ? 'expired' : code ? 'failed' : days <= 7 ? 'week' : days <= 30 ? 'month' : 'later';
+    return { address: row.address, checked, expires, code, days, state };
+  });
+}
+
+export function canonicalAPIBase(value) {
   let url;
   try { url = new URL(String(value).trim()); } catch { throw new TypeError('API base must be a valid URL'); }
   if (!['http:', 'https:'].includes(url.protocol)) throw new TypeError('API base must use HTTP or HTTPS');

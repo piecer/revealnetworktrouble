@@ -404,6 +404,14 @@ func (r *Runner) RunWithID(ctx context.Context, reportID string, req Request) (R
 	if err := r.Validate(req); err != nil {
 		return Report{}, err
 	}
+	report := r.runTargets(ctx, req)
+	report.ID = reportID
+	finalizeReport(r, req, &report)
+	return report, nil
+}
+
+// runTargets executes a validated batch under this runner's supervisor.
+func (r *Runner) runTargets(ctx context.Context, req Request) Report {
 	timeout := DefaultTimeout
 	if req.TimeoutMS != 0 {
 		timeout = time.Duration(req.TimeoutMS) * time.Millisecond
@@ -414,9 +422,7 @@ func (r *Runner) RunWithID(ctx context.Context, reportID string, req Request) (R
 		for i, target := range req.Targets {
 			results[i] = executionResult(target, "cancelled", started)
 		}
-		report := Report{ID: reportID, StartedAt: started.UTC(), Results: results}
-		finalizeReport(r, req, &report)
-		return report, nil
+		return Report{StartedAt: started.UTC(), Results: results}
 	}
 	runCtx, cancelRun := context.WithTimeout(ctx, RequestBudget(req))
 	defer cancelRun()
@@ -443,9 +449,7 @@ func (r *Runner) RunWithID(ctx context.Context, reportID string, req Request) (R
 		results[outcome.index] = outcome.result
 	}
 
-	report := Report{ID: reportID, StartedAt: started.UTC(), DurationMS: time.Since(started).Milliseconds(), Results: results}
-	finalizeReport(r, req, &report)
-	return report, nil
+	return Report{StartedAt: started.UTC(), DurationMS: time.Since(started).Milliseconds(), Results: results}
 }
 
 func (r *Runner) runChecker(runCtx context.Context, timeout time.Duration, target Target, lease *checkerLease, terminal *targetTerminal) {

@@ -33,6 +33,7 @@ class OpenAPIContractTests(unittest.TestCase):
         self.assertEqual(tools, {
             'getHealth': ('get', '/api/v1/health'), 'getChecks': ('get', '/api/v1/checks'),
             'createReport': ('post', '/api/v1/reports'), 'lookupIPContext': ('post', '/api/v1/ip-context'),
+            'checkTLSExpiry': ('post', '/api/v1/tls-expiry'),
             'getLiveness': ('get', '/livez'), 'headLiveness': ('head', '/livez'),
             'getReadiness': ('get', '/readyz'), 'headReadiness': ('head', '/readyz'),
         })
@@ -69,14 +70,30 @@ class OpenAPIContractTests(unittest.TestCase):
 
         for path in ('health', 'checks'):
             self.assertEqual(codes(path, 503), {'server_draining'})
-        for path in ('health', 'checks', 'ip-context'):
+        for path in ('health', 'checks', 'ip-context', 'tls-expiry'):
             self.assertEqual(codes(path, 500), {'internal_error', 'response_serialization_failed'})
         self.assertEqual(codes('ip-context', 422), {'invalid_request'})
+        self.assertEqual(codes('tls-expiry', 422), {'invalid_request'})
         self.assertEqual(codes('reports', 422), {'invalid_request', 'network_policy_blocked'})
         self.assertIn('full_response_too_large', codes('reports', 500))
-        for path in ('reports', 'ip-context'):
+        for path in ('reports', 'ip-context', 'tls-expiry'):
             self.assertIn('body_decode_capacity_unavailable', codes(path, 503))
             self.assertEqual(codes(path, 429), {'rate_limited'})
+
+    def test_tls_expiry_contract(self):
+        schemas = json.loads(SPEC.read_bytes())['components']['schemas']
+        sites = schemas['TLSExpiryRequest']['properties']['sites']
+        self.assertEqual((sites['minItems'], sites['maxItems'], sites['uniqueItems']), (1, 20, True))
+        results = schemas['TLSExpiryResponse']['properties']['results']
+        self.assertEqual((results['minItems'], results['maxItems']), (1, 20))
+        rows = results['items']['oneOf']
+        self.assertEqual([set(row['required']) for row in rows], [
+            {'address', 'expires_at'}, {'address', 'expires_at', 'error_code'}, {'address', 'error_code'}])
+        self.assertEqual(set(rows[1]['properties']['error_code']['enum']),
+                         {'tls_certificate_expired', 'tls_certificate_not_yet_valid'})
+        for row in rows:
+            self.assertFalse(row['additionalProperties'])
+            self.assertEqual(row['properties']['address'], sites['items'])
 
     def test_report_response_is_not_just_an_object(self):
         spec = json.loads(SPEC.read_bytes())
