@@ -77,6 +77,8 @@ Android canonical 실행기는 Linux procfs/subreaper와 `waitid`의 unreaped-ch
 
 공유 composite action `.github/actions/toolchain/action.yml`이 Go 1.27.5, Node 22.23.1, Temurin JDK 17.0.21+9, Android CLI tools 12266719/platform 37.0/build-tools 36.0.0/NDK 27.2.12479018/CMake 3.22.1을 고정한다. SDK license 자동 수락은 CI용 설정이다. 호스트 기본 JDK/Go를 바꿀 필요가 없다. Ubuntu runner는 `ubuntu-24.04`이며 runner image 전체가 재현 가능한 digest로 고정된 환경은 아니다.
 
+Android 작업은 Adoptium 버전 조회 API를 호출하지 않는다. 공식 `adoptium/temurin17-binaries` GitHub 릴리스의 Linux x64 JDK를 임시 디렉터리에 받아 SHA-256 검증을 통과한 파일만 `setup-java`의 `jdkfile`로 전달한다. 다운로드나 검증 실패 시 다른 JDK로 대체하지 않는다. 버전 변경 시 배포 URL, 파일 크기 제한, 체크섬, `java-version`과 `scripts/test_ci_definition.py`의 독립 검증값을 함께 갱신한다.
+
 Security 도구:
 
 - govulncheck 1.9.0: 현재 빌드 툴체인의 Go 코드 호출 경로 검사. 취약점 DB 접속/분석 오류도 실패다.
