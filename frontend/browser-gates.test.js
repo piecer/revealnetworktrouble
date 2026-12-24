@@ -204,13 +204,13 @@ async function runWrapper(options = {}) {
     fs.mkdirSync(join(frontend, 'node_modules/playwright-core'));
     const lock = JSON.parse(await readFile(new URL('./package-lock.json', import.meta.url), 'utf8'));
     json(join(frontend, 'package-lock.json'), lock);
-    json(join(frontend, 'package.json'), { devDependencies: { playwright: '1.66.0' } });
+    json(join(frontend, 'package.json'), { devDependencies: { playwright: '1.66.1' } });
     json(join(frontend, 'node_modules/.package-lock.json'), { lockfileVersion: 3, packages: lock.packages });
     for (const name of ['playwright', 'playwright-core']) json(join(frontend, 'node_modules', name, 'package.json'), {
-      name, version: '1.66.0', ...(name === 'playwright' ? { dependencies: { 'playwright-core': '1.66.0' } } : {})
+      name, version: '1.66.1', ...(name === 'playwright' ? { dependencies: { 'playwright-core': '1.66.1' } } : {})
     });
     json(join(frontend, 'node_modules/playwright-core/browsers.json'), { browsers: ['chromium', 'chromium-headless-shell'].map(name => ({
-      name, revision: '1259', browserVersion: '160.0.8195.19', installByDefault: true
+      name, revision: '1260', browserVersion: '161.0.8219.4', installByDefault: true
     })) });
     fs.writeFileSync(join(frontend, 'index.html'), 'owned asset bytes\n');
     if (options.toolchainMutation) options.toolchainMutation(frontend);
@@ -421,19 +421,22 @@ function mutateJSON(frontend, relative, mutation) {
   mutation(value); fs.writeFileSync(file, JSON.stringify(value));
 }
 for (const [name, relative, mutation] of [
-  ['unpinned package', 'package.json', value => { value.devDependencies.playwright = '^1.66.0'; }],
-  ['previous package pin', 'package.json', value => { value.devDependencies.playwright = '1.65.2'; }],
+  ['unpinned package', 'package.json', value => { value.devDependencies.playwright = '^1.66.1'; }],
+  ['previous package pin', 'package.json', value => { value.devDependencies.playwright = '1.66.0'; }],
+  ['legacy package pin', 'package.json', value => { value.devDependencies.playwright = '1.65.2'; }],
   ['older package pin', 'package.json', value => { value.devDependencies.playwright = '1.64.1'; }],
   ['wrong lock version', 'package-lock.json', value => { value.packages['node_modules/playwright'].version = '1.64.0'; }],
   ['missing integrity', 'package-lock.json', value => { delete value.packages['node_modules/playwright-core'].integrity; }],
   ['installed version drift', 'node_modules/playwright-core/package.json', value => { value.version = '1.64.0'; }],
-  ['installed dependency drift', 'node_modules/playwright/package.json', value => { value.dependencies['playwright-core'] = '^1.66.0'; }],
+  ['installed dependency drift', 'node_modules/playwright/package.json', value => { value.dependencies['playwright-core'] = '^1.66.1'; }],
   ['installed integrity drift', 'node_modules/playwright/package.json', value => { value._integrity = 'sha512-foreign'; }],
   ['hidden-lock integrity drift', 'node_modules/.package-lock.json', value => { value.packages['node_modules/playwright'].integrity = 'sha512-foreign'; }],
   ['hidden-lock version drift', 'node_modules/.package-lock.json', value => { value.packages['node_modules/playwright-core'].version = '1.64.0'; }],
   ['wrong Chromium revision', 'node_modules/playwright-core/browsers.json', value => { value.browsers[0].revision = '1247'; }],
-  ['previous Chromium revision', 'node_modules/playwright-core/browsers.json', value => { value.browsers[0].revision = '1255'; }],
-  ['previous headless version', 'node_modules/playwright-core/browsers.json', value => { value.browsers[1].browserVersion = '159.0.8154.6'; }],
+  ['previous Chromium revision', 'node_modules/playwright-core/browsers.json', value => { value.browsers[0].revision = '1259'; }],
+  ['legacy Chromium revision', 'node_modules/playwright-core/browsers.json', value => { value.browsers[0].revision = '1255'; }],
+  ['previous headless version', 'node_modules/playwright-core/browsers.json', value => { value.browsers[1].browserVersion = '160.0.8195.19'; }],
+  ['legacy headless version', 'node_modules/playwright-core/browsers.json', value => { value.browsers[1].browserVersion = '159.0.8154.6'; }],
   ['older Chromium revision', 'node_modules/playwright-core/browsers.json', value => { value.browsers[0].revision = '1248'; }],
   ['older headless version', 'node_modules/playwright-core/browsers.json', value => { value.browsers[1].browserVersion = '156.0.8078.4'; }],
   ['wrong headless version', 'node_modules/playwright-core/browsers.json', value => { value.browsers[1].browserVersion = '155.0'; }],
