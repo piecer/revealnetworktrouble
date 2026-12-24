@@ -143,7 +143,7 @@ web_network_state=inactive
 web_container_state=inactive
 web_network_preflight_absent=false
 web_container_preflight_absent=false
-web_base=nginx@sha256:de707b1306d43065f013aa76e07e2730dc380dd813e45cfd4d36a3cd54fc195d
+web_base=nginx@sha256:d7651a0bea498cc758e97b83fd83bfd43971169f4a5ef8009ccda1cec48813e7
 
 [ -f "$source_dir/scripts/release-resource-ownership.sh" ] || fail 'release resource ownership helper is missing from canonical source'
 # shellcheck source=release-resource-ownership.sh
@@ -444,7 +444,7 @@ if [ -f "$source_dir/frontend/Dockerfile" ]; then
     base_id=$(python3 "$source_dir/scripts/borrowed_base_identity.py" "$web_base") || fail 'borrowed nginx base identity/platform mismatch or base missing'
     mkdir -m 0700 "$web_base_context"
     chmod 0700 "$web_base_context"
-    printf '%s\n' 'FROM nginx@sha256:de707b1306d43065f013aa76e07e2730dc380dd813e45cfd4d36a3cd54fc195d' > "$web_base_context/Dockerfile"
+    printf '%s\n' 'FROM nginx@sha256:d7651a0bea498cc758e97b83fd83bfd43971169f4a5ef8009ccda1cec48813e7' > "$web_base_context/Dockerfile"
     chmod 0600 "$web_base_context/Dockerfile"
     # The immutable base is revision-independent. Epoch zero leaves its newer
     # layer/config timestamps intact while fixing exporter metadata.

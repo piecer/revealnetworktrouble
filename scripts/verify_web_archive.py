@@ -51,26 +51,26 @@ WEB_ROOT = "usr/share/nginx/html"
 CONFIG_PATH = "etc/nginx/nginx.conf"
 ASSETS = ("app.js", "common-prefix.js", "index.html", "lexicon.js", "state.js", "styles.css", "topology-model.js", "topology-renderer.js", "geo-map.js", "topology-presentation.js", "topology-visualizer.js")
 IDENTITY = ".checknetwork-assets.sha256"
-PINNED_NGINX_CONFIG_DIGEST = "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268"
+PINNED_NGINX_CONFIG_DIGEST = "sha256:55a13bb4bd5f1025f0378261f5d1099bbb6ab10fb2b92656e46ad667f426bdd2"
 PINNED_NGINX_LAYER_DIGESTS = (
-    "sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861",
-    "sha256:df7e987f47254f91f2391dc54f1f5599ca641df70f429ea8164682b90465e32b",
-    "sha256:0f46490caf80b53c896d313f5afc0a7133d6c01eb2154fddae9703e466e7a79e",
-    "sha256:5dfd90f4cd43879c770bffe7c0da917bb4d8b701845c4d345b38a0cfb0de736d",
-    "sha256:c745cb659b7cc5ae7174cba8123d377b0b373d83407db752d8ed3b82103c6c85",
-    "sha256:36f6fd31812454a7987f914a0aa17e71f3790c4bda045265e2823eb5cd83d541",
-    "sha256:b13b36941fe70e1713980be4bab97ffce68bc8704197a16e3e2b61e9d8cced01",
+    "sha256:95e67d9a68c49a4851abf3fb57c4ce47e2062edebb16dd0a4bd711b40f37a13b",
+    "sha256:d91fe17b82dc7f0699fdcde4ec180c7ac41f93fa8f20e8b01f1aeeaf01b4e2b4",
+    "sha256:ab565037da215401f6f4551f83fa888d7b1e755492a5227315fc922851e9c7f3",
+    "sha256:147fd8b14fd093f531a20271c834ee0c2aa9908eae291c0e284bea1804e4c5ed",
+    "sha256:220eb3f9e8fb47cfa00f4ab0f9b894de9f683476127acec5b9d1b2c326ff2427",
+    "sha256:c87a3ba02c07a27221dc65d76a08dc28a1e090a53c42318040c4fba280566219",
+    "sha256:5a65bce0453a8bc036e3a85ef58bbde6fb52c7ae1bce040943c54d27d3fdacd5",
 )
 PINNED_NGINX_DIFF_IDS = (
-    "sha256:54ae9782e24f4abba5eebc5cc388f983b590abb011b69f20e0e592240bb7a698",
-    "sha256:a43e775dc61fb520ae1990ecd3bbebf4856bb9663bf0cadae5883558b67a0907",
-    "sha256:958a90442147ce6dd5ff8c14bd6990f5fde35093e183c70e4bbe8e9dadc46eb9",
-    "sha256:da337a3f2825129b5f3f3f370415bb2ac4d9105b24f006c0c9e763f13609be94",
-    "sha256:0d966d88ed9fb1dced2ddb68b6691e5ac6e1bc71319c357717665578470a314b",
-    "sha256:f40497ee2e9548a3e697481c7d336dd708b4fe0413138168cb4452662eac2dc1",
-    "sha256:0128d99696c8b2be2bf7211825ad3fadbaad9e54a9f6076ee42cf0fab81b012a",
+    "sha256:5b11032656790007429937b1b817bd11c005fbae30d9dc7733e7fadbe47c8f92",
+    "sha256:234bb3630af379bffe8d17e43651ecbafc054cf5ce42e787c398c74bfe927ef3",
+    "sha256:095dbd25d9666f09d5fd1841c0590306a58ccc9db3b16937e053396f26ae33d8",
+    "sha256:b17bf111df3fba0f051e992191b3f7cb4e12b392eabae2ab4b8e54b2437448db",
+    "sha256:b463c603901a9fd084e3d832de84d52951e7b1e4689d4d096c03cf54a0a7507b",
+    "sha256:b913945e87d3261aee1e73a6cd38f0000d7b651554b9ad2285064b83ff74e653",
+    "sha256:71c7f081c820e825bbdba0938bd16994f2bb032b0c31654575eb3022b12776ab",
 )
-PINNED_NGINX_HISTORY_DIGEST = "sha256:ee136364d02e4d9728eb7bcfc7e6052f77761189ad72152b6dcccf89b1f4ad4b"
+PINNED_NGINX_HISTORY_DIGEST = "sha256:d190417ffda85411f92e80f2d25f40dacdaa9f49fdd2c3159e713dedc97152d8"
 DEFAULT_POLICY = Policy(
     base_config_digest=PINNED_NGINX_CONFIG_DIGEST,
     base_layer_digests=PINNED_NGINX_LAYER_DIGESTS,
