@@ -86,7 +86,7 @@ Security 도구:
 - Gitleaks 8.30.1: `fetch-depth: 0`으로 받은 전체 Git 이력(`--all`)을 검사하고 출력은 100% redact한다. 로컬 미커밋 파일은 Git 이력 검사 범위가 아니므로 GitHub에 반영한 SHA에서 재검증이 필요하다. 임의의 `.env`나 credential 파일을 읽는 디렉토리 전체 스캔으로 바꾸지 않는다.
 - `security-test`: 기존 Public 인증, quota, SSRF·redirect·DNS 재해석과 이번 노출 가드 회귀를 재사용한다.
 
-Go source gate의 통과는 Dockerfile의 별도 builder 또는 컨테이너 OS 취약점 해소를 증명하지 않는다. Dockerfile builder와 offline archive validator는 CI와 같은 Go 1.27.5를 요구한다. builder는 공식 `golang:1.27.5`의 index digest `sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb`에 고정한다. `linux/amd64`는 `golang:1.27.5-trixie` 변형이며, binary build-info·synthetic fixtures·lifecycle fake도 같은 버전을 검사한다. `ci-policy`는 이 계약의 퇴행을 거부한다. release에서 추출한 최종 `bin/checknetwork-api`에도 `make release-vuln`을 실행하고 통과 전에 후보를 업로드하지 않는다. Android/Gradle 또는 OS 전체 취약점 스캔은 이 Go/npm 검사 범위와 구분한다.
+Go source gate의 통과는 Dockerfile의 별도 builder 또는 컨테이너 OS 취약점 해소를 증명하지 않는다. Dockerfile builder와 offline archive validator는 CI와 같은 Go 1.27.5를 요구한다. builder는 공식 `golang:1.27.5`의 index digest `sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a`에 고정한다. `linux/amd64`는 `golang:1.27.5-trixie` 변형이며, binary build-info·synthetic fixtures·lifecycle fake도 같은 버전을 검사한다. `ci-policy`는 이 계약의 퇴행을 거부한다. release에서 추출한 최종 `bin/checknetwork-api`에도 `make release-vuln`을 실행하고 통과 전에 후보를 업로드하지 않는다. Android/Gradle 또는 OS 전체 취약점 스캔은 이 Go/npm 검사 범위와 구분한다.
 
 2026-11-11 source/추출 binary 재검사에서 Go 1.26.10의 GO-2026-6859가 검출됐다. 공식 수정 버전인 1.26.11로 위 계약을 갱신하고 1.26.10 binary를 명시적으로 거부한다. 과거의 0건 검사나 재현 빌드 통과만으로 이 취약점이 있는 후보를 승인하지 않는다.
 
