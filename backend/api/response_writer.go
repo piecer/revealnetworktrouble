@@ -19,11 +19,12 @@ type responder interface {
 	setSecurityHeaders()
 	setCORSHeaders(string)
 	limitRequestBody(*http.Request, int64)
-	setIPContextDeadlines(*http.Request)
+	setLookupDeadlines(*http.Request)
 	setReportWriteDeadline()
 	writeHealth(HealthResponse)
 	writeChecks(checksResponse)
 	writeIPContext(ipContextJSON)
+	writeTLSExpiry(tlsExpiryResponse)
 	writeReport(reportJSON)
 	writeNoContent()
 	writeAPIError(apiErrorKey, apiErrorMetadata)
@@ -115,7 +116,7 @@ func (writer *responseWriter) limitRequestBody(request *http.Request, limit int6
 	request.Body = http.MaxBytesReader(writer, request.Body, limit)
 }
 
-func (writer *responseWriter) setIPContextDeadlines(request *http.Request) {
+func (writer *responseWriter) setLookupDeadlines(request *http.Request) {
 	start := writer.observation.started
 	read, write := start.Add(time.Second), start.Add(8*time.Second)
 	if deadline, ok := request.Context().Deadline(); ok {
@@ -141,6 +142,10 @@ func (writer *responseWriter) writeHealth(response HealthResponse) {
 }
 
 func (writer *responseWriter) writeChecks(response checksResponse) {
+	writer.writeTypedOK(response)
+}
+
+func (writer *responseWriter) writeTLSExpiry(response tlsExpiryResponse) {
 	writer.writeTypedOK(response)
 }
 

@@ -22,11 +22,12 @@ var allowedResponderCalls = map[string]bool{
 	"setSecurityHeaders":     true,
 	"setCORSHeaders":         true,
 	"limitRequestBody":       true,
-	"setIPContextDeadlines":  true,
+	"setLookupDeadlines":     true,
 	"setReportWriteDeadline": true,
 	"writeHealth":            true,
 	"writeChecks":            true,
 	"writeIPContext":         true,
+	"writeTLSExpiry":         true,
 	"writeReport":            true,
 	"writeNoContent":         true,
 	"writeAPIError":          true,
@@ -293,9 +294,9 @@ func TestResponseBoundaryExposesOnlyFixedCapabilities(t *testing.T) {
 	}
 	wantWriterMethods := []string{
 		"Header", "Unwrap", "Write", "WriteHeader", "bindObservation", "limitRequestBody",
-		"responseState", "setCORSHeaders", "setIPContextDeadlines", "setReportWriteDeadline", "setSecurityHeaders",
+		"responseState", "setCORSHeaders", "setLookupDeadlines", "setReportWriteDeadline", "setSecurityHeaders",
 		"writeAPIError", "writeChecks", "writeEmpty", "writeHealth", "writeIPContext", "writeJSONPayload",
-		"writeNoContent", "writePayload", "writeReport", "writeTypedOK",
+		"writeNoContent", "writePayload", "writeReport", "writeTLSExpiry", "writeTypedOK",
 	}
 	sort.Strings(writerMethods)
 	if strings.Join(writerMethods, ",") != strings.Join(wantWriterMethods, ",") {
@@ -355,7 +356,7 @@ func (probe *panicProbeResponder) setSecurityHeaders() {
 }
 func (*panicProbeResponder) setCORSHeaders(string)                 {}
 func (*panicProbeResponder) limitRequestBody(*http.Request, int64) {}
-func (*panicProbeResponder) setIPContextDeadlines(*http.Request)   {}
+func (*panicProbeResponder) setLookupDeadlines(*http.Request)      {}
 func (*panicProbeResponder) setReportWriteDeadline()               {}
 func (probe *panicProbeResponder) writeHealth(HealthResponse) {
 	probe.attempted, probe.committed, probe.status = true, true, http.StatusOK
@@ -363,10 +364,11 @@ func (probe *panicProbeResponder) writeHealth(HealthResponse) {
 		panic("AFTER_CANARY")
 	}
 }
-func (*panicProbeResponder) writeChecks(checksResponse)   {}
-func (*panicProbeResponder) writeIPContext(ipContextJSON) {}
-func (*panicProbeResponder) writeReport(reportJSON)       {}
-func (*panicProbeResponder) writeNoContent()              {}
+func (*panicProbeResponder) writeChecks(checksResponse)       {}
+func (*panicProbeResponder) writeIPContext(ipContextJSON)     {}
+func (*panicProbeResponder) writeTLSExpiry(tlsExpiryResponse) {}
+func (*panicProbeResponder) writeReport(reportJSON)           {}
+func (*panicProbeResponder) writeNoContent()                  {}
 func (probe *panicProbeResponder) writeAPIError(key apiErrorKey, _ apiErrorMetadata) {
 	probe.errorCalls++
 	probe.attempted, probe.committed, probe.status = true, true, apiErrorDefinitionFor(key).Status

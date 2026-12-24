@@ -435,6 +435,11 @@ func classifyRequest(request *http.Request) (TelemetryRoute, int) {
 			return TelemetryRouteChecks, 0
 		}
 		return TelemetryRouteUnmatched, http.StatusMethodNotAllowed
+	case "/api/v1/tls-expiry":
+		if request.Method == http.MethodPost {
+			return TelemetryRouteTLSExpiry, 0
+		}
+		return TelemetryRouteUnmatched, http.StatusMethodNotAllowed
 	case "/api/v1/ip-context":
 		if request.Method == http.MethodPost {
 			return TelemetryRouteIPContext, 0
@@ -482,11 +487,11 @@ func (s *Server) serveHTTP(response responder, request *http.Request) {
 		}
 	}()
 
-	if route == TelemetryRouteIPContext {
+	if route == TelemetryRouteIPContext || route == TelemetryRouteTLSExpiry {
 		ctx, cancel := context.WithDeadline(request.Context(), observation.started.Add(8*time.Second))
 		defer cancel()
 		request = request.WithContext(ctx)
-		response.setIPContextDeadlines(request)
+		response.setLookupDeadlines(request)
 	}
 	response.setSecurityHeaders()
 	origin := request.Header.Get("Origin")
@@ -535,6 +540,8 @@ func (s *Server) serveHTTP(response responder, request *http.Request) {
 		s.health(response, request)
 	case TelemetryRouteChecks:
 		s.checks(response, request)
+	case TelemetryRouteTLSExpiry:
+		s.createTLSExpiry(response, request)
 	case TelemetryRouteIPContext:
 		s.createIPContext(response, request)
 	case TelemetryRouteReports:
@@ -548,7 +555,7 @@ func apiAllowForPath(path string) apiAllowMethods {
 	switch path {
 	case "/api/v1/health", "/api/v1/checks":
 		return apiAllowGet
-	case "/api/v1/reports", "/api/v1/ip-context":
+	case "/api/v1/reports", "/api/v1/ip-context", "/api/v1/tls-expiry":
 		return apiAllowPost
 	default:
 		return apiAllowOptions

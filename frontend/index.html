@@ -14,6 +14,7 @@
       <a href="#geo-map" data-view-link="geo-map">Geo 경로 지도</a>
       <a href="#ip-labels" data-view-link="ip-labels">IP 라벨</a>
       <a href="#common-prefix" data-view-link="common-prefix">공통 구간</a>
+      <a href="#tls-expiry" data-view-link="tls-expiry">TLS 인증서</a>
     </nav>
     <header class="product-header">
       <p class="eyebrow">CHECKNETWORK</p>
@@ -206,6 +207,7 @@ google.com</textarea></label>
         <div id="common-prefix-result"></div>
       </section>
     </div>
+    <div id="tls-expiry-view" class="app-view" data-view="tls-expiry" hidden></div>
   </main>
   <template id="target-template">
     <div class="target-row">
@@ -214,6 +216,35 @@ google.com</textarea></label>
       <label class="expected-field" hidden>기대 상태<input class="expected" aria-label="기대 HTTP 상태" type="number" min="100" max="599" value="200" hidden></label>
       <button class="icon-button" type="button" aria-label="검사 삭제">×</button>
     </div>
+  </template>
+  <template id="tls-expiry-template">
+    <section class="panel tls-panel" aria-labelledby="tls-title">
+      <div class="section-head setup-head">
+        <div><p class="step">HTTPS / TLS</p><h2 id="tls-title" data-tls-text="title"></h2></div>
+        <button type="button" id="tls-check" class="primary" data-tls-text="check"></button>
+        <button type="button" id="tls-cancel" class="secondary" data-tls-text="cancel" hidden></button>
+      </div>
+      <form id="tls-form">
+        <div class="tls-entry">
+          <label for="tls-sites" data-tls-text="sites"></label>
+          <p id="tls-help" data-tls-text="help"></p>
+          <button type="submit" id="tls-add" class="secondary" data-tls-text="add"></button>
+        </div>
+        <textarea id="tls-sites" rows="3" aria-describedby="tls-help" wrap="off" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="example.org&#10;https://www.example.org:8443" required></textarea>
+      </form>
+      <p id="tls-message" role="status" aria-live="polite" aria-atomic="true"></p>
+    </section>
+    <section class="tls-inventory" aria-labelledby="tls-inventory-title">
+      <h3 id="tls-inventory-title" data-tls-text="inventory"></h3>
+      <div id="tls-filters" role="group" aria-labelledby="tls-inventory-title"></div>
+      <p class="tls-note" data-tls-text="note"></p>
+      <p id="tls-empty"></p>
+      <table id="tls-table" aria-labelledby="tls-inventory-title">
+        <thead><tr><th scope="col" data-tls-text="host"></th><th scope="col" data-tls-text="status"></th><th scope="col" data-tls-text="expiry"></th><th scope="col" data-tls-text="checked"></th><th scope="col" data-tls-text="actions"></th></tr></thead>
+        <tbody id="tls-rows"></tbody>
+      </table>
+      <div id="tls-pages"><button type="button" class="secondary" id="tls-prev" data-tls-text="previous"></button><span id="tls-page" role="status"></span><button type="button" class="secondary" id="tls-next" data-tls-text="next"></button></div>
+    </section>
   </template>
   <script type="module" src="app.js"></script>
 </body>

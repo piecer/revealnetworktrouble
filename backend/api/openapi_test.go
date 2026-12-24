@@ -97,7 +97,7 @@ func TestOpenAPIExamples(t *testing.T) {
 	guide := read("LLM.md")
 	schema := readCommittedReportSchema(t)
 	seen := map[string]bool{}
-	for _, path := range []string{"/api/v1/reports", "/api/v1/ip-context"} {
+	for _, path := range []string{"/api/v1/reports", "/api/v1/ip-context", "/api/v1/tls-expiry"} {
 		post := spec.Paths[path]["post"]
 		for key, example := range post.RequestBody.Content[mime].Examples {
 			if seen[key] || key == "" {
@@ -112,6 +112,17 @@ func TestOpenAPIExamples(t *testing.T) {
 			query := ""
 			if key == "compact" {
 				query = "?geo_details=1"
+			}
+			if path == "/api/v1/tls-expiry" {
+				// Validate the documented origins without contacting them.
+				var batch struct{ Sites []string }
+				if err := json.Unmarshal(block[1], &batch); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := diagnostic.NewTLSExpiryBatch(batch.Sites); err != nil {
+					t.Fatal(err)
+				}
+				continue
 			}
 			got := request(handler, "POST", path+query, block[1])
 			if path == "/api/v1/ip-context" {
@@ -130,7 +141,7 @@ func TestOpenAPIExamples(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != strings.Count(string(guide), "```json\n") || !seen["full"] || !seen["compact"] || !seen["context"] {
+	if len(seen) != strings.Count(string(guide), "```json\n") || !seen["full"] || !seen["compact"] || !seen["context"] || !seen["certificates"] {
 		t.Fatalf("unverified guide or missing example: %v", seen)
 	}
 }
