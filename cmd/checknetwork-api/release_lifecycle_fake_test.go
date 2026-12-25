@@ -83,10 +83,10 @@ if args == ["info"]:
     raise SystemExit(0)
 if args[:2] == ["image", "inspect"]:
     ref = inspect_ref()
-    if ref == "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc":
-        image_id = "sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+    if ref == "alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e":
+        image_id = "sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
         if os.environ.get("FAKE_BASE_STORE") == "classic":
-            image_id = "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd"
+            image_id = "sha256:846446f1570e732233d3026bfa80b922f2b2dee4a2bc9f0bf57825171ef9bd49"
         if option("--format") == "{{.Id}}":
             print(image_id)
         else:

@@ -458,7 +458,7 @@ func TestComposeResolvedBuildIdentityIsValidSharedAndOverrideable(t *testing.T) 
 
 func TestReleaseDockerfileIsImmutableAndCarriesExactIdentity(t *testing.T) {
 	dockerfile := repositoryFile(t, "Dockerfile")
-	const alpineDigest = "sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+	const alpineDigest = "sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 	if count := strings.Count(dockerfile, "alpine@"+alpineDigest); count != 2 {
 		t.Fatalf("Dockerfile must use the exact audited Alpine digest for traceroute and final runtime stages, got %d", count)
 	}
@@ -1580,7 +1580,7 @@ case "${FAKE_BINARY_MISMATCH:-}:$out" in true:*-2) printf two >"$out" ;; *) prin
 			t.Fatalf("derived API daemon action %q was attempted:\n%s", forbidden, calls)
 		}
 	}
-	if strings.Count(calls, "ARGS=image inspect alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc\n") != 1 {
+	if strings.Count(calls, "ARGS=image inspect alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e\n") != 1 {
 		t.Fatalf("borrowed-base inspection was not exact:\n%s", calls)
 	}
 	successLines := regexp.MustCompile(`(?m)^release verified: api_archive=[0-9a-f]{64} api_config=sha256:[0-9a-f]{64} api_manifest=sha256:[0-9a-f]{64} api_rootfs=sha256:[0-9a-f]{64} api_binary=[0-9a-f]{64} api_traceroute=[0-9a-f]{64}$`).FindAllString(output, -1)

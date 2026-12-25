@@ -50,21 +50,21 @@ class ProjectedFile:
     mode: int
 
 
-PINNED_ALPINE_IMAGE_DIGEST = "sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+PINNED_ALPINE_IMAGE_DIGEST = "sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 PINNED_ALPINE_LAYER_DIGESTS = (
-    "sha256:916b0eb93fdee80c2fba4dbe91e5d1bec47c7d8424a3a15ad7f7526b3032a30b",
+    "sha256:da0a1c98e295b19bf90c5840431e659b00b7b814a34fb0f154b38040131cf2a1",
 )
 PINNED_ALPINE_DIFF_IDS = (
-    "sha256:f06a042ab2cdded37f93960b6115f8f9353d0fdb3648c09731744a180e847cd7",
+    "sha256:192ef72f2d77ba1ab2ecf129e48326122398b53a3b67f8b5301e97c807a02eb3",
 )
 PINNED_ALPINE_HISTORY = (
     {
-        "created": "2026-12-04T01:25:37.117036296Z",
-        "created_by": "ADD alpine-minirootfs-3.25.0-x86_64.tar.gz / # buildkit",
+        "created": "2026-12-16T01:13:48.182679512Z",
+        "created_by": "ADD alpine-minirootfs-3.25.1-x86_64.tar.gz / # buildkit",
         "comment": "buildkit.dockerfile.v0",
     },
     {
-        "created": "2026-12-04T01:25:37.117036296Z",
+        "created": "2026-12-16T01:13:48.182679512Z",
         "created_by": "CMD [\"/bin/sh\"]",
         "comment": "buildkit.dockerfile.v0",
         "empty_layer": True,
