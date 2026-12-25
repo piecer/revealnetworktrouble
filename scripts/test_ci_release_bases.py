@@ -13,6 +13,13 @@ import verify_web_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Independent of the release helper: each index must match its own linux/amd64 config.
+ALPINE_REF = "alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+ALPINE_CONFIG = "sha256:846446f1570e732233d3026bfa80b922f2b2dee4a2bc9f0bf57825171ef9bd49"
+
+NGINX_REF = "nginx@sha256:d7651a0bea498cc758e97b83fd83bfd43971169f4a5ef8009ccda1cec48813e7"
+NGINX_CONFIG = "sha256:55a13bb4bd5f1025f0378261f5d1099bbb6ab10fb2b92656e46ad667f426bdd2"
+
 
 def module():
     spec = importlib.util.spec_from_file_location("prepare_bases", ROOT / "scripts/prepare-release-bases.py")
@@ -27,11 +34,13 @@ def image(ref):
 
 
 class ReleaseBaseTests(unittest.TestCase):
+    def test_only_the_reviewed_base_pairs_are_allowed(self):
+        self.assertEqual(borrowed_base_identity.BASES, (ALPINE_REF, NGINX_REF))
+        self.assertEqual(borrowed_base_identity.CONFIG_IDS,
+                         {ALPINE_REF: ALPINE_CONFIG, NGINX_REF: NGINX_CONFIG})
+
     def test_alpine_build_and_release_consumers_share_the_audited_pin(self):
-        # Keep this oracle independent of the producer's constants so updating
-        # only Dockerfile (or only the identity helper) cannot hide pin drift.
-        reference = "alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
-        config_id = "sha256:846446f1570e732233d3026bfa80b922f2b2dee4a2bc9f0bf57825171ef9bd49"
+        reference, config_id = ALPINE_REF, ALPINE_CONFIG
         mod = module()
         for consumer, actual, expected in (
                 ("prepared reference", mod.BASES[0], reference),
@@ -67,10 +76,9 @@ class ReleaseBaseTests(unittest.TestCase):
 
     def test_nginx_build_and_release_consumers_share_the_pinned_base(self):
         mod = module()
-        reference = "nginx@sha256:d7651a0bea498cc758e97b83fd83bfd43971169f4a5ef8009ccda1cec48813e7"
+        reference = NGINX_REF
         self.assertEqual(mod.BASES[1], reference)
-        self.assertEqual(verify_web_archive.PINNED_NGINX_CONFIG_DIGEST,
-                         "sha256:55a13bb4bd5f1025f0378261f5d1099bbb6ab10fb2b92656e46ad667f426bdd2")
+        self.assertEqual(verify_web_archive.PINNED_NGINX_CONFIG_DIGEST, NGINX_CONFIG)
         for name in ("frontend/Dockerfile", "scripts/verify_web_archive_real_test.sh",
                      "scripts/verify-release.sh"):
             with self.subTest(path=name):
@@ -85,13 +93,7 @@ class ReleaseBaseTests(unittest.TestCase):
 
     def test_classic_config_ids_are_accepted_without_reinterpreting_the_index_pin(self):
         mod = module()
-        # These config IDs are the linux/amd64 descriptors of the pinned indexes.
-        config_ids = (
-            "sha256:846446f1570e732233d3026bfa80b922f2b2dee4a2bc9f0bf57825171ef9bd49",
-            "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268",
-            "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
-            "sha256:55a13bb4bd5f1025f0378261f5d1099bbb6ab10fb2b92656e46ad667f426bdd2",
-        )
+        config_ids = (ALPINE_CONFIG, NGINX_CONFIG)
         values = []
         for ref, config_id in zip(mod.BASES, config_ids):
             inspected = image(ref)
@@ -138,12 +140,9 @@ class ReleaseBaseTests(unittest.TestCase):
 
     def test_classic_identity_cannot_bypass_reference_platform_or_shape_checks(self):
         mod = module()
-        config_ids = (
-            "sha256:846446f1570e732233d3026bfa80b922f2b2dee4a2bc9f0bf57825171ef9bd49",
-            "sha256:6bbe1989cba451eb2e71e4519e93bb8855f580a1beda249c25dee9aa99cad268",
-            "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd",
-            "sha256:55a13bb4bd5f1025f0378261f5d1099bbb6ab10fb2b92656e46ad667f426bdd2",
-        )
+        config_ids = (ALPINE_CONFIG, NGINX_CONFIG)
+        # Reach the intended base instead of rejecting the nginx fixture as Alpine.
+        prefix = []
         for index, ref in enumerate(mod.BASES):
             for field, value in (
                     ("Id", config_ids[1 - index]), ("Os", "windows"),
@@ -154,8 +153,11 @@ class ReleaseBaseTests(unittest.TestCase):
                     inspected = image(ref)
                     inspected["Id"] = config_ids[index]
                     inspected[field] = value
+                    call = Mock(side_effect=[*prefix, "", json.dumps([inspected])])
                     with self.assertRaises(ValueError):
-                        mod.prepare(Mock(side_effect=["", json.dumps([inspected])]))
+                        mod.prepare(call)
+                    self.assertEqual(call.call_args.args, ("image", "inspect", ref))
+            prefix.extend(("", json.dumps([image(ref)])))
 
     def test_pull_errors_are_not_suppressed(self):
         mod = module()
