@@ -85,8 +85,11 @@ const results = { assets: {}, pagination: [], imports: [], topology: [] };
           await row.locator('[data-field="label"]').fill('browser edited');
           await row.locator('[data-field="note"]').fill('browser note');
           await row.locator('[data-field="note"]').press('Tab');
+          await page.evaluate(key => navigator.locks.request(key, () => {}), storageKey);
           assert.deepEqual((await stored(page)).find(row => row.ip === ip), { ip, label: 'browser edited', note: 'browser note' });
-          await row.locator('.mapping-delete').click(); await ready(page);
+          await row.locator('.mapping-delete').click();
+          await page.evaluate(key => navigator.locks.request(key, () => {}), storageKey);
+          await ready(page);
           assert.deepEqual(await stored(page), labels(count).filter(row => row.ip !== ip));
         }
         const probe = await page.evaluate(() => window.labelProbe);

@@ -34,6 +34,9 @@ const server = http.createServer((req, res) => {
     receipt.browser = browser.version();
     receipt.app_sha256 = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'app.js'))).digest('hex');
     const existing = { ip: '8.8.8.8', label: 'Existing alias', note: '' };
+    // Await the write queued by the preceding native event, including a failed
+    // attempt where the stored value must stay unchanged.
+    const settled = page => page.evaluate(key => navigator.locks.request(key, () => {}), key);
     async function pageFor(rows, beforeLoad) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
       page.on('pageerror', error => receipt.errors.push(error.message));
@@ -43,6 +46,7 @@ const server = http.createServer((req, res) => {
       if (beforeLoad) await fillQuota(page);
       await page.goto(base + '/#ip-labels');
       await page.waitForFunction(() => document.querySelector('#ip-labels-view').dataset.state === 'ready');
+      await settled(page);
       return page;
     }
     async function fillQuota(page) {
@@ -85,6 +89,7 @@ const server = http.createServer((req, res) => {
         await page.locator('#ip-label-address').fill('9.9.9.9');
         await page.locator('#ip-label-name').fill('New alias');
         await page.locator('#ip-label-form button[type="submit"]').click();
+        await settled(page);
         assert.match(await page.locator('#ip-label-message').innerText(), /저장에 실패/);
         assert.equal(await page.locator('#ip-label-name').inputValue(), 'New alias');
         assert.deepEqual(await stored(page), [existing]);
@@ -104,6 +109,7 @@ const server = http.createServer((req, res) => {
         const updatedLabel = 'Updated alias requiring extra storage';
         assert.ok(updatedLabel.length > existing.label.length);
         await input.fill(updatedLabel); await input.press('Tab');
+        await settled(page);
         assert.match(await page.locator('#ip-label-message').innerText(), /저장에 실패/);
         assert.equal(await input.inputValue(), updatedLabel);
         assert.deepEqual(await stored(page), [existing]);
@@ -122,6 +128,7 @@ const server = http.createServer((req, res) => {
         const draft = '  Retained longer unsaved label draft  ';
         await fillQuota(page);
         await field.fill(draft); await field.press('Tab');
+        await settled(page);
         assert.match(await page.locator('#ip-label-message').innerText(), /저장에 실패/);
         assert.deepEqual(await stored(page), rows);
         await page.locator('#ip-label-next').click();
@@ -167,6 +174,7 @@ const server = http.createServer((req, res) => {
           await input.focus(); await input.press('End'); await input.press('Backspace'); await input.press('Tab');
           const shorter = '🙂'.repeat(limits[field] - 1);
           assert.equal(await input.inputValue(), shorter, 'native Backspace must remove one Unicode character');
+          await settled(page);
           assert.equal((await stored(page))[0][field], shorter, 'accepted imported Unicode must remain editable');
         }
         await page.reload();
@@ -186,6 +194,7 @@ const server = http.createServer((req, res) => {
         await input.focus(); await input.press('End'); await input.press('Backspace'); await input.press('Tab');
         const draft = '🙂'.repeat(limit - 1);
         assert.equal(await input.inputValue(), draft);
+        await settled(page);
         assert.deepEqual(await stored(page), original);
         assert.match(await page.locator('#ip-label-message').innerText(), /저장.*실패/);
         await page.locator('[data-view-link="diagnostics"]').click();
@@ -194,9 +203,72 @@ const server = http.createServer((req, res) => {
         assert.equal(await input.inputValue(), draft);
         await freeQuota(page);
         const retry = page.locator('#ip-label-edit-retry'); await retry.focus(); await retry.press('Enter');
+        await settled(page);
         assert.deepEqual(await stored(page), [{ ...original[0], label: draft, note: '' }]);
         assert.equal(await retry.isDisabled(), true);
       } finally { await page.close(); }
+    });
+    await run('concurrent-tabs-preserve-independent-labels', async () => {
+      const context = await browser.newContext();
+      try {
+        await context.route('**/api/**', route => { receipt.errors.push('unexpected API request'); return route.abort(); });
+        const pages = await Promise.all([context.newPage(), context.newPage()]);
+        await Promise.all(pages.map(async (page, index) => {
+          page.on('pageerror', error => receipt.errors.push(error.message));
+          await page.goto(base + '/#ip-labels');
+          await page.waitForFunction(() => document.querySelector('#ip-labels-view').dataset.state === 'ready');
+          await page.locator('#ip-label-address').fill(`192.0.2.${index + 1}`);
+          await page.locator('#ip-label-name').fill(`tab-${index}`);
+        }));
+        // Hold both submissions at the same snapshot, then let them commit.
+        const [first, second] = pages;
+        const hold = () => first.evaluate(key => new Promise(ready => {
+          navigator.locks.request(key, () => new Promise(release => { window.releaseLabels = release; ready(); }));
+        }), key);
+        const release = async () => {
+          await first.evaluate(() => window.releaseLabels());
+          await Promise.all(pages.map(settled));
+        };
+        await hold();
+        await Promise.all(pages.map(page => page.locator('#ip-label-form button[type="submit"]').click()));
+        assert.deepEqual(await stored(first), []);
+        await release();
+        for (const page of pages) {
+          assert.match(await page.locator('#ip-label-message').innerText(), /저장했습니다/);
+          await page.reload();
+          await page.waitForFunction(() => document.querySelector('#ip-labels-view').dataset.state === 'ready');
+          assert.deepEqual((await stored(page)).map(row => row.label), ['tab-0', 'tab-1']);
+          assert.equal(await page.locator('#ip-label-rows tr[data-ip]').count(), 2);
+        }
+        const row = second.locator('#ip-label-rows tr[data-ip="192.0.2.1"]');
+        const note = row.locator('[data-field="note"]');
+        const submit = async (page, ip, label) => {
+          await page.locator('#ip-label-address').fill(ip);
+          await page.locator('#ip-label-name').fill(label);
+          await page.locator('#ip-label-form button[type="submit"]').click();
+        };
+        await hold();
+        await submit(second, '192.0.2.1', 'replacement');
+        await note.fill('after submission'); await note.press('Tab');
+        await release();
+        assert.deepEqual((await stored(second))[0], { ip: '192.0.2.1', label: 'replacement', note: 'after submission' });
+
+        await first.reload(); await settled(first);
+        await submit(first, '192.0.2.3', 'third'); await settled(first);
+        await hold();
+        const label = row.locator('[data-field="label"]');
+        await label.fill('merged'); await label.press('Tab');
+        await second.keyboard.type('typing');
+        const draft = await note.inputValue();
+        assert.match(draft, /typing/);
+        await release();
+        assert.ok(await note.evaluate(input => input === document.activeElement));
+        assert.equal(await note.inputValue(), draft);
+        await second.keyboard.type('!'); await second.keyboard.press('Tab'); await settled(second);
+        const saved = await stored(second);
+        assert.deepEqual(saved.map(item => item.label), ['merged', 'tab-1', 'third']);
+        assert.equal(saved[0].note, draft + '!');
+      } finally { await context.close(); }
     });
     await run('retained-file-explicit-retry', async record => {
       const page = await pageFor([existing]);

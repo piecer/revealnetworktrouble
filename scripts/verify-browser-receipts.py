@@ -64,7 +64,7 @@ SOURCE_PATHS = tuple(sorted(
 STORAGE_CASES = ('bootstrap-normalization-preserves-original', 'manual-failure-retains-input-and-retries',
                  'table-retained-value-explicit-retry', 'table-draft-survives-navigation-and-unrelated-save',
                  'imported-unicode-native-backspace-persists', 'unicode-draft-survives-native-quota-and-retry',
-                 'retained-file-explicit-retry')
+                 'concurrent-tabs-preserve-independent-labels', 'retained-file-explicit-retry')
 STORAGE_SOURCES = ('app.js', 'index.html', 'label-integrity.test.js', 'dom.test.js', 'label-storage.browser.cjs')
 EXPECTED_SOURCES = ('app.js', 'index.html', 'dom.test.js', 'expected-status.browser.cjs')
 BUDGET_SOURCES = ASSETS + ('dom.test.js', 'report-budget.browser.cjs', '../testdata/maximum-analysis-report.json', '../backend/diagnostic/analysis_test.go')

@@ -96,6 +96,8 @@ const assert = require('node:assert/strict');
       await page.locator('#topology-label-name').fill(alias);
       await page.locator('#topology-label-note').fill(note);
       await page.locator('#topology-label-form button[type=submit]').click();
+      // The previous canvas is still ready while the label write waits for its lock.
+      await page.locator('#topology-label-message.healthy').waitFor();
       await ready();
       for (const mode of ['2d', '3d']) {
         await page.locator(`[name=topology-view-mode][value="${mode}"]`).check();
