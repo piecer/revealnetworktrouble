@@ -382,20 +382,23 @@ public final class ReportParser {
         }
         if(!hasAttempts&&!hasCounters&&details.length()!=0)
             throw error(path+".details","missing traceroute attempt information");
-        if(hasFailures)integer(details,"geoip_provider_failures",path+".details.geoip_provider_failures",0,Integer.MAX_VALUE);
-        if(hasEnrichment)validateResultEnrichment(object(details.get("geoip_enrichment"),path+".details.geoip_enrichment"),path+".details.geoip_enrichment");
+        long failures=hasFailures ? integer(details,"geoip_provider_failures",path+".details.geoip_provider_failures",0,Integer.MAX_VALUE) : 0;
+        if(hasEnrichment){
+            String field=path+".details.geoip_enrichment";
+            Report.EnrichmentSource source=validateResultEnrichment(object(details.get("geoip_enrichment"),field),field);
+            if(source==Report.EnrichmentSource.DISABLED && failures>0)
+                throw error(path+".details.geoip_provider_failures","disabled lookup cannot have provider failures");
+        }
     }
 
-    private static void validateResultEnrichment(JSONObject value,String path)throws JSONException{
+    private static Report.EnrichmentSource validateResultEnrichment(JSONObject value,String path)throws JSONException{
         exactFields(value,Set.of("provider","source","cache_hits","upstream_fetches","max_age_ms","failures"),path);
         if(!"geoip".equals(text(value,"provider",path+".provider",true,64)))throw error(path+".provider","unsupported value");
         int cache=(int)integer(value,"cache_hits",path+".cache_hits",0,6200);
         int upstream=(int)integer(value,"upstream_fetches",path+".upstream_fetches",0,6200);
-        String source=text(value,"source",path+".source",true,64);
-        String expected=cache>0?(upstream>0?"mixed":"cache"):(upstream>0?"upstream":"none");
-        if(!source.equals(expected))throw error(path+".source","contradicts success counts");
-        integer(value,"max_age_ms",path+".max_age_ms",0,86_400_000);
+        long maxAgeMs=integer(value,"max_age_ms",path+".max_age_ms",0,86_400_000);
         JSONArray failures=array(value,"failures",path+".failures",8);
+        Report.EnrichmentSource source=enrichmentSource(value,path,cache,upstream,maxAgeMs,failures.length());
         for(int i=0;i<failures.length();i++){
             JSONObject failure=object(failures.get(i),path+".failures["+i+"]");
             exactFields(failure,Set.of("kind","count","retryable"),path+".failures["+i+"]");
@@ -405,6 +408,7 @@ public final class ReportParser {
             integer(failure,"count",path+".failures["+i+"].count",1,6200);
             booleanValue(failure,"retryable",path+".failures["+i+"].retryable");
         }
+        return source;
     }
 
     private static void requireShape(JSONObject result,String path,CheckKind kind,Report.Status actual,Report.Status expected,
@@ -719,15 +723,26 @@ public final class ReportParser {
                 if(total>6200)throw error(itemPath,"lookup count exceeds limit 6200");
                 failures.add(new Report.EnrichmentFailure(kind,count,retryable));
             }
-            Report.EnrichmentSource expected=cacheHits>0
-                    ? (upstreamFetches>0?Report.EnrichmentSource.MIXED:Report.EnrichmentSource.CACHE)
-                    : (upstreamFetches>0?Report.EnrichmentSource.UPSTREAM:Report.EnrichmentSource.NONE);
-            Report.EnrichmentSource parsedSource=enumValue(text(item,"source",itemPath+".source",true,64),Report.EnrichmentSource.class,itemPath+".source");
-            if(parsedSource!=expected)throw error(itemPath+".source","contradicts success counts");
             long maxAgeMs=integer(item,"max_age_ms",itemPath+".max_age_ms",0,86_400_000);
+            Report.EnrichmentSource parsedSource=enrichmentSource(item,itemPath,cacheHits,upstreamFetches,maxAgeMs,failures.size());
             result.add(new Report.EnrichmentCoverage(provider,parsedSource,cacheHits,upstreamFetches,maxAgeMs,failures));
         }
         return result;
+    }
+
+    private static Report.EnrichmentSource enrichmentSource(JSONObject item,String path,int cacheHits,int upstreamFetches,
+                                                           long maxAgeMs,int failures) throws JSONException {
+        Report.EnrichmentSource source=enumValue(text(item,"source",path+".source",true,64),Report.EnrichmentSource.class,path+".source");
+        if(source==Report.EnrichmentSource.DISABLED){
+            if(cacheHits!=0 || upstreamFetches!=0 || maxAgeMs!=0 || failures!=0)
+                throw error(path+".source","disabled lookup has observations");
+            return source;
+        }
+        Report.EnrichmentSource expected=cacheHits>0
+                ? (upstreamFetches>0?Report.EnrichmentSource.MIXED:Report.EnrichmentSource.CACHE)
+                : (upstreamFetches>0?Report.EnrichmentSource.UPSTREAM:Report.EnrichmentSource.NONE);
+        if(source!=expected)throw error(path+".source","contradicts success counts");
+        return source;
     }
 
     private static boolean enrichmentRetryable(Report.EnrichmentFailureKind kind){

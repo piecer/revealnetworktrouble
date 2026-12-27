@@ -1,10 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"testing"
@@ -186,6 +190,75 @@ func TestCommittedReportSchemaMatchesGeneratedRegistry(t *testing.T) {
 	}
 	if string(committed) != string(generated) {
 		t.Fatalf("committed report schema is not what the model and shape registry produce")
+	}
+}
+
+func TestReportSchemaSampledResultsAndDisabledGeoIP(t *testing.T) {
+	lookup := diagnostic.NewIPWhoIsLookup(&http.Client{Transport: traceObservationTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("disabled GeoIP made a provider request")
+		return nil, context.Canceled
+	})}, "https://geo.example/")
+	lookup.SetDisabled(true)
+	trace := diagnostic.NewInjectedTracerouteChecker(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		destination := args[len(args)-1]
+		return []byte(fmt.Sprintf("traceroute to %[1]s (%[1]s), 30 hops max\n1 9.9.9.9 1 ms\n2 %[1]s 2 ms\n", destination)), nil
+	}, lookup, nil)
+	runner := diagnostic.NewRunner(trace,
+		presentationChecker{kind: diagnostic.KindHTTPS, result: func(diagnostic.Target) diagnostic.Result {
+			return diagnostic.Result{Status: diagnostic.StatusUnreachable, ErrorCode: diagnostic.ResultErrorTLSCertificateExpired, Details: map[string]any{
+				diagnostic.ResultDetailCertificateBefore: "2020-01-01T00:00:00Z", diagnostic.ResultDetailCertificateAfter: "2021-01-01T00:00:00Z",
+			}}
+		}},
+		presentationChecker{kind: diagnostic.KindSSH, result: func(diagnostic.Target) diagnostic.Result {
+			return diagnostic.Result{Status: diagnostic.StatusDegraded, ErrorCode: diagnostic.ResultErrorServiceGreetingUnverified}
+		}},
+	)
+	targets := []diagnostic.Target{
+		{Kind: diagnostic.KindTraceroute, Address: "8.8.8.8", Attempts: 2},
+		{Kind: diagnostic.KindTraceroute, Address: "1.1.1.1", Attempts: 3},
+		{Kind: diagnostic.KindHTTPS, Address: "https://expired.example", Samples: 2},
+		{Kind: diagnostic.KindSSH, Address: "ssh.example:22", Samples: 2},
+	}
+	report, err := runner.Run(context.Background(), diagnostic.Request{Targets: targets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := diagnostic.EnrichmentCoverage{Provider: "geoip", Source: diagnostic.EnrichmentSourceDisabled, Failures: []diagnostic.EnrichmentFailure{}}
+	coverage := report.Analysis.Coverage
+	if len(coverage.ProviderFailures) != 0 || !reflect.DeepEqual(coverage.Enrichment, []diagnostic.EnrichmentCoverage{want}) || len(coverage.Limitations) != 2 {
+		t.Errorf("disabled lookup lost or classified as failure: %+v", coverage)
+	}
+	for i, issue := range coverage.Limitations {
+		if issue.ResultIndex != i || issue.Code != diagnostic.CoverageConfigurationDisabled || issue.Signal != "geoip_enrichment" {
+			t.Errorf("unexpected limitation: %+v", issue)
+		}
+	}
+	schema := readCommittedReportSchema(t)
+	for _, view := range []diagnostic.Report{report, diagnostic.BuildCompactReport(report, diagnostic.BuildCompactTopology(report))} {
+		for i, result := range view.Results {
+			if targets[i].Samples > 1 {
+				if result.Details[diagnostic.ResultDetailSampleStats] == nil {
+					t.Errorf("missing sample_stats for %s", result.Kind)
+				}
+				continue
+			}
+			_, hasFailures := result.Details["geoip_provider_failures"]
+			if result.Status != diagnostic.StatusHealthy || result.Details["attempts_reached"] != targets[i].Attempts ||
+				hasFailures || !reflect.DeepEqual(result.Details["geoip_enrichment"], want) {
+				t.Errorf("result %d: status=%s reached=%v failures=%v enrichment=%+v", i, result.Status, result.Details["attempts_reached"], result.Details["geoip_provider_failures"], result.Details["geoip_enrichment"])
+			}
+		}
+		data, err := json.Marshal(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire map[string]any
+		if err := json.Unmarshal(data, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if failures := validateNode(schema["types"].(map[string]any)["report"], wire, "report", schema); len(failures) != 0 {
+			t.Errorf("producer report violates committed schema: %v", failures)
+		}
 	}
 }
 

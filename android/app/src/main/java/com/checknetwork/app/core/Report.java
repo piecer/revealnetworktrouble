@@ -76,7 +76,7 @@ public final class Report {
     public enum Confidence { DIRECT, CORROBORATED, LIMITED }
     public enum Provenance { RESULT, DETAILS }
     public enum CoverageCode { MISSING_DETAILS, MALFORMED_DETAILS, UNSUPPORTED_DETAILS, CONFIGURATION_DISABLED }
-    public enum EnrichmentSource { UPSTREAM, CACHE, MIXED, NONE }
+    public enum EnrichmentSource { UPSTREAM, CACHE, MIXED, NONE, DISABLED }
     public enum EnrichmentFailureKind { BUSY, CANCELLED, MALFORMED, NOT_FOUND, POLICY, RATE_LIMITED, TIMEOUT, UNAVAILABLE }
 
     private final String id;

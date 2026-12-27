@@ -745,11 +745,7 @@ func normalizedEnrichmentCoverage(value any, legacyFailures int, legacyFailuresO
 	if normalized.Provider != "geoip" || normalized.CacheHits < 0 || normalized.UpstreamFetches < 0 || normalized.MaxAgeMS < 0 || normalized.MaxAgeMS > defaultGeoIPCacheTTL.Milliseconds() || lookupCount < 0 || lookupCount > maxGeoIPLookupsPerResult {
 		return EnrichmentCoverage{}, false
 	}
-	if normalized.Source != EnrichmentSourceDisabled && normalized.Source != enrichmentSource(normalized.CacheHits, normalized.UpstreamFetches) {
-		return EnrichmentCoverage{}, false
-	}
-	if normalized.Source == EnrichmentSourceDisabled && lookupCount != 0 {
-		// A skipped lookup cannot claim cache hits, fetches, or failures.
+	if normalized.Source != normalized.sourceForLookups(normalized.Source == EnrichmentSourceDisabled) {
 		return EnrichmentCoverage{}, false
 	}
 	if legacyFailuresOK && legacyFailures >= 0 && legacyFailures != failureCount {
@@ -1148,7 +1144,8 @@ func mergeEnrichmentCoverage(coverage *Coverage, addition EnrichmentCoverage) bo
 			aggregate.Failures = append(aggregate.Failures, EnrichmentFailure{Kind: kind, Count: count, Retryable: geoIPFailureRetryable(kind)})
 		}
 	}
-	aggregate.Source = enrichmentSource(aggregate.CacheHits, aggregate.UpstreamFetches)
+	disabled := aggregate.Source == EnrichmentSourceDisabled || addition.Source == EnrichmentSourceDisabled
+	aggregate.Source = aggregate.sourceForLookups(disabled)
 	coverage.Enrichment[0] = aggregate
 	return true
 }
@@ -1243,14 +1240,23 @@ func tlsFailurePermitsNoDetails(code string) bool {
 	return code == ResultErrorTLSHostnameMismatch || code == ResultErrorTLSUntrusted || code == ResultErrorTLSHandshakeFailed
 }
 
+// The runner adds sample_stats to the final observation. Its scope and full
+// shape are validated separately by observeClosedDetailBlocks.
+func checkerDetailCount(details map[string]any) int {
+	if _, sampled := details[ResultDetailSampleStats]; sampled {
+		return len(details) - 1
+	}
+	return len(details)
+}
+
 func validTLSFailureDetails(code string, details map[string]any, now time.Time) (valid, missing bool) {
 	if tlsFailurePermitsNoDetails(code) {
-		return len(details) == 0, false
+		return checkerDetailCount(details) == 0, false
 	}
 	if code != ResultErrorTLSCertificateExpired && code != ResultErrorTLSCertificateNotYetValid {
 		return false, false
 	}
-	if len(details) != 2 {
+	if checkerDetailCount(details) != 2 {
 		_, before := details[ResultDetailCertificateBefore]
 		_, after := details[ResultDetailCertificateAfter]
 		return false, !before || !after
@@ -1302,7 +1308,7 @@ func isServiceGreetingKind(kind Kind) bool {
 
 func validServiceGreetingDetails(result Result) bool {
 	if result.ErrorCode == ResultErrorServiceGreetingUnverified {
-		return result.Status == StatusDegraded && len(result.Details) == 0
+		return result.Status == StatusDegraded && checkerDetailCount(result.Details) == 0
 	}
 	if result.Status != StatusHealthy || result.ErrorCode != "" || result.Details == nil {
 		return false
@@ -1311,7 +1317,7 @@ func validServiceGreetingDetails(result Result) bool {
 	if !ok || scope != VerificationScopeServerGreeting {
 		return false
 	}
-	allowed := map[string]struct{}{ResultDetailVerificationScope: struct{}{}}
+	allowed := map[string]struct{}{ResultDetailVerificationScope: {}, ResultDetailSampleStats: {}}
 	if isTLSKind(result.Kind) {
 		for _, key := range []string{ResultDetailTLSVersion, ResultDetailCipherSuite, ResultDetailCertificateSubject, ResultDetailCertificateExpires} {
 			allowed[key] = struct{}{}

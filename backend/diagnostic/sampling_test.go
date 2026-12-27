@@ -3,6 +3,9 @@ package diagnostic
 import (
 	"context"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -148,6 +151,77 @@ func TestSamplingWithoutSamplesKeepsLegacySingleResult(t *testing.T) {
 	}
 	if _, exists := report.Results[0].Details[ResultDetailSampleStats]; exists {
 		t.Fatalf("legacy single observation must not carry aggregate stats")
+	}
+}
+
+func TestSamplingPreservesTLSAndGreetingAnalysis(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		result  Result
+		finding FindingCode
+	}{
+		{"expired", Result{Kind: KindHTTPS, Status: StatusUnreachable, ErrorCode: ResultErrorTLSCertificateExpired, Details: map[string]any{
+			ResultDetailCertificateBefore: analysisTestNow.Add(-time.Hour).Format(time.RFC3339),
+			ResultDetailCertificateAfter:  analysisTestNow.Format(time.RFC3339),
+		}}, FindingTLSCertificateExpired},
+		{"handshake", Result{Kind: KindSMTPS, Status: StatusUnreachable, ErrorCode: ResultErrorTLSHandshakeFailed}, FindingTLSHandshakeFailed},
+		{"ssh_unverified", Result{Kind: KindSSH, Status: StatusDegraded, ErrorCode: ResultErrorServiceGreetingUnverified}, FindingServiceGreetingUnverified},
+		{"mail_unverified", Result{Kind: KindSMTP, Status: StatusDegraded, ErrorCode: ResultErrorServiceGreetingUnverified}, FindingServiceGreetingUnverified},
+		{"ssh_verified", Result{Kind: KindSSH, Status: StatusHealthy, Details: map[string]any{ResultDetailVerificationScope: VerificationScopeServerGreeting}}, ""},
+		{"mail_verified", Result{Kind: KindIMAPS, Status: StatusHealthy, Details: map[string]any{
+			ResultDetailVerificationScope: VerificationScopeServerGreeting, ResultDetailTLSVersion: "TLS 1.3",
+			ResultDetailCipherSuite: "TLS_AES_128_GCM_SHA256", ResultDetailCertificateSubject: "mail.example",
+			ResultDetailCertificateExpires: analysisTestNow.Add(time.Hour).Format(time.RFC3339),
+		}}, FindingTLSCertificateExpiring},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checker := checkerFunc{kind: tc.result.Kind, fn: func(_ context.Context, target Target) Result {
+				result := tc.result
+				result.Address = target.Address
+				result.Details = maps.Clone(result.Details)
+				return result
+			}}
+			runner := NewRunnerWithClock(func() time.Time { return analysisTestNow }, checker)
+			run := func(samples int) Report {
+				t.Helper()
+				report, err := runner.Run(context.Background(), Request{Targets: []Target{{Kind: tc.result.Kind, Address: "service.example", Samples: samples}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return report
+			}
+			single, repeated := run(1), run(3)
+			want, got := *single.Analysis, *repeated.Analysis
+			if contractV2CoverageIssue(want, CoverageMalformedDetails) != nil ||
+				(tc.finding != "" && !contractV2FindingPresent(want, tc.finding)) || (tc.finding == "" && len(want.Findings) != 0) {
+				t.Fatalf("unexpected single result: %+v", want)
+			}
+			const path = "results[0].details.sample_stats"
+			if contractV2CoverageHas(want, path) || !contractV2CoverageHas(got, path) {
+				t.Fatalf("wrong sampling coverage: single=%+v repeated=%+v", want.Coverage, got.Coverage)
+			}
+			got.Coverage.Available = slices.DeleteFunc(slices.Clone(got.Coverage.Available), func(s string) bool { return s == path })
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("sampling changed analysis: got findings=%v limitations=%+v, want findings=%v limitations=%+v", got.Findings, got.Coverage.Limitations, want.Findings, want.Coverage.Limitations)
+			}
+
+			result := repeated.Results[0]
+			result.Details["unexpected"] = true
+			if invalid := Analyze([]Result{result}, analysisTestNow); len(invalid.Findings) != 0 || contractV2CoverageIssue(invalid, CoverageMalformedDetails) == nil {
+				t.Errorf("accepted extra core detail: %+v", invalid)
+			}
+			delete(result.Details, "unexpected")
+			extra := maps.Clone(result.Details[ResultDetailSampleStats].(map[string]any))
+			extra["unexpected"] = true
+			for _, bad := range []any{nil, extra, SampleStats{Count: 3, Failures: 1}.DetailValue()} {
+				result.Details[ResultDetailSampleStats] = bad
+				invalid := Analyze([]Result{result}, analysisTestNow)
+				issue := contractV2LimitationForSignal(invalid, ResultDetailSampleStats)
+				if issue == nil || issue.Code != CoverageMalformedDetails || contractV2CoverageHas(invalid, path) || len(invalid.Findings) != 0 {
+					t.Errorf("accepted malformed stats %v: %+v", bad, invalid)
+				}
+			}
+		})
 	}
 }
 

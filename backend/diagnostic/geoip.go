@@ -490,7 +490,7 @@ func (l *IPWhoIsLookup) fetch(ctx context.Context, address string) (IPMetadata, 
 			return IPMetadata{}, newGeoIPError(GeoIPErrorUnavailable, resp.StatusCode >= 500, nil)
 		}
 	}
-	return decodeGeoIPResponse(resp.Body)
+	return decodeGeoIPResponseForAddress(resp.Body, address)
 }
 
 type geoIPPayload struct {
@@ -509,7 +509,7 @@ type geoIPPayload struct {
 	} `json:"connection"`
 }
 
-func decodeGeoIPResponse(body io.Reader) (IPMetadata, error) {
+func decodeGeoIPResponseForAddress(body io.Reader, address string) (IPMetadata, error) {
 	data, err := io.ReadAll(io.LimitReader(body, geoIPMaxResponseBytes+1))
 	if err != nil {
 		return IPMetadata{}, newGeoIPError(GeoIPErrorUnavailable, true, err)
@@ -521,7 +521,7 @@ func decodeGeoIPResponse(body io.Reader) (IPMetadata, error) {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return IPMetadata{}, newGeoIPError(GeoIPErrorMalformed, false, nil)
 	}
-	if err := validateStrictGeoIPJSON(data); err != nil {
+	if err := validateStrictGeoIPJSON(data, address); err != nil {
 		return IPMetadata{}, newGeoIPError(GeoIPErrorMalformed, false, nil)
 	}
 	metadata, legacyErr := decodeLegacyGeoIPPayload(data)
@@ -568,7 +568,7 @@ func decodeLegacyGeoIPPayload(data []byte) (IPMetadata, error) {
 	return metadata, nil
 }
 
-func validateStrictGeoIPJSON(data []byte) error {
+func validateStrictGeoIPJSON(data []byte, address string) error {
 	if !validJSONSurrogateEscapes(data) {
 		return errors.New("invalid JSON string escape")
 	}
@@ -578,7 +578,7 @@ func validateStrictGeoIPJSON(data []byte) error {
 	if err != nil || token != json.Delim('{') {
 		return errors.New("GeoIP response must be an object")
 	}
-	if err := validateStrictJSONObject(decoder, true); err != nil {
+	if err := validateStrictJSONObject(decoder, true, address); err != nil {
 		return err
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
@@ -587,7 +587,7 @@ func validateStrictGeoIPJSON(data []byte) error {
 	return nil
 }
 
-func validateStrictJSONObject(decoder *json.Decoder, root bool) error {
+func validateStrictJSONObject(decoder *json.Decoder, root bool, address string) error {
 	keys := make(map[string]struct{})
 	successSeen := false
 	for decoder.More() {
@@ -603,6 +603,19 @@ func validateStrictJSONObject(decoder *json.Decoder, root bool) error {
 			return errors.New("duplicate object key")
 		}
 		keys[key] = struct{}{}
+		// Bind an optional provider echo to the canonical lookup/cache key
+		// before either the legacy or the supplemental decoder sees the data.
+		if root && strings.EqualFold(key, "ip") {
+			value, err := decoder.Token()
+			text, ok := value.(string)
+			if err != nil || key != "ip" || !ok {
+				return errors.New("invalid GeoIP address field")
+			}
+			if ip := net.ParseIP(text); ip == nil || ip.String() != address {
+				return errors.New("GeoIP address does not match lookup")
+			}
+			continue
+		}
 		if root && key != "success" && strings.EqualFold(key, "success") {
 			return errors.New("success key must be lowercase")
 		}
@@ -642,7 +655,7 @@ func validateStrictJSONValue(decoder *json.Decoder) error {
 	}
 	switch delimiter {
 	case '{':
-		return validateStrictJSONObject(decoder, false)
+		return validateStrictJSONObject(decoder, false, "")
 	case '[':
 		for decoder.More() {
 			if err := validateStrictJSONValue(decoder); err != nil {
