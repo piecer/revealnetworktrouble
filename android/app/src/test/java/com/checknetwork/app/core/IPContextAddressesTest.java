@@ -22,6 +22,24 @@ public final class IPContextAddressesTest {
             assertThrows(UnsupportedOperationException.class, () -> eligible.addresses().add("8.8.4.4"));
         }
     }
+    @Test public void compactWorstStatusDoesNotEraseMeasuredResponders() throws Exception {
+        String raw = GeoDetailsTest.fixture("compact-observation-integrity-report.json");
+        assertEquals(List.of("8.8.8.8", "9.9.9.9"), IPContextAddresses.from(ReportParser.parse(raw)).addresses());
+    }
+    @Test public void compactFailureRequiresAMeasuredAverageIncludingZero() throws Exception {
+        JSONObject report = new JSONObject(GeoDetailsTest.fixture("compact-observation-integrity-report.json"));
+        JSONObject destination = report.getJSONObject("compact_topology").getJSONArray("nodes").getJSONObject(1);
+        assertEquals("8.8.8.8", destination.getString("address"));
+        assertEquals("failure", destination.getString("status"));
+        destination.remove("latency_ms_avg");
+        assertEquals(List.of("9.9.9.9"), IPContextAddresses.from(ReportParser.parse(report.toString())).addresses());
+        for (Object invalid : new Object[]{-1, "0", JSONObject.NULL}) {
+            destination.put("latency_ms_avg", invalid);
+            assertThrows(ReportParseException.class, () -> ReportParser.parse(report.toString()));
+        }
+        destination.put("latency_ms_avg", 0);
+        assertEquals(List.of("8.8.8.8", "9.9.9.9"), IPContextAddresses.from(ReportParser.parse(report.toString())).addresses());
+    }
     @Test public void responsiveMissingLatencyIsNotLostButFailureAndUnknownNeverBecomeCandidates() throws Exception {
         assertEquals(List.of("8.8.8.8","9.9.9.9"), IPContextAddresses.from(ReportParser.parse(GeoDetailsTest.fixture("full-observation-integrity-report.json"))).addresses());
         for (String fixture : new String[]{"traceroute-failed-reached-parse-full-report.json","traceroute-command-failure-full-report.json","traceroute-timeout-full-report.json"}) {

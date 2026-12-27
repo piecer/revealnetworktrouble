@@ -24,7 +24,8 @@ public final class IPContextAddresses {
         if (report.compactTopology().isPresent()) {
             for (Object value : list(report.compactTopology().orElseThrow().opaqueData().get("nodes"))) {
                 Map<?,?> node = map(value);
-                if ("ip".equals(node.get("kind")) && positive(node.get("hop_min")) && positive(node.get("observations"))) add(node, unique);
+                if ("ip".equals(node.get("kind")) && positive(node.get("hop_min")) && positive(node.get("observations"))
+                        && (responsive(node) || measuredFailure(node))) add(node, unique);
             }
         } else for (Report.Result result : report.results()) {
             if (result.kind() != CheckKind.TRACEROUTE) continue;
@@ -43,7 +44,7 @@ public final class IPContextAddresses {
     }
     private static void full(Map<?,?> topology, LinkedHashSet<String> unique) {
         for (Object value : list(topology.get("nodes"))) {
-            Map<?,?> node = map(value); if (positive(node.get("hop"))) add(node, unique);
+            Map<?,?> node = map(value); if (positive(node.get("hop")) && responsive(node)) add(node, unique);
         }
     }
     private static boolean eligibleTopology(Object status, Map<?,?> topology) {
@@ -55,8 +56,15 @@ public final class IPContextAddresses {
         }
         return expected.equals(status);
     }
+    private static boolean responsive(Map<?,?> node) {
+        return "healthy".equals(node.get("status")) || "degraded".equals(node.get("status"));
+    }
+    private static boolean measuredFailure(Map<?,?> node) {
+        // Compact status is the worst observation, but only replies contribute to the average.
+        return "failure".equals(node.get("status")) && node.get("latency_ms_avg") instanceof Number average
+                && Double.isFinite(average.doubleValue()) && average.doubleValue() >= 0;
+    }
     private static void add(Map<?,?> node, LinkedHashSet<String> unique) {
-        if (!("healthy".equals(node.get("status")) || "degraded".equals(node.get("status")))) return;
         if (node.get("address") instanceof String address && IPContextParser.isEligible(address)) unique.add(address);
     }
     private static boolean empty(Object value) { return value == null || "".equals(value); }

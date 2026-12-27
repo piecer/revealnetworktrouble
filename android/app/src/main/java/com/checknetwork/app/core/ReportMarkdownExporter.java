@@ -20,6 +20,8 @@ public final class ReportMarkdownExporter {
             + "No automatic analysis, Geo or IP-context enrichment. "
             + "Raw JSON identifies observation_point: android_device. Unavailable capabilities are not destination failures.";
 
+    private static final String HTTP_STATUS_MISMATCH = "HTTP status did not match the expected status";
+
     public static String localResultOutcome(Report.Result result) {
         if (result.kind() == CheckKind.TRACEROUTE && "traceroute_unavailable".equals(result.errorCode()))
             return "Traceroute capability unavailable; destination not tested";
@@ -29,7 +31,25 @@ public final class ReportMarkdownExporter {
             return "Probe unavailable (local checker failure); destination not tested";
         if (localTraceIncomplete(result))
             return "Traceroute measurement incomplete; inspect completed attempts and diagnostic observations";
+        if (localHttpMismatch(result)) {
+            Integer actual = httpCode(result.details().get("status_code"));
+            Integer expected = httpCode(result.details().get("expected_status"));
+            if (actual != null && expected != null && !actual.equals(expected))
+                return "Received HTTP " + actual + "; expected " + expected;
+            return HTTP_STATUS_MISMATCH;
+        }
         return AnalysisPresentationRegistry.resultOutcome(result);
+    }
+
+    private static boolean localHttpMismatch(Report.Result result) {
+        return result.status() != Report.Status.HEALTHY && result.kind().supportsExpectedStatus()
+                && "unexpected_status".equals(result.errorCode());
+    }
+
+    private static Integer httpCode(Object value) {
+        if (!(value instanceof Integer || value instanceof Long)) return null;
+        long code = ((Number)value).longValue();
+        return code >= 100 && code <= 599 ? (int)code : null;
     }
 
     public static boolean localProbeUnavailable(Report.Result result) {
@@ -49,11 +69,20 @@ public final class ReportMarkdownExporter {
         String status = incomplete && report.results().stream().allMatch(result ->
                 localProbeUnavailable(result) || localTraceIncomplete(result))
                 ? "Traceroute measurement incomplete; reachability not established by all attempts"
-                : AnalysisPresentationRegistry.reportStatus(report)
+                : localMeasuredStatus(report)
                     + (incomplete ? " (includes traceroute measurement incomplete)" : "");
         return status
                 + (checkerUnavailable ? " (includes unavailable probes; those destinations were not tested)"
                     : unavailable ? " (includes unavailable traceroute; that destination was not tested)" : "");
+    }
+
+    private static String localMeasuredStatus(Report report) {
+        // The wire rollup counts a received but unexpected HTTP response as unreachable.
+        if (report.status() != Report.Status.UNREACHABLE || report.results().stream().noneMatch(ReportMarkdownExporter::localHttpMismatch))
+            return AnalysisPresentationRegistry.reportStatus(report);
+        boolean otherFailure = report.results().stream().anyMatch(result ->
+                !localHttpMismatch(result) && !localProbeUnavailable(result) && !localTraceIncomplete(result));
+        return otherFailure ? "Unreachable for some checks; others returned an unexpected HTTP status" : HTTP_STATUS_MISMATCH;
     }
 
     public static boolean localTraceIncomplete(Report.Result result) {
