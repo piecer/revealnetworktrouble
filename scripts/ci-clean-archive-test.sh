@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-required_tools='sh git find awk go mktemp mkdir rm cat chmod cp dirname tar'
+required_tools='sh git find awk go mktemp mkdir rm cat chmod cp dirname tar python3'
 for tool in $required_tools; do
     command -v "$tool" >/dev/null 2>&1 || {
-        printf 'clean archive contract requires %s (declared prerequisite); install git/coreutils/tar or provide it on PATH\n' "$tool" >&2
+        printf 'clean archive contract requires %s (declared prerequisite); install it or provide it on PATH\n' "$tool" >&2
         exit 3
     }
 done
@@ -32,6 +32,7 @@ make_fixture() {
     esac
 
     cp "$repo_dir/scripts/ci-clean-archive.sh" "$fixture_repo/scripts/ci-clean-archive.sh"
+    cp "$repo_dir/scripts/assert_android_test_results.py" "$fixture_repo/scripts/"
     chmod 0755 "$fixture_repo/scripts/ci-clean-archive.sh"
     cat >"$fixture_repo/go.mod" <<'EOF'
 module example.com/cleanarchive
@@ -62,8 +63,18 @@ go build -o "$ARCHIVE_TEST_BINARY_OUT" .
 mkdir -p "$evidence_dir" android/app/build/test-results/testDebugUnitTest android/app/build/test-results/testReleaseUnitTest
 printf '%s\n' '{"Action":"pass","Test":"TestArchiveBuild"}' >"$evidence_dir/go-test.json"
 printf '%s\n' '# tests 128' '# pass 128' '# fail 0' >"$evidence_dir/web-test.tap"
-printf '%s\n' '<testsuite tests="134"></testsuite>' >android/app/build/test-results/testDebugUnitTest/results.xml
-printf '%s\n' '<testsuite tests="134"></testsuite>' >android/app/build/test-results/testReleaseUnitTest/results.xml
+for variant in Debug Release; do
+    class="com.checknetwork.app.${variant}NetworkSecurityContractTest"
+    {
+        printf '<testsuite name="%s" tests="134" failures="0" errors="0">\n' "$class"
+        i=0
+        while [ "$i" -lt 134 ]; do
+            printf '<testcase name="case%s" classname="%s"/>\n' "$i" "$class"
+            i=$((i + 1))
+        done
+        printf '</testsuite>\n'
+    } >"android/app/build/test-results/test${variant}UnitTest/TEST-$class.xml"
+done
 EOF
     chmod 0755 "$fake_bin/make"
 

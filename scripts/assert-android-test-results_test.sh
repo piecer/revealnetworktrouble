@@ -25,7 +25,18 @@ write_suite_file() {
     errors=${5:-0}
     failures=${6:-0}
     mkdir -p -- "$(dirname -- "$file")"
-    printf '%s\n' "<testsuite name=\"$suite\" tests=\"$tests\" failures=\"$failures\" errors=\"$errors\"><testcase name=\"contract\" classname=\"$class\"/></testsuite>" >"$file"
+    {
+        printf '<testsuite name="%s" tests="%s" failures="%s" errors="%s">\n' "$suite" "$tests" "$failures" "$errors"
+        i=0
+        while [ "$i" -lt "$tests" ]; do
+            printf '<testcase name="contract%s" classname="%s"/>\n' "$i" "$class"
+            i=$((i + 1))
+        done
+        if [ -n "${7:-}" ]; then
+            printf '<system-out>%s</system-out>\n' "$7"
+        fi
+        printf '</testsuite>\n'
+    } >"$file"
 }
 
 write_suite() {
@@ -122,7 +133,7 @@ expect_failure 'zero variant-specific tests despite generic totals'
 reset_case arbitrary-text
 write_good_pair
 rm -f -- "$case_dir/debug/TEST-$debug_class.xml"
-printf '%s\n' "<testsuite name=\"$generic_class\" tests=\"5\" failures=\"0\" errors=\"0\"><testcase name=\"generic\" classname=\"$generic_class\"/><system-out>$debug_class tests=\"99\"</system-out></testsuite>" >"$case_dir/debug/TEST-$debug_class.xml"
+write_suite_file "$case_dir/debug/TEST-$debug_class.xml" "$generic_class" "$generic_class" 5 0 0 "$debug_class tests=\"99\""
 expect_failure 'generic mention and arbitrary text cannot satisfy identity'
 
 reset_case substrings
@@ -226,6 +237,20 @@ reset_case nonzero-failures
 write_good_pair
 write_suite_file "$case_dir/release/TEST-$release_class.xml" "$release_class" "$release_class" 1 0 1
 expect_failure 'nonzero failures reject collection'
+
+reset_case ordinary-count-mismatch
+write_good_pair
+printf '<testsuite name="%s" tests="2" errors="0" failures="0"><testcase name="one" classname="%s"/></testsuite>\n' \
+    "$generic_class" "$generic_class" >"$case_dir/debug/TEST-$generic_class.xml"
+expect_failure 'ordinary suite must supply every declared testcase'
+
+for suite_class in "$generic_class" "$release_class"; do
+    reset_case "nested-testcase-$suite_class"
+    write_good_pair
+    printf '<testsuite name="%s" tests="1" errors="0" failures="0"><system-out><testcase name="nested" classname="%s"/></system-out></testsuite>\n' \
+        "$suite_class" "$suite_class" >"$case_dir/release/TEST-$suite_class.xml"
+    expect_failure "non-direct testcase cannot satisfy $suite_class"
+done
 
 reset_case nested-count-once
 write_good_pair
