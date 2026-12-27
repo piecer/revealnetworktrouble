@@ -470,6 +470,8 @@ func TestMarshalFullResponseRejectsCyclesUnsupportedValuesAndNonFiniteFloats(t *
 	}{
 		{"map cycle", cycleMap, errFullResponseCycle},
 		{"slice cycle", cycleSlice, errFullResponseCycle},
+		{"array containing slice cycle", [1]any{cycleSlice}, errFullResponseCycle},
+		{"array non-finite element", [2]float64{0, math.NaN()}, errFullResponseNonFinite},
 		{"pointer", new(int), errFullResponseUnsupported},
 		{"channel", make(chan int), errFullResponseUnsupported},
 		{"function", func() {}, errFullResponseUnsupported},
@@ -520,6 +522,8 @@ func TestMarshalFullResponseRejectsDepthContainersNodesAndStrings(t *testing.T) 
 	}{
 		{"depth", deep, errFullResponseDepthLimit},
 		{"containers", manyContainers, errFullResponseContainerLimit},
+		{"oversized array", [maxFullResponseContainerElements + 1]bool{}, errFullResponseContainerLimit},
+		{"oversized slice", make([]bool, maxFullResponseContainerElements+1), errFullResponseContainerLimit},
 		{"nodes", manyNodes, errFullResponseNodeLimit},
 		{"one string", strings.Repeat("s", maxFullResponseStringBytes+1), errFullResponseStringLimit},
 		{"aggregate strings", []any{strings.Repeat("a", maxFullResponseStringBytes/2+1), strings.Repeat("b", maxFullResponseStringBytes/2+1)}, errFullResponseStringLimit},

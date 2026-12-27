@@ -3,7 +3,6 @@ package com.checknetwork.app;
 import static org.junit.Assert.*;
 
 import com.checknetwork.app.core.AnalysisPresentationRegistry;
-import com.checknetwork.app.core.CheckKind;
 import com.checknetwork.app.core.Report;
 import com.checknetwork.app.core.ReportMarkdownExporter;
 import com.checknetwork.app.core.ReportParser;

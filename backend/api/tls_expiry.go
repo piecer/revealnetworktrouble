@@ -15,23 +15,13 @@ const maxTLSExpiryBody = 8192
 
 type tlsExpiryResponse = diagnostic.TLSExpiryResponse
 
-func (s *Server) decodeTLSExpiry(response responder, request *http.Request) (diagnostic.TLSExpiryBatch, apiErrorKey) {
+func decodeTLSExpiry(reader io.Reader) (diagnostic.TLSExpiryBatch, apiErrorKey) {
 	var empty diagnostic.TLSExpiryBatch
-	if request.ContentLength > maxTLSExpiryBody {
-		return empty, apiErrorRequestTooLarge
+	body, failure := readRequestBytes(reader)
+	if failure != "" {
+		return empty, failure
 	}
-	select {
-	case s.bodyDecodes <- struct{}{}:
-		defer func() { <-s.bodyDecodes }()
-	default:
-		return empty, apiErrorBodyDecodeCapacity
-	}
-	response.limitRequestBody(request, maxTLSExpiryBody)
-	body, err := io.ReadAll(request.Body)
-	if isRequestTooLarge(err) {
-		return empty, apiErrorRequestTooLarge
-	}
-	if err != nil || !json.Valid(body) {
+	if !json.Valid(body) {
 		return empty, apiErrorInvalidJSON
 	}
 	// Exactly one case-sensitive key. Struct decoding would merge duplicates.
@@ -50,15 +40,7 @@ func (s *Server) decodeTLSExpiry(response responder, request *http.Request) (dia
 }
 
 func (s *Server) createTLSExpiry(response responder, request *http.Request) {
-	cancelled := func() bool {
-		if request.Context().Err() == nil {
-			return false
-		}
-		observation := observationFromRequest(request)
-		observation.status, observation.outcome = 499, TelemetryOutcomeCancel
-		return true
-	}
-	if cancelled() {
+	if observeCancellation(request) {
 		return
 	}
 	// Require a JSON POST even for trusted-local (no simple form submissions).
@@ -70,8 +52,8 @@ func (s *Server) createTLSExpiry(response responder, request *http.Request) {
 		return
 	}
 	busy := apiErrorMetadata{RetryAfter: s.busyRetryAfter}
-	batch, failure := s.decodeTLSExpiry(response, request)
-	if cancelled() {
+	batch, failure := decodeRequestBody(s, response, request, maxTLSExpiryBody, decodeTLSExpiry)
+	if observeCancellation(request) {
 		return
 	}
 	if failure != "" {
@@ -88,7 +70,7 @@ func (s *Server) createTLSExpiry(response responder, request *http.Request) {
 		defer func() { <-s.admission }()
 		return batch.Check(request.Context(), s.runner, s.mode == ModePublic)
 	}()
-	if cancelled() {
+	if observeCancellation(request) {
 		return
 	}
 	select {

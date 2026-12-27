@@ -7,7 +7,6 @@ import gzip
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import stat
 import tarfile
@@ -343,6 +342,10 @@ class APIArchiveValidatorTest(unittest.TestCase):
     def test_selected_member_must_be_executable_in_every_layer_even_if_replaced_later(self):
         fx = fixture(base_entries=[("checknetwork-api", b"old", "file", 0o644, "")])
         self.assert_rejected(fx, "selected member must be a regular executable non-link")
+        for name in ("checknetwork-api", "traceroute"):
+            with self.subTest(directory=name):
+                fx = fixture(base_entries=[(name, b"", "dir", 0o755, "")])
+                self.assert_rejected(fx, "selected member must be a regular executable non-link")
 
     def test_json_duplicate_keys_are_rejected_everywhere(self):
         mutations = (

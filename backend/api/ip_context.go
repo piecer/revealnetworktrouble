@@ -2,23 +2,20 @@ package api
 
 import (
 	"errors"
-	"github.com/network-troubleshooting-company/checknetwork/backend/diagnostic"
-	"io"
 	"net/http"
+
+	"github.com/network-troubleshooting-company/checknetwork/backend/diagnostic"
 )
 
+const maxIPContextBody = 256
+
 func (s *Server) createIPContext(response responder, request *http.Request) {
-	if request.Context().Err() != nil {
-		observationFromRequest(request).status = 499
-		observationFromRequest(request).outcome = TelemetryOutcomeCancel
+	if observeCancellation(request) {
 		return
 	}
 	fail := func(key apiErrorKey) {
-		if request.Context().Err() == nil {
+		if !observeCancellation(request) {
 			response.writeAPIError(key, apiErrorMetadata{RetryAfter: s.busyRetryAfter})
-		} else {
-			observationFromRequest(request).status = 499
-			observationFromRequest(request).outcome = TelemetryOutcomeCancel
 		}
 	}
 	select {
@@ -28,29 +25,9 @@ func (s *Server) createIPContext(response responder, request *http.Request) {
 		fail(apiErrorServerBusy)
 		return
 	}
-	if request.ContentLength > 256 {
-		fail(apiErrorRequestTooLarge)
-		return
-	}
-	select {
-	case s.bodyDecodes <- struct{}{}:
-	default:
-		fail(apiErrorBodyDecodeCapacity)
-		return
-	}
-	var body []byte
-	var err error
-	func() {
-		defer func() { <-s.bodyDecodes }()
-		response.limitRequestBody(request, 256)
-		body, err = io.ReadAll(request.Body)
-	}()
-	if err != nil {
-		if isRequestTooLarge(err) {
-			fail(apiErrorRequestTooLarge)
-		} else {
-			fail(apiErrorInvalidJSON)
-		}
+	body, failure := decodeRequestBody(s, response, request, maxIPContextBody, readRequestBytes)
+	if failure != "" {
+		fail(failure)
 		return
 	}
 	address, parseErr := diagnostic.ParseIPContextRequest(body)
@@ -71,9 +48,7 @@ func (s *Server) createIPContext(response responder, request *http.Request) {
 		return
 	}
 	valueContext, lookupErr := s.ipContext.Lookup(request.Context(), address, observationFromRequest(request).started)
-	if request.Context().Err() != nil {
-		observationFromRequest(request).status = 499
-		observationFromRequest(request).outcome = TelemetryOutcomeCancel
+	if observeCancellation(request) {
 		return
 	}
 	if lookupErr != nil {

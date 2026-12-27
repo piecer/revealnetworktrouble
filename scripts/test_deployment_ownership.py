@@ -15,6 +15,47 @@ from test_deployment_live import OwnedContainer, interrupted
 
 
 class OwnershipTests(unittest.TestCase):
+    def _docker_fixture(self, owner, created):
+        calls = []
+        state = {'exists': False}
+
+        def docker(*args, **_kwargs):
+            calls.append(args)
+            info = [{'Id': created, 'Name': '/' + owner.state['name'], 'Mounts': [],
+                     'Config': {'Labels': {'checknetwork.deployment.owner': owner.state['owner']}}}]
+            if args[:2] == ('container', 'inspect'):
+                if state['exists']:
+                    return subprocess.CompletedProcess(args, 0, json.dumps(info), '')
+                return subprocess.CompletedProcess(args, 1, '', 'No such container')
+            if args[:2] == ('image', 'inspect'):
+                return subprocess.CompletedProcess(args, 0, json.dumps([{'Id': 'base', 'Config': {}}]), '')
+            if args[0] == 'create':
+                self.assertFalse(state['exists'])
+                state['exists'] = True
+                return subprocess.CompletedProcess(args, 0, created + '\n', '')
+            if args[0] == 'inspect':
+                self.assertEqual(args, ('inspect', created))
+                self.assertTrue(state['exists'])
+                persisted = json.loads(owner.path.read_text())
+                self.assertEqual(persisted['id'], created)
+                self.assertEqual(persisted['create_exit'], 0)
+                return subprocess.CompletedProcess(args, 0, json.dumps(info), '')
+            if args[0] == 'rm':
+                self.assertEqual(args, ('rm', '-f', created))
+                self.assertTrue(state['exists'])
+                state['exists'] = False
+                return subprocess.CompletedProcess(args, 0, created, '')
+            self.fail(f'unexpected Docker command: {args}')
+
+        return docker, calls, state
+
+    def _assert_removed(self, owner, calls, created, state):
+        self.assertFalse(state['exists'], 'signal leaked the successfully created container')
+        self.assertEqual(calls.count(('rm', '-f', created)), 1)
+        self.assertEqual(calls[-2:], [('container', 'inspect', created),
+                                     ('container', 'inspect', owner.state['name'])])
+        self.assertTrue(json.loads(owner.path.read_text())['absence_verified'])
+
     def test_real_signals_after_unmask_still_clean_exact_id(self):
         # Interrupt the first instruction AFTER unmask returns, not inside it.
         source, first_line = inspect.getsourcelines(OwnedContainer.__enter__)
@@ -22,93 +63,47 @@ class OwnershipTests(unittest.TestCase):
                                      if line.strip() == 'if result.returncode:')
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=sig.name), tempfile.TemporaryDirectory() as directory:
-                owner = OwnedContainer(Path(directory), 'borrowed-image', [])
-                created = 'b' * 64
-                calls = []
-                state = {'exists': False, 'signalled': False}
+                self._interrupt_after_unmask(OwnedContainer(Path(directory), 'borrowed-image', []), sig, boundary)
 
-                def docker(*args, **kwargs):
-                    calls.append(args)
-                    info = [{'Id': created, 'Name': '/' + owner.state['name'], 'Mounts': [],
-                             'Config': {'Labels': {'checknetwork.deployment.owner': owner.state['owner']}}}]
-                    if args[:2] == ('container', 'inspect'):
-                        if state['exists']:
-                            return subprocess.CompletedProcess(args, 0, json.dumps(info), '')
-                        return subprocess.CompletedProcess(args, 1, '', 'No such container')
-                    if args[:2] == ('image', 'inspect'):
-                        return subprocess.CompletedProcess(args, 0, json.dumps([{'Id': 'base', 'Config': {}}]), '')
-                    if args[0] == 'create':
-                        state['exists'] = True
-                        return subprocess.CompletedProcess(args, 0, created + '\n', '')
-                    if args[0] == 'inspect':
-                        self.assertEqual(args, ('inspect', created))
-                        self.assertTrue(state['exists'])
-                        return subprocess.CompletedProcess(args, 0, json.dumps(info), '')
-                    if args[0] == 'rm':
-                        self.assertEqual(args, ('rm', '-f', created))
-                        state['exists'] = False
-                        return subprocess.CompletedProcess(args, 0, created, '')
-                    self.fail(f'unexpected Docker command: {args}')
+    def _interrupt_after_unmask(self, owner, sig, boundary):
+        created = 'b' * 64
+        docker, calls, state = self._docker_fixture(owner, created)
+        signalled = False
 
-                def schedule(frame, event, _arg):
-                    if (event == 'line' and frame.f_code is OwnedContainer.__enter__.__code__
-                            and frame.f_lineno == boundary and not state['signalled']):
-                        self.assertNotIn(sig, signal.pthread_sigmask(signal.SIG_BLOCK, set()))
-                        receipt = json.loads(owner.path.read_text())
-                        self.assertEqual(receipt['id'], created)
-                        self.assertEqual(receipt['create_exit'], 0)
-                        state['signalled'] = True
-                        os.kill(os.getpid(), sig)
-                    return schedule
+        def schedule(frame, event, _arg):
+            nonlocal signalled
+            if (event == 'line' and frame.f_code is OwnedContainer.__enter__.__code__
+                    and frame.f_lineno == boundary and not signalled):
+                self.assertNotIn(sig, signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+                receipt = json.loads(owner.path.read_text())
+                self.assertEqual(receipt['id'], created)
+                self.assertEqual(receipt['create_exit'], 0)
+                signalled = True
+                os.kill(os.getpid(), sig)
+            return schedule
 
-                previous_handler = signal.signal(sig, interrupted)
-                previous_trace = sys.gettrace()
+        previous_handler = signal.signal(sig, interrupted)
+        previous_trace = sys.gettrace()
+        try:
+            with patch('test_deployment_live.docker', docker):
+                sys.settrace(schedule)
                 try:
-                    with patch('test_deployment_live.docker', docker):
-                        sys.settrace(schedule)
-                        try:
-                            with self.assertRaises(SystemExit) as raised:
-                                with owner:
-                                    self.fail('signal must precede the context body')
-                        finally:
-                            sys.settrace(previous_trace)
+                    with self.assertRaises(SystemExit) as raised:
+                        with owner:
+                            self.fail('signal must precede the context body')
                 finally:
-                    signal.signal(sig, previous_handler)
-                self.assertTrue(state['signalled'])
-                self.assertEqual(raised.exception.code, 128 + sig)
-                self.assertFalse(state['exists'], 'signal leaked the successfully created container')
-                self.assertEqual(calls.count(('rm', '-f', created)), 1)
-                self.assertEqual(calls[-2:], [('container', 'inspect', created),
-                                             ('container', 'inspect', owner.state['name'])])
-                self.assertTrue(json.loads(owner.path.read_text())['absence_verified'])
+                    sys.settrace(previous_trace)
+        finally:
+            signal.signal(sig, previous_handler)
+        self.assertTrue(signalled)
+        self.assertEqual(raised.exception.code, 128 + sig)
+        self._assert_removed(owner, calls, created, state)
 
     def test_signal_after_create_receipt_still_cleans_exact_id(self):
         with tempfile.TemporaryDirectory() as directory:
             owner = OwnedContainer(Path(directory), 'borrowed-image', [])
             created = 'a' * 64
-            calls = []
-
-            def docker(*args, **kwargs):
-                calls.append(args)
-                if args[:2] == ('container', 'inspect'):
-                    return subprocess.CompletedProcess(args, 1, '', 'No such container')
-                if args[:2] == ('image', 'inspect'):
-                    return subprocess.CompletedProcess(args, 0, json.dumps([{'Id': 'base', 'Config': {}}]), '')
-                if args[0] == 'create':
-                    # Independent successful create receipt, not a name adoption.
-                    return subprocess.CompletedProcess(args, 0, created + '\n', '')
-                if args[0] == 'inspect':
-                    persisted = json.loads(owner.path.read_text())
-                    self.assertEqual(persisted['id'], created)
-                    self.assertEqual(persisted['create_exit'], 0)
-                    return subprocess.CompletedProcess(args, 0, json.dumps([{
-                        'Id': created, 'Name': '/' + owner.state['name'], 'Mounts': [],
-                        'Config': {'Labels': {'checknetwork.deployment.owner': owner.state['owner']}}
-                    }]), '')
-                if args[0] == 'rm':
-                    self.assertEqual(args, ('rm', '-f', created))
-                    return subprocess.CompletedProcess(args, 0, created, '')
-                self.fail(f'unexpected Docker command: {args}')
+            docker, calls, state = self._docker_fixture(owner, created)
 
             def mask(how, _signals):
                 if how == signal.SIG_SETMASK:
@@ -116,10 +111,10 @@ class OwnershipTests(unittest.TestCase):
                 return set()
 
             with patch('test_deployment_live.docker', docker), patch('signal.pthread_sigmask', mask):
-                with self.assertRaises(SystemExit):
+                with self.assertRaises(SystemExit) as raised:
                     owner.__enter__()
-            self.assertIn(('rm', '-f', created), calls)
-            self.assertTrue(json.loads(owner.path.read_text())['absence_verified'])
+            self.assertEqual(raised.exception.code, 143)
+            self._assert_removed(owner, calls, created, state)
 
     def test_preexisting_exact_name_never_becomes_owned(self):
         with tempfile.TemporaryDirectory() as directory:

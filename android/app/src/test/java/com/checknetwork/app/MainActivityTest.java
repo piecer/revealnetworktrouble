@@ -7,7 +7,6 @@ import android.content.res.Configuration;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
-import android.view.accessibility.AccessibilityEvent;
 import android.widget.*;
 import com.checknetwork.app.core.CheckKind;
 import com.checknetwork.app.core.*;
@@ -36,7 +35,6 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
-import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.Shadows;
 
 @RunWith(RobolectricTestRunner.class)

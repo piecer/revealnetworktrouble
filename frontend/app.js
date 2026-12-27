@@ -3,11 +3,14 @@ import {
   canonicalAPIBase, parseTLSExpiry, savedTLSSites, tlsOrigin, TLS_SITE_KEY, TLS_SITE_LIMIT, TLS_BATCH_SIZE,
   transitionRequest, ownsRequest, clientTimeoutMS, normalizeRequestError, parseResponse, SCHEMA_LIMITS, AGGREGATE_LIMITS, sampleSummary, createIPContextController
 } from './state.js';
-import { canonicalIP, topologyModelFromReport, filterTopologyModel } from './topology-model.js';
+import {
+  canonicalIP, topologyModelFromReport, filterTopologyModel,
+  LABEL_FILE, LABEL_RECORDS, LABEL_PAGE, LABEL, NOTE, DOCUMENT as MAX_DOCUMENT_ELEMENTS
+} from './topology-model.js';
 import { mountGeoMap } from './geo-map.js';
 import { TopologyRenderCoordinator } from './topology-renderer.js';
 import { createViewTransform, resetViewTransform, updateViewTransform, normalizeViewport, routeColor } from './topology-visualizer.js';
-import { commonPrefix, COMMON_MAX_ADDRESSES, COMMON_MAX_INPUT_CHARS } from './common-prefix.js';
+import { commonPrefix, compareCanonicalIP, COMMON_MAX_ADDRESSES, COMMON_MAX_INPUT_CHARS } from './common-prefix.js';
 import { canonicalPublicIP } from './topology-presentation.js';
 import { label as lexLabel, findingLabel, resolveLang, SYMPTOM_PRESETS, FINDING_TEXT_KO } from './lexicon.js';
 
@@ -36,11 +39,7 @@ const IP_LABEL_STORAGE_KEY = 'checknetwork.ip-labels.v1';
 const IP_LABEL_SAVE_FAILED = '라벨 저장에 실패했습니다. 기존 저장 데이터와 입력은 유지됩니다. 브라우저 저장 공간과 권한을 확인한 후 다시 시도해 주세요.';
 const IP_LABEL_CONFLICT = '다른 탭에서 라벨을 변경해 저장하지 않았습니다. 입력을 복사한 뒤 새로고침하여 최신 목록을 확인하세요.';
 const IP_LABEL_PRESENTATION_FAILED = '라벨은 저장했지만 화면 갱신에 실패했습니다. 다른 화면으로 이동한 후 돌아오거나 새로고침해 주세요.';
-export const LABEL_FILE = 1024 * 1024;
-export const LABEL_RECORDS = 500;
-export const LABEL_PAGE = 100;
-export const LABEL = 256;
-export const NOTE = 1024;
+export { LABEL_FILE, LABEL_RECORDS, LABEL_PAGE, LABEL, NOTE, MAX_DOCUMENT_ELEMENTS };
 export const MAX_TARGETS = 20;
 
 const placeholders = {
@@ -64,25 +63,8 @@ function isPresetHost(host) {
     labels.every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label));
 }
 
-function compareCanonicalIP(left, right) {
-  left = canonicalIPAddress(left); right = canonicalIPAddress(right);
-  const leftV4 = !left.includes(':'); const rightV4 = !right.includes(':');
-  if (leftV4 !== rightV4) return leftV4 ? -1 : 1;
-  if (leftV4) {
-    const a = left.split('.').map(Number); const b = right.split('.').map(Number);
-    for (let index = 0; index < 4; index++) if (a[index] !== b[index]) return a[index] - b[index];
-    return 0;
-  }
-  const sortWords = value => {
-    const [address, ...zone] = value.split('%');
-    const halves = address.split('::');
-    const before = halves[0] ? halves[0].split(':').map(word => Number.parseInt(word, 16)) : [];
-    const after = halves.length > 1 && halves[1] ? halves[1].split(':').map(word => Number.parseInt(word, 16)) : [];
-    return { words: [...before, ...Array(8 - before.length - after.length).fill(0), ...after], zone: zone.join('%') };
-  };
-  const a = sortWords(left); const b = sortWords(right);
-  for (let index = 0; index < 8; index++) if (a.words[index] !== b.words[index]) return a.words[index] - b.words[index];
-  return a.zone.localeCompare(b.zone);
+function sortedLabelEntries(labels) {
+  return [...labels].sort(([left], [right]) => compareCanonicalIP(left, right));
 }
 
 function truncateCharacters(value, maximum) {
@@ -138,7 +120,7 @@ export function normalizeIPLabelRows(rows, maximum = LABEL_RECORDS) {
     if (accepted.has(ip)) duplicates++;
     accepted.set(ip, { ip, label, note: truncateCharacters(row.note, NOTE) });
   }
-  const sorted = [...accepted.entries()].sort(([left], [right]) => compareCanonicalIP(left, right));
+  const sorted = sortedLabelEntries(accepted);
   const kept = sorted.slice(0, maximum);
   return { labels: new Map(kept), invalid, omitted: duplicates + Math.max(0, sorted.length - kept.length) };
 }
@@ -174,7 +156,6 @@ export const PRESENTATION_SEMANTIC_KEYS = Object.freeze([
   'cause', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation', 'next_action'
 ]);
 export const SERVER_GREETING_SCOPE = 'Expected server-first greeting observed; command, authentication, STARTTLS, mailbox, and end-to-end service behavior were not tested.';
-export const MAX_DOCUMENT_ELEMENTS = 1200;
 const FINDING_ACCORDIONS = new WeakMap();
 const LABEL_ROOT_OWNERS = new WeakMap();
 const LABEL_EDITOR_OWNERS = new WeakMap();
@@ -1533,7 +1514,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       if (candidate.has(ip) || candidate.size >= LABEL_RECORDS) return null;
       candidate.set(ip, row);
     }
-    return new Map([...candidate].sort(([left], [right]) => compareCanonicalIP(left, right)));
+    return new Map(sortedLabelEntries(candidate));
   }
 
   function saveIPLabels(candidate) {
@@ -1618,7 +1599,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       combined.set(key, mapping); replaced.push(key); imported++;
     });
     const capacityOmitted = incoming.labels.size - imported;
-    const candidate = new Map([...combined].sort(([left], [right]) => compareCanonicalIP(left, right)));
+    const candidate = new Map(sortedLabelEntries(combined));
     const invalid = Array.from({ length: incoming.invalid }, () => 'invalid');
     const error = saveIPLabels(candidate);
     if (error) return { imported: 0, invalid: [], omitted: 0, reason: 'storage', error };

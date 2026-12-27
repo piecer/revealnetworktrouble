@@ -1,7 +1,6 @@
 package com.checknetwork.app.network;
 
 import static org.junit.Assert.*;
-import com.checknetwork.app.core.IPContext;
 import com.checknetwork.app.core.IPContextParserTest;
 import java.io.*;
 import java.net.*;

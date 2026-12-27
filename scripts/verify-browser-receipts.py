@@ -302,9 +302,8 @@ class Evidence:
         for folder in folders:
             target = directory(self.output / folder)
             with os.scandir(target) as entries:
-                count = 0
-                for entry in entries:
-                    count += 1; need(count <= 128, 'bounds')
+                for count, entry in enumerate(entries, start=1):
+                    need(count <= 128, 'bounds')
                     need(not entry.is_symlink(), 'unsafe_file')
                     need(entry.is_file(follow_symlinks=False) or (folder == '' and entry.name == 'interaction' and len(folders) == 2 and entry.is_dir(follow_symlinks=False)), 'unsafe_file')
                     need(entry.name not in ('failure.json', 'failure.png'), 'value')
@@ -317,7 +316,7 @@ def topology_payload(addresses, attempts):
     return dict(targets=[dict(kind='traceroute', address=a, attempts=attempts) for a in addresses], timeout_ms=5000, topology_mode='compact')
 
 
-def graph_first(e, manifest, root):
+def graph_first(e, _manifest, _root):
     value = e.json('results.json'); shape(value, 'results failures'); same(value['failures'], [])
     expected = [(n, w, m) for n in ('fixture', 'linked-fixture') for w in (1440, 375) for m in ('2d', '3d')]
     keys = 'name width requests errors paintedLinks paintedNodes recordedNodes drawState semanticNodes mode colored canvas visible closed visibleCards count overflow first blankCanaryRejected'
@@ -338,7 +337,7 @@ def graph_first(e, manifest, root):
     return len(expected)
 
 
-def route_visual(e, manifest, root):
+def route_visual(e, manifest, _root):
     value = e.json('results.json'); shape(value, 'assets results'); bound_hashes(value['assets'], ASSETS, manifest)
     expected = [('producer-route-RTT', w, m) for w in (375, 1440) for m in ('2d', '3d')]
     for row in rows(value['results'], 'name width mode count requests nodes curves routeColors nodeColors bodySHA256 errors', ('name', 'width', 'mode'), expected):
@@ -366,9 +365,9 @@ def route_visual(e, manifest, root):
     return len(expected) + len(rich)
 
 
-def label_integrity(e, manifest, root):
+def label_integrity(e, manifest, _root):
     value = e.json('results.json'); shape(value, 'assets pagination imports topology pass'); same(value['pass'], True)
-    bound_hashes(value['assets'], ('index.html', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js'), manifest)
+    bound_hashes(value['assets'], ('index.html', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js', 'topology-model.js'), manifest)
     expected = [(t, n) for t in (1, 4, 20) for n in (0, 100, 500)]
     for row in rows(value['pagination'], 'targets count pages peak maxChunk errors', ('targets', 'count'), expected):
         integer(row['pages'], max(1, (row['count'] + 99) // 100), max(1, row['count']))
@@ -388,7 +387,7 @@ def label_integrity(e, manifest, root):
     return len(expected) + len(imports) + len(topology)
 
 
-def topology_empty(e, manifest, root):
+def topology_empty(e, _manifest, _root):
     value = e.json('results.json')
     for row in rows(value, 'width requests elements overflow errors unavailable deselection reselection', ('width',), [(375,), (1440,)]):
         same(row['requests'], 1); integer(row['elements'], 1); same(row['overflow'], False); same(row['errors'], [])
@@ -405,7 +404,7 @@ def executable_metadata(value):
     # separate pinned-toolchain/owner gate authenticates it; this is only syntax.
 
 
-def ip_context(e, manifest, root):
+def ip_context(e, manifest, _root):
     value = e.json('result.json'); shape(value, 'verdict provenance browser executable executableSHA256 source runs')
     same(value['verdict'], 'PASS'); same(value['provenance'], 'controlled fixture replay via owned HTTP; not live Go API')
     executable_metadata(value); bound_hashes(value['source'], ASSETS, manifest)
@@ -429,7 +428,7 @@ def ip_context(e, manifest, root):
     return len(expected)
 
 
-def label_storage(e, manifest, root):
+def label_storage(e, manifest, _root):
     value = e.json('results.json'); shape(value, 'passed cases errors provenance source_sha256 browser app_sha256')
     same(value['passed'], True); same(value['errors'], []); same(value['browser'], BROWSER)
     same(value['provenance'], 'actual app modules and native Chromium Storage; owned static origin, no API requests')
@@ -450,7 +449,7 @@ def label_storage(e, manifest, root):
     return len(STORAGE_CASES)
 
 
-def expected_status(e, manifest, root):
+def expected_status(e, manifest, _root):
     value = e.json('results.json'); shape(value, 'passed cases errors source_sha256 provenance browser')
     same(value['passed'], True); same(value['errors'], []); same(value['browser'], BROWSER)
     same(value['provenance'], 'native Chromium constraints and actual app submit/fetch path; intercepted legacy fixture responses, not backend/network diagnostic acceptance')
@@ -715,7 +714,7 @@ def geo_focus(e, manifest, root):
     return len(value['runs']) * len(choices)
 
 
-def cors_retry(e, manifest, root):
+def cors_retry(e, manifest, _root):
     value = e.json('results.json')
     shape(value, 'schema passed results deniedOriginBlocked errors browser source cleanup')
     same(value['schema'], 'checknetwork.cors-browser.v1'); same(value['passed'], True)

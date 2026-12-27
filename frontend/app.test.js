@@ -54,6 +54,21 @@ assert.equal(canonicalAliases.labels.get('2001:db8::1').label, 'compact wins');
 assert.equal(canonicalAliases.labels.get('192.0.2.1').label, 'IPv4 wins');
 assert.equal(canonicalAliases.omitted, 2);
 
+const zonedAliases = normalizeIPLabelRows([
+  { ip: 'fe80::1%eth2', label: 'second' },
+  { ip: '::ffff:c000:201%eth0', label: 'mapped' },
+  { ip: 'fe80::1%eth1', label: 'first' },
+  { ip: '2001:db8::192.0.2.1', label: 'IPv6 tail' },
+  { ip: '2001:db8::c000:201', label: 'same host' },
+  { ip: 'fe80::1%', label: 'empty zone' }
+]);
+assert.deepEqual([...zonedAliases.labels.keys()], [
+  '192.0.2.1', '2001:db8::c000:201', 'fe80::1%eth1', 'fe80::1%eth2'
+]);
+assert.equal(zonedAliases.labels.get('2001:db8::c000:201').label, 'same host');
+assert.equal(zonedAliases.invalid, 1);
+assert.equal(zonedAliases.omitted, 1);
+
 assert.equal(viewFromHash('#ip-labels'), 'ip-labels');
 assert.equal(viewFromHash('#topology'), 'topology');
 assert.equal(viewFromHash('#geo-map'), 'geo-map');

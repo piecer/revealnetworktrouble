@@ -10,29 +10,20 @@ export const COMMON_MAX_INPUT_CHARS = 8192; // 분할 전 textarea 메모리/작
 const V4_WIDTH = 32;
 const V6_WIDTH = 128;
 
-// IPv4 "a.b.c.d" -> { value: BigInt } | null (leading-zero 거부, 0-255 검증)
-function ipv4Bits(text) {
-  const parts = String(text).split('.');
+function ipv4Bytes(text) {
+  const parts = text.split('.');
   if (parts.length !== 4) return null;
-  let value = 0n;
+  const bytes = [];
   for (const part of parts) {
     if (!/^(0|[1-9]\d{0,2})$/.test(part)) return null;
     const byte = Number(part);
     if (byte > 255) return null;
-    value = (value << 8n) | BigInt(byte);
+    bytes.push(byte);
   }
-  return { family: 'v4', width: V4_WIDTH, value };
+  return bytes;
 }
 
-// IPv6 주소(선택적 zone id 포함) -> { words: number[8] } | null
-function ipv6Words(text) {
-  let address = String(text);
-  const zoneAt = address.indexOf('%');
-  if (zoneAt >= 0) {
-    if (!address.slice(zoneAt + 1)) return null; // 기존 canonicalIP와 같이 빈 zone ID 거부
-    address = address.slice(0, zoneAt); // 비교에는 인터페이스별 zone ID 제외
-  }
-  if (!address.includes(':') || (address.match(/::/g)?.length ?? 0) > 1) return null;
+function ipv6Words(address) {
   const halves = address.split('::');
   if (halves.length > 2) return null;
   const parseHalf = (half, allowV4Tail) => {
@@ -43,9 +34,9 @@ function ipv6Words(text) {
       const part = raw[i];
       if (part.includes('.')) {
         if (!allowV4Tail || i !== raw.length - 1) return null;
-        const v4 = ipv4Bits(part);
+        const v4 = ipv4Bytes(part);
         if (!v4) return null;
-        words.push(Number((v4.value >> 16n) & 0xffffn), Number(v4.value & 0xffffn));
+        words.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
       } else {
         if (!/^[0-9a-fA-F]{1,4}$/.test(part)) return null;
         words.push(Number.parseInt(part, 16));
@@ -56,34 +47,58 @@ function ipv6Words(text) {
   const left = parseHalf(halves[0], halves.length === 1);
   const right = halves.length === 2 ? parseHalf(halves[1], true) : [];
   if (!left || !right) return null;
-  let words;
-  if (halves.length === 2) {
-    const missing = 8 - left.length - right.length;
-    if (missing < 1) return null; // '::'는 최소 한 단어의 0을 의미해야 한다
-    words = [...left, ...Array(missing).fill(0), ...right];
-  } else {
-    if (left.length !== 8) return null;
-    words = left;
-  }
-  if (words.length !== 8) return null;
-  // IPv4-mapped (::ffff:a.b.c.d)는 이 앱의 canonicalIP 관례(192.0.2.1로 환원)를
-  // 따르며, 실제로도 IPv4 주소이므로 v4 family 비트로 반환해 같은 family로 비교된다.
-  if (words.slice(0, 5).every(w => w === 0) && words[5] === 0xffff) {
-    return { family: 'v4', width: V4_WIDTH, value: (BigInt(words[6]) << 16n) | BigInt(words[7]) };
-  }
-  const value = words.reduce((acc, w) => (acc << 16n) | BigInt(w), 0n);
-  return { family: 'v6', width: V6_WIDTH, value };
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const missing = 8 - left.length - right.length;
+  return missing < 1 ? null : [...left, ...Array(missing).fill(0), ...right];
 }
 
-// 입력 텍스트를 family별 비트 값으로 파싱. hostname 등 비-IP는 null로 생략.
+// IPv4는 4바이트, IPv6는 8개 단어. mapped IPv4는 zone 없이 IPv4로 취급한다.
+function parseLiteral(text) {
+  if (!text.includes(':')) {
+    const parts = ipv4Bytes(text);
+    return parts && { parts, zone: '' };
+  }
+  const zoneAt = text.indexOf('%');
+  if (zoneAt === text.length - 1) return null;
+  const words = ipv6Words(zoneAt < 0 ? text : text.slice(0, zoneAt));
+  if (!words) return null;
+  if (words[5] === 0xffff && words.slice(0, 5).every(word => word === 0)) {
+    return { parts: [words[6] >> 8, words[6] & 255, words[7] >> 8, words[7] & 255], zone: '' };
+  }
+  return { parts: words, zone: zoneAt < 0 ? '' : text.slice(zoneAt + 1) };
+}
+
+export function canonicalIP(text) {
+  const ip = parseLiteral(text);
+  if (!ip) return null;
+  if (ip.parts.length === 4) return ip.parts.join('.');
+  return formatIPv6(ip.parts) + (ip.zone ? `%${ip.zone}` : '');
+}
+
+// 라벨 키는 유효한 canonical IP다. 동일한 IPv6 주소만 zone 순서로 정렬한다.
+export function compareCanonicalIP(left, right) {
+  const a = parseLiteral(left), b = parseLiteral(right);
+  if (a.parts.length !== b.parts.length) return a.parts.length - b.parts.length;
+  for (let i = 0; i < a.parts.length; i++) {
+    if (a.parts[i] !== b.parts[i]) return a.parts[i] - b.parts[i];
+  }
+  return a.zone.localeCompare(b.zone);
+}
+
+// 접두 비교에서는 IPv6 zone을 제외하되 빈 zone은 허용하지 않는다.
 export function parseAddressBits(rawText) {
   const text = String(rawText ?? '').trim();
-  if (!text || text.includes(' ')) return null; // 주소에 공백은 허용하지 않는다
-  return ipv4Bits(text) ?? ipv6Words(text);
+  if (!text || text.includes(' ')) return null;
+  const ip = parseLiteral(text);
+  if (!ip) return null;
+  const v4 = ip.parts.length === 4;
+  const shift = v4 ? 8n : 16n;
+  const value = ip.parts.reduce((acc, part) => (acc << shift) | BigInt(part), 0n);
+  return { family: v4 ? 'v4' : 'v6', width: v4 ? V4_WIDTH : V6_WIDTH, value };
 }
 
-// width 비트 공간에서 BigInt 값 -> canonical 문자열 (v4는 dotted, v6는 compact)
-function formatValue(value, family, width) {
+// BigInt 값 -> canonical 문자열 (v4는 dotted, v6는 compact)
+function formatValue(value, family) {
   if (family === 'v4') {
     const bytes = [];
     for (let shift = 24; shift >= 0; shift -= 8) bytes.push(Number((value >> BigInt(shift)) & 0xffn));
@@ -91,6 +106,10 @@ function formatValue(value, family, width) {
   }
   const words = [];
   for (let shift = 112; shift >= 0; shift -= 16) words.push(Number((value >> BigInt(shift)) & 0xffffn));
+  return formatIPv6(words);
+}
+
+function formatIPv6(words) {
   // 최장 연속 0 단어를 '::'로 압축 (최소 2개일 때만, 없으면 평탄화)
   let bestStart = -1, bestLen = 0;
   for (let i = 0; i < words.length;) {
@@ -128,15 +147,16 @@ function computeGroup(members) {
   const lowMask = freeBits > 0n ? (1n << freeBits) - 1n : 0n;
   const first = min & ~lowMask; // 범위 하한: 하위 자유 비트를 모두 0 (네트워크 주소)
   const last = min | lowMask;   // 범위 상한: 하위 자유 비트를 모두 1
+  const rangeFirst = formatValue(first, family);
   return {
     family,
     count: members.length,
     sharedBits: shared,
-    cidr: `${formatValue(first, family, width)}/${shared}`, // 네트워크 주소로 표기
-    rangeFirst: formatValue(first, family, width),
-    rangeLast: formatValue(last, family, width),
+    cidr: `${rangeFirst}/${shared}`, // 네트워크 주소로 표기
+    rangeFirst,
+    rangeLast: formatValue(last, family),
     firstDiffBit: shared === width ? null : shared + 1, // MSB=1 기준 첫 다름 비트(공유 비트 바로 다음)
-    members: members.map(m => ({ canonical: formatValue(m.value, family, width) }))
+    members: members.map(m => ({ canonical: formatValue(m.value, family) }))
   };
 }
 
@@ -161,11 +181,12 @@ export function commonPrefix(rawAddresses = []) {
   for (const [family, members] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     if (members.length < 2) {
       // 같은 family 주소가 하나뿐이면 비교 대상이 없어 공통 구간을 계산하지 않는다.
+      const canonical = formatValue(members[0].value, family);
       resultGroups.push({
         family, count: members.length, sharedBits: null, cidr: null,
-        rangeFirst: formatValue(members[0].value, family, members[0].width),
+        rangeFirst: canonical,
         rangeLast: null, firstDiffBit: null, alone: true,
-        members: [{ canonical: formatValue(members[0].value, family, members[0].width) }]
+        members: [{ canonical }]
       });
     } else {
       resultGroups.push({ ...computeGroup(members), alone: false });

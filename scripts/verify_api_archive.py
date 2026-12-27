@@ -174,9 +174,7 @@ def _read_outer(path: str, limits: Limits) -> tuple[dict[str, bytes], set[str]]:
     try:
         archive = tarfile.open(path, mode="r:*")
         with archive:
-            count = 0
-            for member in archive:
-                count += 1
+            for count, member in enumerate(archive, start=1):
                 if count > limits.members:
                     raise ValidationError("archive member count exceeds limit")
                 name = canonical_name(member.name, directory=member.isdir())
@@ -301,9 +299,7 @@ def scan_layer(
     try:
         archive = tarfile.open(fileobj=io.BytesIO(expanded), mode="r:")
         with archive:
-            count = 0
-            for member in archive:
-                count += 1
+            for count, member in enumerate(archive, start=1):
                 if count > limits.members:
                     raise ValidationError("layer member count exceeds limit")
                 name = canonical_name(member.name, directory=member.isdir())
@@ -316,11 +312,10 @@ def scan_layer(
                         raise ValidationError(f"whiteout is not an empty regular file: {name}")
                     _apply_whiteout(name, projection)
                     continue
-                if _selected_name(name) and (not member.isreg() or stat.S_IMODE(member.mode) & 0o111 == 0):
+                selected = _selected_name(name)
+                if selected and (not member.isreg() or stat.S_IMODE(member.mode) & 0o111 == 0):
                     raise ValidationError(f"selected member must be a regular executable non-link: {name}")
                 if member.isdir():
-                    if _selected_name(name):
-                        raise ValidationError(f"selected extra directory is forbidden: {name}")
                     continue
                 if not member.isreg():
                     if not inherited_base:
@@ -337,7 +332,7 @@ def scan_layer(
                     raise ValidationError(f"unsupported base-layer member type: {name}")
                 if member.size < 0 or member.size > limits.member_bytes:
                     raise ValidationError(f"layer member exceeds byte limit: {name}")
-                if not _selected_name(name):
+                if not selected:
                     continue
                 source = archive.extractfile(member)
                 if source is None:

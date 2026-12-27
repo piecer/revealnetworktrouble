@@ -168,7 +168,7 @@ class SyntheticReceipts(unittest.TestCase):
                    for name, accepted, omitted in specs]
         topo = [('LF', ['example.com']), ('CRLF', ['example.com']), ('blank mixed', ['example.com', 'other.example']),
                 ('20 real', [f'target-{n}.example' for n in range(20)]), ('all blank', None), ('21 real', None)]
-        return dict(assets=self.hashes(('index.html', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js')),
+        return dict(assets=self.hashes(('index.html', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js', 'topology-model.js')),
                     pagination=pagination, imports=imports,
                     topology=[dict(name=n, posts=0 if a is None else 1, addresses=a) for n, a in topo]) | {'pass': True}, ['labels-desktop.png', 'labels-mobile.png']
 
@@ -687,6 +687,18 @@ class SyntheticReceipts(unittest.TestCase):
         value['results'][0]['bodySHA256'] = 'a' * 64; self.save(out, 'results.json', value); self.reject('route-visual', out)
         out = self.fixture('geo-focus'); value = self.read_primary(out, 'geo-focus')
         value['fixtureSHA256'] = 'a' * 64; self.save(out, 'result.json', value); self.reject('geo-focus', out)
+
+    def test_label_integrity_binds_the_label_limits_source(self):
+        gate = 'label-integrity'
+        out = self.fixture(gate)
+        self.assertTrue(v.validate_gate(gate, out, self.manifest, self.root)['passed'])
+        value = self.read_primary(out, gate)
+        value['assets']['topology-model.js'] = 'a' * 64
+        self.save(out, 'results.json', value)
+        self.reject(gate, out)
+        del value['assets']['topology-model.js']
+        self.save(out, 'results.json', value)
+        self.reject(gate, out)
 
     def test_strict_decoder_controls(self):
         for raw in (b'{"x":1,"x":2}', b'{"x":NaN}', b'{"x":Infinity}', b'{"x":1e999}', b'\xff', b'\xef\xbb\xbf{}', b'{"x":"\\ud800"}', b'[' * 100 + b'0' + b']' * 100,

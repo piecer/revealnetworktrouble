@@ -45,6 +45,43 @@ func bodyAdmissionErrorCode(t *testing.T, recorder *httptest.ResponseRecorder) s
 	return response.Error.Code
 }
 
+func TestStreamedBodyLimitsAcrossRoutes(t *testing.T) {
+	s, err := newServer(diagnostic.NewRunner(successChecker{}), slog.New(slog.NewTextHandler(io.Discard, nil)), "test",
+		ServerConfig{Mode: ModeTrustedLocal, MaxConcurrentBodyDecodes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newNetHTTPAdapter(s)
+	for _, route := range []struct {
+		path  string
+		limit int
+	}{
+		{"/api/v1/reports", 1 << 20},
+		{"/api/v1/ip-context", 256},
+		{"/api/v1/tls-expiry", 8192},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			// Whitespace fills the stream without terminating the JSON decoder early.
+			for _, test := range []struct {
+				size int
+				key  apiErrorKey
+			}{{route.limit + 1, apiErrorRequestTooLarge}, {route.limit, apiErrorInvalidJSON}} {
+				req := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(strings.Repeat(" ", test.size)))
+				req.ContentLength = -1
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, req)
+				if w.Code != apiErrorDefinitionFor(test.key).Status || !bytes.Equal(w.Body.Bytes(), marshalAPIError(test.key)) || w.Header().Get("Retry-After") != "" {
+					t.Fatalf("size %d: status=%d headers=%v body=%s", test.size, w.Code, w.Header(), w.Body)
+				}
+				if len(s.bodyDecodes) != 0 {
+					t.Fatal("body slot retained after rejection")
+				}
+			}
+		})
+	}
+}
+
 func TestBodyDecodeAdmissionConfigurationDefaultsToReportLimitAndHasHardMaximum(t *testing.T) {
 	runner := diagnostic.NewRunner(successChecker{})
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -72,7 +109,9 @@ func TestBodyDecodeAdmissionConfigurationDefaultsToReportLimitAndHasHardMaximum(
 
 func TestSlowPartialBodyOccupiesSlotAndMalformedReleaseRecovers(t *testing.T) {
 	checker := &countingChecker{}
-	handler := bodyAdmissionHandler(t, checker, ServerConfig{MaxConcurrentReports: 1, MaxConcurrentBodyDecodes: 1})
+	handler := bodyAdmissionHandler(t, checker, ServerConfig{
+		MaxConcurrentReports: 1, MaxConcurrentBodyDecodes: 1, BusyRetryAfter: 7 * time.Second,
+	})
 	reader, writer := io.Pipe()
 	firstRequest := httptest.NewRequest(http.MethodPost, "/api/v1/reports", reader)
 	first := httptest.NewRecorder()
@@ -85,10 +124,22 @@ func TestSlowPartialBodyOccupiesSlotAndMalformedReleaseRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	busy := httptest.NewRecorder()
-	handler.ServeHTTP(busy, reportRequest(context.Background()))
-	if busy.Code != http.StatusServiceUnavailable || bodyAdmissionErrorCode(t, busy) != "body_decode_capacity_unavailable" || busy.Body.Len() > 256 {
-		t.Fatalf("busy status=%d bytes=%d body=%s", busy.Code, busy.Body.Len(), busy.Body.String())
+	for _, req := range []*http.Request{
+		reportRequest(context.Background()),
+		httptest.NewRequest(http.MethodPost, "/api/v1/ip-context", strings.NewReader(`{}`)),
+		httptest.NewRequest(http.MethodPost, "/api/v1/tls-expiry", strings.NewReader(`{}`)),
+	} {
+		t.Run(req.URL.Path, func(t *testing.T) {
+			req.Header.Set("Content-Type", "application/json")
+			busy := httptest.NewRecorder()
+			handler.ServeHTTP(busy, req)
+			if busy.Code != http.StatusServiceUnavailable || bodyAdmissionErrorCode(t, busy) != "body_decode_capacity_unavailable" || busy.Body.Len() > 256 {
+				t.Fatalf("busy status=%d bytes=%d body=%s", busy.Code, busy.Body.Len(), busy.Body.String())
+			}
+			if got := busy.Header().Values("Retry-After"); !reflect.DeepEqual(got, []string{"7"}) {
+				t.Fatalf("Retry-After=%q, want one value of 7", got)
+			}
+		})
 	}
 	if checker.callCount() != 0 {
 		t.Fatalf("checker called while body slot saturated: %d", checker.callCount())

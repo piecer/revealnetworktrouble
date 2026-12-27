@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"sort"
 	"time"
-	"unicode/utf8"
 )
 
 // GeoDetailSnapshot is supplemental text from one validated provider response.
@@ -66,14 +65,9 @@ func decodeGeoDetails(data []byte) GeoDetailSnapshot {
 }
 
 func validGeoDetailText(snapshot GeoDetailSnapshot) bool {
-	total := 0
-	for _, value := range []string{snapshot.City, snapshot.Region, snapshot.Country, snapshot.CountryCode, snapshot.Continent, snapshot.ContinentCode, snapshot.RegionCode, snapshot.Postal, snapshot.Timezone, snapshot.ISP, snapshot.NetworkDomain} {
-		if !utf8.ValidString(value) || len(value) > geoIPMaxStringBytes {
-			return false
-		}
-		total += len(value)
-	}
-	return total > 0 && total <= geoIPMaxBundleBytes
+	return validGeoIPStrings(1, snapshot.City, snapshot.Region, snapshot.Country, snapshot.CountryCode,
+		snapshot.Continent, snapshot.ContinentCode, snapshot.RegionCode, snapshot.Postal,
+		snapshot.Timezone, snapshot.ISP, snapshot.NetworkDomain)
 }
 
 const (

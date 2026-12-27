@@ -268,49 +268,59 @@ func (s *Server) checks(response responder, _ *http.Request) {
 	})
 }
 
-type reportDecodeFailure struct{ key apiErrorKey }
-
-func (s *Server) decodeReportRequest(response responder, request *http.Request) (diagnostic.Request, bool) {
-	if request.ContentLength > maxBodyBytes {
-		s.rejectReport(response, request, apiErrorRequestTooLarge, apiErrorMetadata{})
-		return diagnostic.Request{}, false
+// Release the shared slot before the caller handles a rejection or starts work.
+func decodeRequestBody[T any](s *Server, response responder, request *http.Request, limit int64, decode func(io.Reader) (T, apiErrorKey)) (T, apiErrorKey) {
+	var empty T
+	if request.ContentLength > limit {
+		return empty, apiErrorRequestTooLarge
 	}
 	select {
 	case s.bodyDecodes <- struct{}{}:
-	default:
-		s.rejectReport(response, request, apiErrorBodyDecodeCapacity, apiErrorMetadata{RetryAfter: s.busyRetryAfter})
-		return diagnostic.Request{}, false
-	}
-
-	var decoded diagnostic.Request
-	var failure *reportDecodeFailure
-	func() {
 		defer func() { <-s.bodyDecodes }()
-		response.limitRequestBody(request, maxBodyBytes)
-		decoder := json.NewDecoder(request.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&decoded); err != nil {
-			if isRequestTooLarge(err) {
-				failure = &reportDecodeFailure{key: apiErrorRequestTooLarge}
-				return
-			}
-			failure = &reportDecodeFailure{key: apiErrorInvalidJSON}
-			return
-		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
-			if isRequestTooLarge(err) {
-				failure = &reportDecodeFailure{key: apiErrorRequestTooLarge}
-				return
-			}
-			failure = &reportDecodeFailure{key: apiErrorInvalidJSON}
-		}
-	}()
-	if failure != nil {
-		s.rejectReport(response, request, failure.key, apiErrorMetadata{})
-		return diagnostic.Request{}, false
+	default:
+		return empty, apiErrorBodyDecodeCapacity
 	}
-	return decoded, true
+	response.limitRequestBody(request, limit)
+	return decode(request.Body)
+}
+
+func invalidBody(err error) apiErrorKey {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		return apiErrorRequestTooLarge
+	}
+	return apiErrorInvalidJSON
+}
+
+func readRequestBytes(reader io.Reader) ([]byte, apiErrorKey) {
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, invalidBody(err)
+	}
+	return body, ""
+}
+
+func decodeReportRequest(reader io.Reader) (diagnostic.Request, apiErrorKey) {
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	var decoded diagnostic.Request
+	if err := decoder.Decode(&decoded); err != nil {
+		return diagnostic.Request{}, invalidBody(err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return diagnostic.Request{}, invalidBody(err)
+	}
+	return decoded, ""
+}
+
+func observeCancellation(request *http.Request) bool {
+	if request.Context().Err() == nil {
+		return false
+	}
+	observation := observationFromRequest(request)
+	observation.status, observation.outcome = 499, TelemetryOutcomeCancel
+	return true
 }
 
 func (s *Server) createReport(response responder, request *http.Request) {
@@ -320,8 +330,9 @@ func (s *Server) createReport(response responder, request *http.Request) {
 		s.rejectReport(response, request, apiErrorInvalidRequest, apiErrorMetadata{})
 		return
 	}
-	decoded, ok := s.decodeReportRequest(response, request)
-	if !ok {
+	decoded, failure := decodeRequestBody(s, response, request, maxBodyBytes, decodeReportRequest)
+	if failure != "" {
+		s.rejectReport(response, request, failure, apiErrorMetadata{RetryAfter: s.busyRetryAfter})
 		return
 	}
 	if err := s.runner.Validate(decoded); err != nil {
@@ -410,11 +421,6 @@ func isFullResponseBudgetError(err error) bool {
 	return errors.Is(err, errFullResponseTooLarge) || errors.Is(err, errFullResponseStringLimit) ||
 		errors.Is(err, errFullResponseContainerLimit) || errors.Is(err, errFullResponseNodeLimit) ||
 		errors.Is(err, errFullResponseDepthLimit) || errors.Is(err, errFullResponseCycle)
-}
-
-func isRequestTooLarge(err error) bool {
-	var maxBytesErr *http.MaxBytesError
-	return errors.As(err, &maxBytesErr)
 }
 
 func (s *Server) options(response responder, _ *http.Request) { response.writeNoContent() }

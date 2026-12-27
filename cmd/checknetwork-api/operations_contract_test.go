@@ -586,6 +586,44 @@ func TestReleaseVerifierAndMakeTargetsAreStrict(t *testing.T) {
 	}
 }
 
+func copyReleaseFixtureSources(t *testing.T, repo string) []string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{
+		"VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh",
+		"scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py",
+	}
+	for _, name := range files {
+		mode := os.FileMode(0o644)
+		if strings.HasSuffix(name, ".sh") {
+			mode = 0o755
+		}
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(repositoryFile(t, name)), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return files
+}
+
+func commitReleaseFixture(t *testing.T, repo string, files ...string) string {
+	t.Helper()
+	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
+	for _, args := range [][]string{{"init", "-q"}, append([]string{"add", "--"}, files...), {"commit", "-qm", "fixture"}} {
+		command := exec.Command("git", args...)
+		command.Dir, command.Env = repo, gitEnv
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	head, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(head))
+}
+
 func TestReleaseVerifierRejectsMalformedVersionSHAAndDirtyTree(t *testing.T) {
 	temp := t.TempDir()
 	if err := os.Mkdir(filepath.Join(temp, "scripts"), 0o755); err != nil {
@@ -607,25 +645,7 @@ func TestReleaseVerifierRejectsMalformedVersionSHAAndDirtyTree(t *testing.T) {
 		output, runErr := command.CombinedOutput()
 		return string(output), runErr
 	}
-	git := func(args ...string) {
-		t.Helper()
-		command := exec.Command("git", args...)
-		command.Dir = temp
-		command.Env = append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-		if output, gitErr := command.CombinedOutput(); gitErr != nil {
-			t.Fatalf("git %v: %v\n%s", args, gitErr, output)
-		}
-	}
-	git("init", "-q")
-	git("add", "VERSION", "scripts/verify-release.sh")
-	git("commit", "-qm", "fixture")
-	headCommand := exec.Command("git", "rev-parse", "HEAD")
-	headCommand.Dir = temp
-	headBytes, err := headCommand.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := strings.TrimSpace(string(headBytes))
+	head := commitReleaseFixture(t, temp, "VERSION", "scripts/verify-release.sh")
 
 	if output, runErr := run("-bad"); runErr == nil || !strings.Contains(output, "40 lowercase hexadecimal") {
 		t.Fatalf("option-like SHA was not rejected safely: err=%v output=%s", runErr, output)
@@ -708,19 +728,7 @@ esac
 			t.Fatal(err)
 		}
 	}
-	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-	for _, args := range [][]string{{"init", "-q"}, {"add", ".gitignore", "scripts/verify-release.sh"}, {"commit", "-qm", "fixture"}} {
-		command := exec.Command("git", args...)
-		command.Dir, command.Env = repo, gitEnv
-		if output, gitErr := command.CombinedOutput(); gitErr != nil {
-			t.Fatalf("git %v: %v\n%s", args, gitErr, output)
-		}
-	}
-	headBytes, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := strings.TrimSpace(string(headBytes))
+	head := commitReleaseFixture(t, repo, ".gitignore", "scripts/verify-release.sh")
 	command := exec.Command("sh", "scripts/verify-release.sh", head)
 	command.Dir = repo
 	command.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"), "FAKE_REVISION="+head)
@@ -733,35 +741,8 @@ esac
 func TestReleaseVerifierRejectsStandaloneTarDespiteAmbientClaims(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
-	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		mode := os.FileMode(0o644)
-		if strings.HasSuffix(name, ".sh") {
-			mode = 0o755
-		}
-		if err := os.WriteFile(filepath.Join(repo, name), body, mode); err != nil {
-			t.Fatal(err)
-		}
-	}
-	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"}, {"commit", "-qm", "fixture"}} {
-		command := exec.Command("git", args...)
-		command.Dir, command.Env = repo, gitEnv
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, output)
-		}
-	}
-	headBytes, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := strings.TrimSpace(string(headBytes))
+	files := copyReleaseFixtureSources(t, repo)
+	head := commitReleaseFixture(t, repo, files...)
 	standaloneTar := filepath.Join(root, "standalone.tar")
 	tarCommand := exec.Command("tar", "-cf", standaloneTar, "VERSION")
 	tarCommand.Dir = repo
@@ -781,24 +762,9 @@ func TestReleaseVerifierRejectsMutatedGitArchiveBeforeDocker(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	fakeBin := filepath.Join(root, "fake-bin")
-	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	files := copyReleaseFixtureSources(t, repo)
 	if err := os.Mkdir(fakeBin, 0o755); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		mode := os.FileMode(0o644)
-		if strings.HasSuffix(name, ".sh") {
-			mode = 0o755
-		}
-		if err := os.WriteFile(filepath.Join(repo, name), body, mode); err != nil {
-			t.Fatal(err)
-		}
 	}
 	const originalMember = "ARCHIVE_MEMBER_ORIGINAL\n"
 	if err := os.WriteFile(filepath.Join(repo, "README.fixture"), []byte(originalMember), 0o644); err != nil {
@@ -809,19 +775,7 @@ func TestReleaseVerifierRejectsMutatedGitArchiveBeforeDocker(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fakeBin, "docker"), []byte(fakeDocker), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "VERSION", "README.fixture", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"}, {"commit", "-qm", "fixture"}} {
-		command := exec.Command("git", args...)
-		command.Dir, command.Env = repo, gitEnv
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, output)
-		}
-	}
-	headBytes, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := strings.TrimSpace(string(headBytes))
+	head := commitReleaseFixture(t, repo, append(files, "README.fixture")...)
 	archiveCommand := exec.Command("git", "-C", repo, "archive", head)
 	archiveBytes, err := archiveCommand.Output()
 	if err != nil {
@@ -865,24 +819,9 @@ func TestReleaseVerifierStandaloneUsesCanonicalTreeAndRejectsCheckoutMutation(t 
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	fakeBin := filepath.Join(root, "fake-bin")
-	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	files := copyReleaseFixtureSources(t, repo)
 	if err := os.Mkdir(fakeBin, 0o755); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		mode := os.FileMode(0o644)
-		if strings.HasSuffix(name, ".sh") {
-			mode = 0o755
-		}
-		if err := os.WriteFile(filepath.Join(repo, name), body, mode); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if err := os.WriteFile(filepath.Join(repo, "payload"), []byte("original\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -894,19 +833,7 @@ func TestReleaseVerifierStandaloneUsesCanonicalTreeAndRejectsCheckoutMutation(t 
 	if err := os.WriteFile(filepath.Join(repo, "scripts", "verify_api_archive.py"), []byte(releaseLifecycleFakeValidator()), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "VERSION", "payload", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"}, {"commit", "-qm", "fixture"}} {
-		command := exec.Command("git", args...)
-		command.Dir, command.Env = repo, gitEnv
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, output)
-		}
-	}
-	headBytes, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := strings.TrimSpace(string(headBytes))
+	head := commitReleaseFixture(t, repo, append(files, "payload")...)
 	logPath := filepath.Join(root, "docker.log")
 	run := func(outputPath string, mutate bool) (string, string, error) {
 		_ = os.Remove(logPath)
@@ -984,24 +911,9 @@ func TestReleaseVerifierPublicationMutationPreservesExistingOutput(t *testing.T)
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	fakeBin := filepath.Join(root, "fake-bin")
-	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	files := copyReleaseFixtureSources(t, repo)
 	if err := os.Mkdir(fakeBin, 0o755); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		mode := os.FileMode(0o644)
-		if strings.HasSuffix(name, ".sh") {
-			mode = 0o755
-		}
-		if err := os.WriteFile(filepath.Join(repo, name), body, mode); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if err := os.WriteFile(filepath.Join(repo, "payload"), []byte("original\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1051,19 +963,7 @@ exec "$REAL_MV" "$@"
 	if err != nil {
 		t.Fatal(err)
 	}
-	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "VERSION", "payload", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"}, {"commit", "-qm", "fixture"}} {
-		command := exec.Command("git", args...)
-		command.Dir, command.Env = repo, gitEnv
-		if output, gitErr := command.CombinedOutput(); gitErr != nil {
-			t.Fatalf("git %v: %v\n%s", args, gitErr, output)
-		}
-	}
-	headBytes, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := strings.TrimSpace(string(headBytes))
+	head := commitReleaseFixture(t, repo, append(files, "payload")...)
 
 	cases := []struct {
 		name          string
@@ -1147,24 +1047,9 @@ func newReleaseSignalFixture(t *testing.T) releaseSignalFixture {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	fakeBin := filepath.Join(root, "fake-bin")
-	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	files := copyReleaseFixtureSources(t, repo)
 	if err := os.Mkdir(fakeBin, 0o755); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		mode := os.FileMode(0o644)
-		if strings.HasSuffix(name, ".sh") {
-			mode = 0o755
-		}
-		if err := os.WriteFile(filepath.Join(repo, name), body, mode); err != nil {
-			t.Fatal(err)
-		}
 	}
 	fakeDocker := releaseLifecycleFakeDocker()
 	fakeCP := `#!/bin/sh
@@ -1219,18 +1104,7 @@ exec "$REAL_MV" "$@"
 	if err := os.WriteFile(filepath.Join(repo, "scripts", "verify_api_archive.py"), []byte(releaseLifecycleFakeValidator()), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"}, {"commit", "-qm", "fixture"}} {
-		command := exec.Command("git", args...)
-		command.Dir, command.Env = repo, gitEnv
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, output)
-		}
-	}
-	headBytes, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	head := commitReleaseFixture(t, repo, files...)
 	realCP, err := exec.LookPath("cp")
 	if err != nil {
 		t.Fatal(err)
@@ -1239,10 +1113,10 @@ exec "$REAL_MV" "$@"
 	if err != nil {
 		t.Fatal(err)
 	}
-	return releaseSignalFixture{root: root, repo: repo, fakeBin: fakeBin, head: strings.TrimSpace(string(headBytes)), realCP: realCP, realMV: realMV}
+	return releaseSignalFixture{root: root, repo: repo, fakeBin: fakeBin, head: head, realCP: realCP, realMV: realMV}
 }
 
-func (fixture releaseSignalFixture) run(t *testing.T, name, signal, point string, existing, hostile bool, extraEnv ...string) (string, error, string) {
+func (fixture releaseSignalFixture) run(t *testing.T, name, signal, point string, existing, hostile bool, extraEnv ...string) (string, string, error) {
 	t.Helper()
 	outputPath := filepath.Join(fixture.root, "published-"+name)
 	if existing {
@@ -1265,7 +1139,7 @@ func (fixture releaseSignalFixture) run(t *testing.T, name, signal, point string
 	)
 	command.Env = append(command.Env, extraEnv...)
 	output, err := command.CombinedOutput()
-	return string(output), err, outputPath
+	return string(output), outputPath, err
 }
 
 func assertFixedSignalExit(t *testing.T, err error, want int, output string) {
@@ -1300,7 +1174,7 @@ func TestReleaseVerifierSignalsRollbackPublicationTransaction(t *testing.T) {
 			for _, existing := range []bool{false, true} {
 				name := strings.ToLower(signal.name) + "-" + point + "-" + map[bool]string{false: "absent", true: "existing"}[existing]
 				t.Run(name, func(t *testing.T) {
-					output, runErr, outputPath := fixture.run(t, name, signal.name, point, existing, false)
+					output, outputPath, runErr := fixture.run(t, name, signal.name, point, existing, false)
 					assertFixedSignalExit(t, runErr, signal.code, output)
 					if strings.Contains(output, "release verified:") {
 						t.Fatalf("interrupted release printed success: %s", output)
@@ -1329,7 +1203,7 @@ func TestReleaseVerifierSignalDuringPublicationCopyCleansPreparedTransaction(t *
 	for _, existing := range []bool{false, true} {
 		name := map[bool]string{false: "absent", true: "existing"}[existing]
 		t.Run(name, func(t *testing.T) {
-			output, runErr, outputPath := fixture.run(t, "copy-"+name, "TERM", "copy", existing, false)
+			output, outputPath, runErr := fixture.run(t, "copy-"+name, "TERM", "copy", existing, false)
 			assertFixedSignalExit(t, runErr, 143, output)
 			if existing {
 				contents, err := os.ReadFile(outputPath)
@@ -1350,7 +1224,7 @@ func TestReleaseVerifierSignalDuringPublicationCopyCleansPreparedTransaction(t *
 
 func TestReleaseVerifierRollbackFailureIsFailClosedAndNonRecursive(t *testing.T) {
 	fixture := newReleaseSignalFixture(t)
-	output, runErr, outputPath := fixture.run(t, "hostile-restore", "TERM", "post-mv", true, true)
+	output, outputPath, runErr := fixture.run(t, "hostile-restore", "TERM", "post-mv", true, true)
 	assertFixedSignalExit(t, runErr, 143, output)
 	if !strings.Contains(output, "existing output could not be restored safely") {
 		t.Fatalf("restore failure was not reported: %s", output)
@@ -1384,7 +1258,7 @@ func TestReleaseVerifierRollbackFailureIsFailClosedAndNonRecursive(t *testing.T)
 
 func TestReleaseVerifierSuccessfulPublicationCommitsAndRemovesBackup(t *testing.T) {
 	fixture := newReleaseSignalFixture(t)
-	output, runErr, outputPath := fixture.run(t, "success", "TERM", "none", true, false)
+	output, outputPath, runErr := fixture.run(t, "success", "TERM", "none", true, false)
 	if runErr != nil {
 		t.Fatalf("successful publication failed: %v output=%s", runErr, output)
 	}
@@ -1414,7 +1288,7 @@ func TestReleaseVerifierCleanupBarrierRollsBackPublication(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newReleaseSignalFixture(t)
-			output, runErr, outputPath := fixture.run(t, "cleanup-"+test.name, "TERM", "none", true, false, test.env)
+			output, outputPath, runErr := fixture.run(t, "cleanup-"+test.name, "TERM", "none", true, false, test.env)
 			if runErr == nil || strings.Contains(output, "release verified:") {
 				t.Fatalf("cleanup ambiguity reported release success: err=%v output=%s", runErr, output)
 			}
@@ -1441,7 +1315,7 @@ func TestReleaseVerifierCleanupFailurePreservesOrdinaryAndSignalStatus(t *testin
 	}{{"HUP", 129}, {"INT", 130}, {"TERM", 143}} {
 		t.Run(strings.ToLower(signal.name), func(t *testing.T) {
 			fixture := newReleaseSignalFixture(t)
-			output, runErr, outputPath := fixture.run(t, "cleanup-signal-"+strings.ToLower(signal.name), signal.name, "post-mv", true, false, "FAKE_CLEANUP_REMOVE_FAILURE=container")
+			output, outputPath, runErr := fixture.run(t, "cleanup-signal-"+strings.ToLower(signal.name), signal.name, "post-mv", true, false, "FAKE_CLEANUP_REMOVE_FAILURE=container")
 			assertFixedSignalExit(t, runErr, signal.code, output)
 			if strings.Contains(output, "release verified:") || strings.Count(output, "release cleanup failed") != 1 {
 				t.Fatalf("signal cleanup failure output was unsafe or successful: %q", output)
@@ -1454,7 +1328,7 @@ func TestReleaseVerifierCleanupFailurePreservesOrdinaryAndSignalStatus(t *testin
 	}
 
 	fixture := newReleaseSignalFixture(t)
-	output, runErr, _ := fixture.run(t, "cleanup-ordinary", "TERM", "none", true, false,
+	output, _, runErr := fixture.run(t, "cleanup-ordinary", "TERM", "none", true, false,
 		"CHECKNETWORK_RELEASE_FAIL_AT=api_identity_smoke", "FAKE_CLEANUP_REMOVE_FAILURE=container")
 	exitError, ok := runErr.(*exec.ExitError)
 	if !ok || exitError.ExitCode() == 0 || strings.Contains(output, "release verified:") || strings.Count(output, "release cleanup failed") != 1 {
@@ -1466,24 +1340,9 @@ func TestReleaseVerifierBuildsTwiceDetectsMismatchAndCleans(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	fakeBin := filepath.Join(root, "fake-bin")
-	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	files := copyReleaseFixtureSources(t, repo)
 	if err := os.Mkdir(fakeBin, 0o755); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		mode := os.FileMode(0o644)
-		if strings.HasSuffix(name, ".sh") {
-			mode = 0o755
-		}
-		if err := os.WriteFile(filepath.Join(repo, name), body, mode); err != nil {
-			t.Fatal(err)
-		}
 	}
 	fakeGo := `#!/bin/sh
 set -eu
@@ -1503,21 +1362,7 @@ case "${FAKE_BINARY_MISMATCH:-}:$out" in true:*-2) printf two >"$out" ;; *) prin
 	if err := os.WriteFile(filepath.Join(repo, "scripts", "verify_api_archive.py"), []byte(releaseLifecycleFakeValidator()), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "VERSION", "scripts/verify-release.sh", "scripts/release-resource-ownership.sh", "scripts/verify_api_archive.py", "scripts/borrowed_base_identity.py"}, {"commit", "-qm", "fixture"}} {
-		command := exec.Command("git", args...)
-		command.Dir, command.Env = repo, gitEnv
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, output)
-		}
-	}
-	headCommand := exec.Command("git", "rev-parse", "HEAD")
-	headCommand.Dir = repo
-	headBytes, err := headCommand.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := strings.TrimSpace(string(headBytes))
+	head := commitReleaseFixture(t, repo, files...)
 	archivePath := filepath.Join(root, "source.tar")
 	archiveFile, err := os.Create(archivePath)
 	if err != nil {

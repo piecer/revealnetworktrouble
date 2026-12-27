@@ -219,7 +219,7 @@ raise SystemExit(int(os.environ.get("GRADLE_EXIT", "0")))
                 root = self.evidence / (stage + str(gradle_code))
                 env = dict(self.env, GRADLE_EXIT=str(gradle_code), CI_EVIDENCE_DIR=str(root))
                 fired = []
-                def archive(destination):
+                def archive(destination, *, stage=stage, fired=fired):
                     if destination.name == stage:
                         fired.append(stage)
                         raise OSError("synthetic archive storage failure")

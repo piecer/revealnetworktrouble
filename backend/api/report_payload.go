@@ -227,41 +227,26 @@ func (v *fullResponseValidator) validate(value reflect.Value, depth int, dynamic
 			}
 			return nil
 		})
-	case reflect.Slice:
-		if value.IsNil() {
+	case reflect.Slice, reflect.Array:
+		if value.Kind() == reflect.Slice && value.IsNil() {
 			return nil
-		}
-		if value.Len() > maxFullResponseContainerElements {
-			return errFullResponseContainerLimit
 		}
 		if err := v.addContainer(value.Len()); err != nil {
 			return err
 		}
-		if value.Len() == 0 {
-			return nil
-		}
-		identity := fullResponseIdentity{kind: value.Kind(), type_: typeOfValue, ptr: value.Pointer(), len: value.Len()}
-		return v.withActive(identity, func() error {
+		validateElements := func() error {
 			for index := 0; index < value.Len(); index++ {
 				if err := v.validate(value.Index(index), depth+1, dynamic); err != nil {
 					return err
 				}
 			}
 			return nil
-		})
-	case reflect.Array:
-		if value.Len() > maxFullResponseContainerElements {
-			return errFullResponseContainerLimit
 		}
-		if err := v.addContainer(value.Len()); err != nil {
-			return err
+		if value.Kind() == reflect.Array || value.Len() == 0 {
+			return validateElements()
 		}
-		for index := 0; index < value.Len(); index++ {
-			if err := v.validate(value.Index(index), depth+1, dynamic); err != nil {
-				return err
-			}
-		}
-		return nil
+		identity := fullResponseIdentity{kind: value.Kind(), type_: typeOfValue, ptr: value.Pointer(), len: value.Len()}
+		return v.withActive(identity, validateElements)
 	default:
 		return errFullResponseUnsupported
 	}

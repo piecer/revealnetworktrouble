@@ -12,7 +12,6 @@ import com.checknetwork.app.core.GeoDetails;
 import com.checknetwork.app.core.GeoDetailsTest;
 import com.checknetwork.app.core.Report;
 import com.checknetwork.app.core.ReportParser;
-import com.checknetwork.app.core.ReportRequest;
 import com.checknetwork.app.state.RequestCoordinator;
 import java.util.ArrayList;
 import java.util.List;

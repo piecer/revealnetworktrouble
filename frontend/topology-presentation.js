@@ -15,7 +15,7 @@ function addressBits(address) {
   const halves = text.split('::'), left = halves[0] ? halves[0].split(':') : [], right = halves[1] ? halves[1].split(':') : [];
   const words = halves.length === 2 ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
   const value = words.reduce((n, p) => (n << 16n) | BigInt(`0x${p}`), 0n);
-  return value >> 32n === 65535n ? { width: 32, value: value & 0xffffffffn } : { width: 128, value };
+  return value >> 32n === 65535n ? { width: 32, value: value & 0xffffffffn } : { text, width: 128, value };
 }
 
 function networks(cidrs) {
@@ -37,8 +37,7 @@ const NONPUBLIC_NETWORKS = networks([
 function inNetworks(bits, ranges) {
   return ranges.some(n => n.width === bits.width && bits.value >> n.shift === n.value >> n.shift);
 }
-function addressClass(address) {
-  const bits = addressBits(address);
+function addressClass(bits) {
   if (!bits) return 'other';
   if (inNetworks(bits, PRIVATE_NETWORKS)) return 'private';
   if (inNetworks(bits, NONPUBLIC_NETWORKS)) return 'other';
@@ -47,10 +46,10 @@ function addressClass(address) {
 
 // The shared public-IP policy has no state/model imports (avoid consumer cycles).
 export function canonicalPublicIP(address) {
-  if (addressClass(address) !== 'public') return null;
   const bits = addressBits(address);
+  if (addressClass(bits) !== 'public') return null;
   if (bits.width === 32) return [24n, 16n, 8n, 0n].map(shift => Number((bits.value >> shift) & 255n)).join('.');
-  return new URL(`http://[${address}]/`).hostname.slice(1, -1);
+  return bits.text;
 }
 
 function annotateASN(topology, retained, keptRoutes, keptPairs) {
@@ -58,7 +57,7 @@ function annotateASN(topology, retained, keptRoutes, keptPairs) {
   const copies = new Map(retained.map(n => [n.id, { ...n }]));
   const evidencePairs = new Set(topology.links.filter(l => l.observations > 0 && ['healthy', 'degraded'].includes(l.status)).map(l => `${l.from}\0${l.to}`));
   const stats = { total: 0, displayed: 0, omitted: 0 };
-  const classes = new Map(topology.nodes.map(n => [n.id, addressClass(n.address)]));
+  const classes = new Map(topology.nodes.map(n => [n.id, addressClass(addressBits(n.address))]));
   const privateHop = n => n?.kind === 'ip' && classes.get(n.id) === 'private' && ['healthy', 'degraded'].includes(n.status);
   const endpoint = n => n?.kind === 'ip' && n.public_ip === true && classes.get(n.id) === 'public' &&
     ['healthy', 'degraded'].includes(n.status) && Number.isInteger(n.asn?.number) && n.asn.number > 0 && n.asn.number <= 4294967295;

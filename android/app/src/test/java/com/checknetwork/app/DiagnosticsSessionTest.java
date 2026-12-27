@@ -2,7 +2,6 @@ package com.checknetwork.app;
 
 import static org.junit.Assert.*;
 import com.checknetwork.app.core.*;
-import com.checknetwork.app.network.TransportException;
 import com.checknetwork.app.state.*;
 import java.util.*;
 import org.junit.Test;

@@ -37,16 +37,14 @@ public final class TransportException extends Exception {
     }
 
     public static TransportException of(Kind kind) {
-        if (kind == Kind.API) throw new IllegalArgumentException("API failures require a structured ApiError");
-        if (kind == Kind.UNSUPPORTED_CAPABILITY)
-            throw new IllegalArgumentException("Capability failures require a structured reason");
         String message = switch (kind) {
             case NETWORK -> "The report request failed due to a network error.";
             case TIMEOUT -> "The report request exceeded its deadline.";
             case CANCELLED -> "The report request was cancelled.";
             case RESPONSE_TOO_LARGE -> "The report response exceeded the byte limit.";
             case INVALID_RESPONSE -> "The server returned an invalid response.";
-            case API, UNSUPPORTED_CAPABILITY -> throw new AssertionError();
+            case API -> throw new IllegalArgumentException("API failures require a structured ApiError");
+            case UNSUPPORTED_CAPABILITY -> throw new IllegalArgumentException("Capability failures require a structured reason");
         };
         return new TransportException(kind, message);
     }

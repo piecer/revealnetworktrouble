@@ -188,8 +188,7 @@ async function main() {
       // A log/FD failure after spawn must not release the original child guard.
       if (state.child && !state.closed) { forward(state); await closed; }
       if (fd !== null) {
-        const closing = fd; fd = null;
-        try { fs.closeSync(closing); } catch (error) { state.failure ||= error; }
+        try { fs.closeSync(fd); } catch (error) { state.failure ||= error; }
       }
       active = null;
     }
