@@ -545,9 +545,6 @@ class TopologyRenderCoordinator {
       this.ownsRequest(session.ownerId, session.inputSignature, session.generation, session.abortController.signal) === true;
     this.current = null;
     session.abortController.abort(reason);
-    if (session.scheduled !== null && session.scheduled !== undefined) {
-      try { this.cancelScheduled(session.scheduled); } catch { /* cleanup must continue */ }
-    }
     this.#runCleanups(session);
     if (ROOT_OWNERS.get(session.root) === session.token) {
       session.root.replaceChildren();
@@ -914,9 +911,6 @@ class TopologyRenderCoordinator {
   #fail(session, error) {
     if (!this.#active(session)) return;
     session.abortController.abort('error');
-    if (session.scheduled !== null && session.scheduled !== undefined) {
-      try { this.cancelScheduled(session.scheduled); } catch { /* cleanup must continue */ }
-    }
     this.#runCleanups(session);
     if (ROOT_OWNERS.get(session.root) === session.token) {
       session.root.replaceChildren();
@@ -928,6 +922,9 @@ class TopologyRenderCoordinator {
   }
 
   #runCleanups(session) {
+    if (session.scheduled !== null && session.scheduled !== undefined) {
+      try { this.cancelScheduled(session.scheduled); } catch { /* cleanup must continue */ }
+    }
     const cleanups = session.cleanups.splice(0).reverse();
     for (const cleanup of cleanups) {
       try { cleanup(); } catch { /* cleanup is best effort */ }

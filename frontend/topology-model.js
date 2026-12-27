@@ -1,4 +1,5 @@
 'use strict';
+import { canonicalIP } from './common-prefix.js';
 import { presentTopology, canonicalPublicIP } from './topology-presentation.js';
 
 import { normalizeCompactTopology, normalizeGeoDetails } from './state.js';
@@ -89,88 +90,6 @@ function worstStatus(left, right) {
   const normalized = right === 'unreachable' ? 'failure' : (Object.hasOwn(STATUS_RANK, right) ? right : 'unknown');
   if (!left || STATUS_RANK[normalized] > STATUS_RANK[left]) return normalized;
   return left;
-}
-
-function parseIPv4(value) {
-  const parts = value.split('.');
-  if (parts.length !== 4) return null;
-  const bytes = [];
-  for (const part of parts) {
-    if (!/^(0|[1-9]\d{0,2})$/.test(part)) return null;
-    const byte = Number(part);
-    if (byte > 255) return null;
-    bytes.push(byte);
-  }
-  return { text: bytes.join('.'), bytes };
-}
-
-function parseIPv6(value) {
-  let address = value;
-  let zone = '';
-  const zoneAt = address.indexOf('%');
-  if (zoneAt >= 0) {
-    zone = address.slice(zoneAt + 1);
-    address = address.slice(0, zoneAt);
-    if (!zone) return null;
-  }
-  if (!address.includes(':') || address.match(/::/g)?.length > 1) return null;
-  let halves = address.split('::');
-  if (halves.length > 2) return null;
-  const parseHalf = (half, allowIPv4) => {
-    if (half === '') return [];
-    const raw = half.split(':');
-    const words = [];
-    for (let index = 0; index < raw.length; index++) {
-      const part = raw[index];
-      if (part.includes('.')) {
-        if (!allowIPv4 || index !== raw.length - 1) return null;
-        const ipv4 = parseIPv4(part);
-        if (!ipv4) return null;
-        words.push((ipv4.bytes[0] << 8) | ipv4.bytes[1], (ipv4.bytes[2] << 8) | ipv4.bytes[3]);
-      } else {
-        if (!/^[0-9a-fA-F]{1,4}$/.test(part)) return null;
-        words.push(Number.parseInt(part, 16));
-      }
-    }
-    return words;
-  };
-  const left = parseHalf(halves[0], halves.length === 1);
-  const right = halves.length === 2 ? parseHalf(halves[1], true) : [];
-  if (!left || !right) return null;
-  let words;
-  if (halves.length === 2) {
-    const missing = 8 - left.length - right.length;
-    if (missing < 1) return null;
-    words = [...left, ...Array(missing).fill(0), ...right];
-  } else {
-    if (left.length !== 8) return null;
-    words = left;
-  }
-  if (words.length !== 8) return null;
-  if (words.slice(0, 5).every(word => word === 0) && words[5] === 0xffff) {
-    return parseIPv4(`${words[6] >> 8}.${words[6] & 255}.${words[7] >> 8}.${words[7] & 255}`)?.text ?? null;
-  }
-  let bestStart = -1;
-  let bestLength = 0;
-  for (let start = 0; start < words.length;) {
-    if (words[start] !== 0) { start++; continue; }
-    let end = start;
-    while (end < words.length && words[end] === 0) end++;
-    if (end - start > bestLength && end - start >= 2) [bestStart, bestLength] = [start, end - start];
-    start = end;
-  }
-  let text;
-  if (bestStart < 0) text = words.map(word => word.toString(16)).join(':');
-  else {
-    const before = words.slice(0, bestStart).map(word => word.toString(16)).join(':');
-    const after = words.slice(bestStart + bestLength).map(word => word.toString(16)).join(':');
-    text = `${before}::${after}`;
-  }
-  return text + (zone ? `%${zone}` : '');
-}
-
-function canonicalIP(value) {
-  return parseIPv4(value)?.text ?? parseIPv6(value);
 }
 
 function legacyNodeKey(node, resultIndex, attempt, occurrence, nodeIndex) {

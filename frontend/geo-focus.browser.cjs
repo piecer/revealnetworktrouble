@@ -99,9 +99,9 @@ async function syntheticRendererProbe(page) {
   const edge = {from:'probe-a', to:'probe-b'};
   const routes = [{result_index:0, attempt:1, address:'synthetic renderer probe', node_ids:['probe-a', 'probe-b']}];
   const inputBytes = JSON.stringify({markers, nodes, edge, routes});
-  const pending = new Map(), selected = [];let sequence = 0, dispose = () => {}, controller, result, lateSelections = 0;
+  const pending = new Map(), selected = [];let sequence = 0, dispose = () => {}, controller, result, lateSelections;
   const context = canvas.getContext('2d'), setTransform = context.setTransform;let paintCount = 0, retirementPoint;
-  let positiveRetirementHit = null, positiveRetirementHitCount = 0, connectedAtRetirement = false;
+  let positiveRetirementHit, positiveRetirementHitCount, connectedAtRetirement;
   context.setTransform = function(...args) { check(++paintCount <= 9, 'bounded actual paints');return setTransform.apply(this, args); };
   const scheduler = {schedule:callback => { const id = ++sequence;pending.set(id, callback);return id; }, cancel:id => pending.delete(id)};
   const flush = () => { for (let round = 0; pending.size; round++) {

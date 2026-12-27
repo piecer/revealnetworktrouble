@@ -21,6 +21,8 @@ public final class TransportExceptionTest {
         assertThrows(IllegalArgumentException.class,
                 () -> TransportException.of(TransportException.Kind.UNSUPPORTED_CAPABILITY));
         assertThrows(IllegalArgumentException.class,
+                () -> TransportException.of(TransportException.Kind.API));
+        assertThrows(IllegalArgumentException.class,
                 () -> new TransportException(TransportException.Kind.UNSUPPORTED_CAPABILITY, "unsafe"));
         assertThrows(IllegalArgumentException.class,
                 () -> new TransportException(TransportException.Kind.API, "unsafe"));

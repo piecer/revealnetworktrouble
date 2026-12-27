@@ -746,15 +746,19 @@ func jsonHexQuad(data []byte, start int) (uint16, bool) {
 }
 
 func validProviderStrings(payload geoIPPayload, organization string) bool {
-	stringsToCheck := []string{payload.Message, payload.City, payload.Region, payload.Country, payload.CountryCode, payload.Connection.Org, payload.Connection.ISP, organization}
+	return validGeoIPStrings(0, payload.Message, payload.City, payload.Region, payload.Country,
+		payload.CountryCode, payload.Connection.Org, payload.Connection.ISP, organization)
+}
+
+func validGeoIPStrings(minBytes int, values ...string) bool {
 	total := 0
-	for _, value := range stringsToCheck {
-		if !utf8.ValidString(value) || len(value) > geoIPMaxStringBytes {
+	for _, value := range values {
+		if len(value) > geoIPMaxStringBytes || !utf8.ValidString(value) {
 			return false
 		}
 		total += len(value)
 	}
-	return total <= geoIPMaxBundleBytes
+	return total >= minBytes && total <= geoIPMaxBundleBytes
 }
 
 func validIPMetadata(metadata IPMetadata) bool {
@@ -777,14 +781,7 @@ func validIPMetadata(metadata IPMetadata) bool {
 	if metadata.ASN != nil {
 		values = append(values, metadata.ASN.Organization)
 	}
-	total := 0
-	for _, value := range values {
-		if !utf8.ValidString(value) || len(value) > geoIPMaxStringBytes {
-			return false
-		}
-		total += len(value)
-	}
-	return total <= geoIPMaxBundleBytes
+	return validGeoIPStrings(0, values...)
 }
 
 func cloneIPMetadata(metadata IPMetadata) IPMetadata {

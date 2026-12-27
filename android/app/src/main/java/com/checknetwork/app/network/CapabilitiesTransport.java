@@ -1,21 +1,10 @@
 package com.checknetwork.app.network;
 
-import com.checknetwork.app.core.ApiError;
 import com.checknetwork.app.core.CheckCapabilities;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
 import java.util.Objects;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -23,9 +12,9 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Bounded synchronous checks discovery transport. Calls are one-shot and externally cancellable. */
 public final class CapabilitiesTransport {
     public static final int DEADLINE_MILLIS = 10_000;
-    public static final int MAX_ERROR_BODY_BYTES = 64 * 1024;
-    private static final ScheduledExecutorService DEFAULT_SCHEDULER =
-            Executors.newSingleThreadScheduledExecutor(new DaemonFactory());
+    public static final int MAX_ERROR_BODY_BYTES = TransportResponseReader.MAX_ERROR_BODY_BYTES;
+    private static final ReportTransport.Scheduler DEFAULT_SCHEDULER =
+            TransportDeadlines.scheduler("capabilities-transport-deadline");
 
     private final ApiConnectionConfig config;
     private final ReportTransport.ConnectionFactory connections;
@@ -34,26 +23,12 @@ public final class CapabilitiesTransport {
     private final OperationDeadline operationDeadline;
 
     public CapabilitiesTransport(ApiConnectionConfig config) {
-        this(config, url -> (HttpURLConnection) url.openConnection(),
-                new ReportTransport.Clock() {
-                    @Override public long nanoTime() { return System.nanoTime(); }
-                    @Override public java.time.Instant now() { return java.time.Instant.now(); }
-                },
-                (task, delay) -> {
-                    java.util.concurrent.ScheduledFuture<?> future =
-                            DEFAULT_SCHEDULER.schedule(task, delay, TimeUnit.MILLISECONDS);
-                    return () -> future.cancel(false);
-                });
+        this(config, url -> (HttpURLConnection) url.openConnection(), TransportDeadlines.SYSTEM_CLOCK, DEFAULT_SCHEDULER);
     }
 
     public CapabilitiesTransport(ApiConnectionConfig config, ReportTransport.Clock clock,
             OperationDeadline operationDeadline) {
-        this(config, url -> (HttpURLConnection) url.openConnection(), clock,
-                (task, delay) -> {
-                    java.util.concurrent.ScheduledFuture<?> future =
-                            DEFAULT_SCHEDULER.schedule(task, delay, TimeUnit.MILLISECONDS);
-                    return () -> future.cancel(false);
-                }, operationDeadline);
+        this(config, url -> (HttpURLConnection) url.openConnection(), clock, DEFAULT_SCHEDULER, operationDeadline);
     }
 
     public CapabilitiesTransport(ApiConnectionConfig config, ReportTransport.ConnectionFactory connections,
@@ -94,7 +69,7 @@ public final class CapabilitiesTransport {
         public void cancel() { stop(Terminal.CANCELLED); }
 
         public CheckCapabilities execute() throws TransportException {
-            if (!started.compareAndSet(false, true)) throw failure(TransportException.Kind.INVALID_RESPONSE);
+            if (!started.compareAndSet(false, true)) throw TransportException.of(TransportException.Kind.INVALID_RESPONSE);
             throwIfTerminal();
             long startedNanos = clock.nanoTime();
             ReportTransport.Scheduled deadline = null;
@@ -111,35 +86,22 @@ public final class CapabilitiesTransport {
                 remainingDeadlineOrThrow(startedNanos);
                 int status = opened.getResponseCode();
                 throwIfStoppedOrExpired(startedNanos);
-                if (status < 200 || status >= 300) {
-                    String body = readErrorBody(opened, startedNanos);
-                    remainingDeadlineOrThrow(startedNanos);
-                    String retryAfter = RetryAfterHeaderExtractor.extract(opened);
-                    remainingDeadlineOrThrow(startedNanos);
-                    java.time.Instant now = clock.now();
-                    remainingDeadlineOrThrow(startedNanos);
-                    ApiError error = ApiError.parse(status, body, retryAfter, now);
-                    remainingDeadlineOrThrow(startedNanos);
-                    throw new TransportException(error);
-                }
-                byte[] bytes = readSuccessBody(opened, startedNanos);
-                remainingDeadlineOrThrow(startedNanos);
-                String json = decodeUtf8(bytes);
-                remainingDeadlineOrThrow(startedNanos);
+                String json = TransportResponseReader.read(opened, status, CheckCapabilities.MAX_JSON_BYTES,
+                        clock, () -> remainingDeadlineOrThrow(startedNanos));
                 final CheckCapabilities capabilities;
                 try { capabilities = CheckCapabilities.parse(json); }
-                catch (RuntimeException malformed) { throw failure(TransportException.Kind.INVALID_RESPONSE); }
+                catch (RuntimeException malformed) { throw TransportException.of(TransportException.Kind.INVALID_RESPONSE); }
                 throwIfStoppedOrExpired(startedNanos);
                 if (!terminal.compareAndSet(Terminal.ACTIVE, Terminal.SUCCESS)) throwIfTerminal();
                 return capabilities;
             } catch (TransportException expected) {
                 throw winnerOr(expected, startedNanos);
             } catch (SocketTimeoutException timeout) {
-                throw winnerOr(failure(TransportException.Kind.TIMEOUT), startedNanos);
+                throw winnerOr(TransportException.of(TransportException.Kind.TIMEOUT), startedNanos);
             } catch (IOException network) {
-                throw winnerOr(failure(TransportException.Kind.NETWORK), startedNanos);
+                throw winnerOr(TransportException.of(TransportException.Kind.NETWORK), startedNanos);
             } finally {
-                safeCancel(deadline);
+                TransportDeadlines.cancel(deadline);
                 disconnectOnce();
             }
         }
@@ -152,70 +114,6 @@ public final class CapabilitiesTransport {
             opened.setDoOutput(false);
             opened.setRequestProperty("Accept", "application/json");
             config.authorizationHeader().ifPresent(value -> opened.setRequestProperty("Authorization", value));
-        }
-
-        private byte[] readSuccessBody(HttpURLConnection opened, long start)
-                throws IOException, TransportException {
-            remainingDeadlineOrThrow(start);
-            long length = opened.getContentLengthLong();
-            remainingDeadlineOrThrow(start);
-            if (length > CheckCapabilities.MAX_JSON_BYTES)
-                throw failure(TransportException.Kind.RESPONSE_TOO_LARGE);
-            remainingDeadlineOrThrow(start);
-            InputStream input = opened.getInputStream();
-            remainingDeadlineOrThrow(start);
-            byte[] bytes = readBounded(input, CheckCapabilities.MAX_JSON_BYTES, true, start);
-            remainingDeadlineOrThrow(start);
-            closeInput(input);
-            remainingDeadlineOrThrow(start);
-            return bytes;
-        }
-
-        private String readErrorBody(HttpURLConnection opened, long start) throws TransportException {
-            try {
-                remainingDeadlineOrThrow(start);
-                long length = opened.getContentLengthLong();
-                remainingDeadlineOrThrow(start);
-                if (length > MAX_ERROR_BODY_BYTES) return "";
-                remainingDeadlineOrThrow(start);
-                InputStream input = opened.getErrorStream();
-                remainingDeadlineOrThrow(start);
-                if (input == null) return "";
-                byte[] bytes = readBounded(input, MAX_ERROR_BODY_BYTES, false, start);
-                remainingDeadlineOrThrow(start);
-                closeInput(input);
-                remainingDeadlineOrThrow(start);
-                if (bytes == null) return "";
-                String body = decodeUtf8OrEmpty(bytes);
-                remainingDeadlineOrThrow(start);
-                return body;
-            } catch (TransportException stopped) {
-                throw stopped;
-            } catch (IOException | RuntimeException unavailable) {
-                return "";
-            }
-        }
-
-        private byte[] readBounded(InputStream input, int limit, boolean rejectOverflow, long start)
-                throws IOException, TransportException {
-            ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(limit, 16 * 1024));
-            byte[] buffer = new byte[16 * 1024];
-            int total = 0;
-            while (true) {
-                throwIfStoppedOrExpired(start);
-                int count = input.read(buffer, 0, Math.min(buffer.length, limit - total + 1));
-                throwIfStoppedOrExpired(start);
-                if (count < 0) break;
-                if (count == 0) continue;
-                total = Math.addExact(total, count);
-                if (total > limit) {
-                    if (rejectOverflow) throw failure(TransportException.Kind.RESPONSE_TOO_LARGE);
-                    return null;
-                }
-                output.write(buffer, 0, count);
-            }
-            throwIfStoppedOrExpired(start);
-            return output.toByteArray();
         }
 
         private long remainingDeadlineOrThrow(long start) throws TransportException {
@@ -238,16 +136,16 @@ public final class CapabilitiesTransport {
 
         private void throwIfTerminal() throws TransportException {
             Terminal state = terminal.get();
-            if (state == Terminal.TIMEOUT) throw failure(TransportException.Kind.TIMEOUT);
-            if (state == Terminal.CANCELLED) throw failure(TransportException.Kind.CANCELLED);
+            if (state == Terminal.TIMEOUT) throw TransportException.of(TransportException.Kind.TIMEOUT);
+            if (state == Terminal.CANCELLED) throw TransportException.of(TransportException.Kind.CANCELLED);
         }
 
         private TransportException winnerOr(TransportException fallback, long start) {
             if (remainingDeadlineMillis(start) == 0L
                     && terminal.compareAndSet(Terminal.ACTIVE, Terminal.TIMEOUT)) disconnectOnce();
             Terminal state = terminal.get();
-            if (state == Terminal.CANCELLED) return failure(TransportException.Kind.CANCELLED);
-            if (state == Terminal.TIMEOUT) return failure(TransportException.Kind.TIMEOUT);
+            if (state == Terminal.CANCELLED) return TransportException.of(TransportException.Kind.CANCELLED);
+            if (state == Terminal.TIMEOUT) return TransportException.of(TransportException.Kind.TIMEOUT);
             return fallback;
         }
 
@@ -260,44 +158,6 @@ public final class CapabilitiesTransport {
             if (current == null || !disconnected.compareAndSet(false, true)) return;
             try { current.disconnect(); }
             catch (RuntimeException ignored) { }
-        }
-    }
-
-    private static String decodeUtf8(byte[] bytes) throws TransportException {
-        try {
-            return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-        } catch (CharacterCodingException invalid) {
-            throw failure(TransportException.Kind.INVALID_RESPONSE);
-        }
-    }
-
-    private static String decodeUtf8OrEmpty(byte[] bytes) {
-        try { return decodeUtf8(bytes); }
-        catch (TransportException invalid) { return ""; }
-    }
-
-    private static void closeInput(InputStream input) {
-        if (input == null) return;
-        try { input.close(); }
-        catch (IOException | RuntimeException ignored) { }
-    }
-
-    private static void safeCancel(ReportTransport.Scheduled deadline) {
-        if (deadline == null) return;
-        try { deadline.cancel(); }
-        catch (RuntimeException ignored) { }
-    }
-
-    private static TransportException failure(TransportException.Kind kind) {
-        return TransportException.of(kind);
-    }
-
-    private static final class DaemonFactory implements ThreadFactory {
-        @Override public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, "capabilities-transport-deadline");
-            thread.setDaemon(true);
-            return thread;
         }
     }
 }

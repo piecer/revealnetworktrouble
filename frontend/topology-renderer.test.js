@@ -422,7 +422,6 @@ test('drawTopologyCanvas supports bounded 2d/3d edge labels and rejects visual l
     links: [], routes: []
   };
   const inset = 4;
-  const labelHeight = 14;
 
   for (const width of [800, 400, 375, 320, 100]) {
     const states = [

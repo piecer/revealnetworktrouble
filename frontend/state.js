@@ -1500,7 +1500,7 @@ function normalizeTraceAttempt(value, path) {
   return normalized;
 }
 
-function normalizeDetails(value, path) {
+function normalizeDetails(value, path, depth = 0) {
   const source = object(value, path);
   const keys = Object.keys(source);
   if (keys.length > SCHEMA_LIMITS.detailKeys) throw schemaError(path, 'too many keys');
@@ -1509,8 +1509,8 @@ function normalizeDetails(value, path) {
     if (key === '__proto__' || key === 'prototype' || key === 'constructor') continue;
     if (key.length > 128) throw schemaError(path, 'key too long');
     if (key === 'topology') result[key] = normalizeTopology(source[key], `${path}.topology`);
-    else if (key === 'attempts') result[key] = array(source[key], `${path}.attempts`, 10).map((entry, index) => normalizeTraceAttempt(entry, `${path}.attempts[${index}]`));
-    else result[key] = normalizeJSON(source[key], `${path}.${key}`, 1);
+    else if (depth === 0 && key === 'attempts') result[key] = array(source[key], `${path}.attempts`, 10).map((entry, index) => normalizeTraceAttempt(entry, `${path}.attempts[${index}]`));
+    else result[key] = normalizeJSON(source[key], `${path}.${key}`, depth + 1);
   }
   return result;
 }
@@ -1534,22 +1534,13 @@ function validateResultAttemptReference(result, attempt, path) {
   }
 }
 
-function normalizeJSON(value, path, depth = 0) {
+function normalizeJSON(value, path, depth) {
   if (depth > SCHEMA_LIMITS.detailDepth) throw schemaError(path, 'nested too deeply');
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'string') return text(value, path, { required: false });
   if (typeof value === 'number') return finite(value, path, -Number.MAX_VALUE);
   if (Array.isArray(value)) return array(value, path, SCHEMA_LIMITS.detailArray).map((entry, index) => normalizeJSON(entry, `${path}[${index}]`, depth + 1));
-  const source = object(value, path);
-  const keys = Object.keys(source);
-  if (keys.length > SCHEMA_LIMITS.detailKeys) throw schemaError(path, 'too many keys');
-  const result = {};
-  for (const key of keys) {
-    if (key === '__proto__' || key === 'prototype' || key === 'constructor') continue;
-    if (key.length > 128) throw schemaError(path, 'key too long');
-    result[key] = key === 'topology' ? normalizeTopology(source[key], `${path}.topology`) : normalizeJSON(source[key], `${path}.${key}`, depth + 1);
-  }
-  return result;
+  return normalizeDetails(value, path, depth);
 }
 
 function normalizeExactResultDetails(source, path, required, optional = {}) {

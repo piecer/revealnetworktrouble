@@ -8,7 +8,7 @@
     <string name="auth_enabled">Use bearer authentication</string><string name="bearer_label">Bearer credential</string><string name="bearer_hint">Credential kept in memory only</string>
     <string name="targets_label">Check targets</string><string name="add_target">Add check target</string>
     <string name="timeout_label">Timeout in milliseconds</string><string name="timeout_hint">100 to 30000</string>
-    <string name="run">Start diagnostics</string><string name="running">Diagnostics running</string><string name="cancel">Cancel</string><string name="retry">Retry</string>
+    <string name="run">Start diagnostics</string><string name="cancel">Cancel</string><string name="retry">Retry</string>
     <string name="share">Share human summary</string><string name="share_subject">CheckNetwork diagnostic summary</string><string name="share_chooser">Share diagnostic summary</string>
     <string name="share_raw">Share raw JSON</string><string name="raw_share_chooser">Share raw diagnostic JSON</string>
     <string name="raw_share_warning_title">Share potentially sensitive raw JSON?</string>
@@ -30,7 +30,7 @@
     <string name="error_render_report">The report could not be displayed safely. Retry to rebuild it.</string>
     <string name="address_label">Address</string><string name="expected_status_label">Expected HTTP status</string><string name="expected_status_hint">100 to 599</string>
     <string name="attempts_label">Traceroute attempts</string><string name="attempts_hint">1 to 10</string><string name="remove_target_with_address">Remove target %1$d, %2$s, %3$s</string><string name="remove_target_without_address">Remove target %1$d, %2$s</string><string name="remove_symbol">Remove target</string>
-    <string name="error_api_base">Enter an allowed API origin. Release builds require HTTPS.</string><string name="error_timeout">Timeout must be 100 to 30000 ms.</string><string name="error_target">Check target %1$d: %2$s</string>
+    <string name="error_api_base">Enter an allowed API origin. Release builds require HTTPS.</string><string name="error_timeout">Timeout must be 100 to 30000 ms.</string>
     <string name="error_network">Could not reach the API. Check the address and network.</string><string name="error_timeout_request">The diagnostics request timed out.</string><string name="error_response_large">The report was too large to display safely.</string><string name="error_invalid_response">The server returned an invalid report.</string>
     <string name="error_capability_check_kind">This server does not support one or more selected check types.</string>
     <string name="error_capability_target_count">This server supports fewer check targets. Remove targets and try again.</string>
@@ -55,9 +55,7 @@
     <string name="api_error_unauthorized">Authentication was rejected. Check the bearer credential.</string>
     <string name="api_error_write_capacity_unavailable">The server cannot send the diagnostic response right now.</string>
     <string name="api_error_invalid_server_response">The server returned an invalid error response.</string>
-    <string name="error_401">Authentication was rejected. Check the bearer credential.</string><string name="error_422">The targets or options were rejected. Review the highlighted inputs.</string><string name="error_429">Too many requests. Wait before retrying.</string><string name="error_503">The diagnostics service is temporarily busy.</string><string name="error_500">The server could not complete diagnostics.</string><string name="error_http">The server rejected the diagnostics request (HTTP %1$d).</string>
     <string name="retry_after">Try again after %1$s.</string>
-    <string name="report_heading">Report</string>
     <string name="kind_dns">DNS lookup</string><string name="kind_tcp">TCP connection</string><string name="kind_http">HTTP request</string><string name="kind_https">HTTPS request</string><string name="kind_ssh">SSH service</string><string name="kind_smtp">SMTP service</string><string name="kind_submission">Mail submission</string><string name="kind_smtps">Secure SMTP</string><string name="kind_imap">IMAP service</string><string name="kind_imaps">Secure IMAP</string><string name="kind_pop3">POP3 service</string><string name="kind_pop3s">Secure POP3</string><string name="kind_traceroute">Traceroute path</string>
     <string name="hint_dns">Hostname, for example example.com</string><string name="hint_tcp">Host:port, for example 1.1.1.1:443</string><string name="hint_http">http:// URL</string><string name="hint_https">https:// URL</string><string name="hint_service">Host or host:port</string><string name="hint_trace">Hostname or IP address</string>
     <string name="use_remote">Use remote API</string>
@@ -67,7 +65,6 @@
     <string name="error_local_report">On-device diagnostics could not produce a valid report.</string>
     <string name="topology_heading">Route topology · 2D</string>
     <string name="topology_routes">Target and attempt</string>
-    <string name="topology_all">All completed attempts</string>
     <string name="topology_route">%1$d · %2$s · attempt %3$d</string>
     <string name="topology_partial">Incomplete observed prefix</string>
     <string name="topology_partial_explanation">Execution interrupted; only observed hops are drawn. Not a completed or reached route. Missing coverage is not network failure.</string>
@@ -77,7 +74,6 @@
     <string name="topology_no">no</string>
     <string name="topology_diagnostic">Execution: %1$s\n%2$s</string>
     <string name="topology_hide_unknown">Hide unresponsive hops (retain inferred gaps)</string>
-    <string name="topology_legend">Ring/link color identifies the attempt. Fill = RTT: teal ≤20 ms, amber ≤100 ms, coral &gt;100 ms; gray = unavailable. Dashed curves bridge unresponsive hops, not direct adjacency. Compact RTT/TTL ranges are aggregates, not exact per-attempt measurements.</string>
     <string name="topology_help">Tap a node for details; drag a node or empty space to move. Use +/− to zoom, Reset to fit. Keyboard: left/right select nodes, up/down pan, +/− zoom. Node selector provides the same details without gestures.</string>
     <string name="topology_zoom_in">Zoom in</string>
     <string name="topology_zoom_out">Zoom out</string>
@@ -88,7 +84,6 @@
     <string name="topology_rtt">RTT %1$s ms</string>
     <string name="topology_rtt_mean">Mean RTT %1$s ms (aggregate)</string>
     <string name="topology_node_details">%1$s\nTTL %2$s · position %3$d\nIP/address: %4$s\n%5$s</string>
-    <string name="topology_coverage">Showing %1$d/%2$d nodes and %3$d/%4$d links. Limit: 500 nodes / 1000 links. Select one attempt for more detail.</string>
     <string name="topology_limited">Incomplete coverage: source or display prefix is limited. No missing hops have been invented.</string>
     <string name="topology_canvas">Directed 2D route graph. Use the node selector for accessible details.</string>
     <string name="topology_result_diagnostic">Result-level execution detail (not attempt-specific): %1$s\n%2$s</string>

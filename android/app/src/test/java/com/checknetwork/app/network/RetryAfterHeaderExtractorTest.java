@@ -46,8 +46,7 @@ public final class RetryAfterHeaderExtractorTest {
     }
 
     @Test public void inaccessibleOrMalformedHeaderCollectionsAreTreatedAsAbsent() throws Exception {
-        HttpURLConnection inaccessible = connection(Collections.emptyMap());
-        inaccessible = new StubConnection() {
+        HttpURLConnection inaccessible = new StubConnection() {
             @Override public Map<String, List<String>> getHeaderFields() {
                 throw new IllegalStateException("hostile inaccessible collection");
             }
@@ -68,8 +67,11 @@ public final class RetryAfterHeaderExtractorTest {
         for (String file : List.of("ReportTransport.java", "CapabilitiesTransport.java")) {
             String source = new String(Files.readAllBytes(sourceRoot.resolve(file)), StandardCharsets.UTF_8);
             assertFalse(file + " must not use single-value header lookup", source.contains(".getHeaderField("));
-            assertTrue(file + " must use the shared extractor", source.contains("RetryAfterHeaderExtractor.extract("));
+            assertTrue(file + " must use the shared response reader", source.contains("TransportResponseReader.read("));
         }
+        String reader = new String(Files.readAllBytes(sourceRoot.resolve("TransportResponseReader.java")), StandardCharsets.UTF_8);
+        assertFalse("Response reader must not use single-value header lookup", reader.contains(".getHeaderField("));
+        assertTrue("Response reader must use the shared extractor", reader.contains("RetryAfterHeaderExtractor.extract("));
     }
 
     private static Map<String, List<String>> map(String name, List<String> values) {

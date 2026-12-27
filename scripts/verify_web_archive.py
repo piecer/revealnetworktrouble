@@ -145,7 +145,7 @@ def expanded_layer(layer_data: bytes, limits: Limits) -> bytes:
 def apply_whiteout(name: str, projection: dict[str, ProjectedFile]) -> None:
     safe_name(name)
     directory, leaf = posixpath.split(name)
-    if ".wh." not in leaf or not leaf.startswith(".wh."):
+    if not leaf.startswith(".wh."):
         raise ValidationError(f"malformed or unsupported whiteout: {name}")
     if leaf == ".wh..wh..opq":
         prefix = directory + "/" if directory else ""
@@ -199,9 +199,7 @@ def scan_layer(
     except tarfile.TarError as exc:
         raise ValidationError(f"malformed layer tar: {exc}") from exc
     with archive:
-        count = 0
-        for member in archive:
-            count += 1
+        for count, member in enumerate(archive, start=1):
             if count > limits.members:
                 raise ValidationError("layer member count exceeds limit")
             # The authenticated Debian base includes empty root-directory metadata.
@@ -214,8 +212,7 @@ def scan_layer(
                 raise ValidationError(f"duplicate layer path: {name}")
             seen.add(name)
             leaf = posixpath.basename(name)
-            is_whiteout = leaf.startswith(".wh.") or ".wh." in leaf
-            if is_whiteout:
+            if ".wh." in leaf:
                 if not member.isreg() or member.size != 0:
                     raise ValidationError(f"whiteout is not an empty regular file: {name}")
                 apply_whiteout(name, projection)
@@ -265,9 +262,7 @@ def _read_outer(path: str, limits: Limits) -> tuple[dict[str, bytes], set[str]]:
     except (OSError, tarfile.TarError) as exc:
         raise ValidationError(f"malformed Docker archive: {exc}") from exc
     with archive:
-        count = 0
-        for member in archive:
-            count += 1
+        for count, member in enumerate(archive, start=1):
             if count > limits.members:
                 raise ValidationError("archive member count exceeds limit")
             name = safe_name(member.name.rstrip("/") if member.isdir() else member.name)
