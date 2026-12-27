@@ -48,11 +48,13 @@ docker compose up --build --wait
 
 브라우저에서 `http://localhost:8090`을 여세요. 기본 구성은 **하나의 포트**에서 화면과 API를 같은 주소로 제공한다. 접속은 내 컴퓨터로만 제한된다.
 
-화면과 API를 두 포트(웹 `3000`, API `8090`)로 나누는 기존 구성은 선택적이다:
+웹과 API를 **두 포트**로 나누려면 기본 명령 대신 아래 명령을 실행하세요. `standalone-web` 프로필은 웹 서비스를 추가하지만 API의 CORS 허용 목록을 바꾸지 않으므로 웹 출처도 함께 지정합니다.
 
 ```bash
-COMPOSE_PROFILES=standalone-web docker compose up --build --wait
+COMPOSE_PROFILES=standalone-web CHECKNETWORK_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000 docker compose up --build --wait
 ```
+
+`http://localhost:3000` 또는 `http://127.0.0.1:3000`을 여세요. API 주소는 `http://localhost:8090`입니다. `CHECKNETWORK_WEB_PORT`를 바꾸면 위 두 출처의 포트도 같은 값으로 바꾸세요. 직접 관리하는 웹 출처만 허용하세요.
 
 API가 준비됐는지 확인하려면:
 
@@ -60,7 +62,7 @@ API가 준비됐는지 확인하려면:
 curl --fail http://localhost:8090/readyz
 ```
 
-이 Compose 구성으로 시작한 서비스를 종료하려면 `docker compose down`을 실행합니다.
+종료할 때는 기본 구성에서 `docker compose down`, 두 포트 구성에서 `docker compose --profile standalone-web down`을 실행하세요.
 
 기존 로컬 배포 설정은 Git에서 제외되는 `compose.local.yaml`에 별도로 보존합니다. 이 파일은 공통 `compose.yaml`의 override가 아니라 독립 구성입니다. 로컬 배포를 확인하거나 관리할 때는 `docker compose -f compose.local.yaml ...`로 명시하고 두 파일을 함께 merge하지 마세요. 파일 선택과 안전한 확인 명령은 [운영 문서](docs/OPERATIONS.md#로컬-compose-설정-보존)를 참고하세요.
 
@@ -237,7 +239,7 @@ curl --fail http://127.0.0.1:8090/readyz
 curl --fail http://127.0.0.1:8090/api/v1/health
 ```
 
-브라우저에서 `http://localhost:8090`을 연다. 별도 Web 포트 `3000`은 `COMPOSE_PROFILES=standalone-web`일 때만 사용한다. `/livez`는 프로세스 생존, `/readyz`는 traceroute capability와 drain을 포함한 준비 상태, `/api/v1/health`는 build identity다. health 한 경로의 성공을 전체 readiness와 혼동하지 않는다.
+브라우저에서 `http://localhost:8090`을 연다. 별도 Web 포트 `3000`을 쓰려면 [두 포트 실행 명령](#docker-compose로-실행)처럼 `standalone-web` 프로필과 `CHECKNETWORK_ALLOWED_ORIGINS`를 함께 지정한다. `/livez`는 프로세스 생존, `/readyz`는 traceroute capability와 drain을 포함한 준비 상태, `/api/v1/health`는 build identity다. health 한 경로의 성공을 전체 readiness와 혼동하지 않는다.
 
 다른 API host port가 필요하면 `CHECKNETWORK_API_PORT=18090 docker compose up --build --wait`처럼 설정한다. 별도 Web 프로필에서는 Web build-time 기본값도 바뀌므로 Web 재빌드가 필요하다. 컨테이너 내부 API port는 8080이다.
 

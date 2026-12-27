@@ -1028,10 +1028,13 @@ function normalizeEnrichment(value, path = 'analysis.coverage.enrichment') {
       ? (upstreamFetches > 0 ? 'mixed' : 'cache')
       : (upstreamFetches > 0 ? 'upstream' : 'none');
     const enrichmentSource = enumValue(source.source, ENRICHMENT_SOURCES, `${itemPath}.source`);
-    if (enrichmentSource !== expectedSource) throw schemaError(`${itemPath}.source`, 'contradicts success counts');
+    const maxAge = integer(source.max_age_ms, `${itemPath}.max_age_ms`, 0, 86400000);
+    if (enrichmentSource === 'disabled') {
+      if (total !== 0 || maxAge !== 0) throw schemaError(`${itemPath}.source`, 'disabled lookup has observations');
+    } else if (enrichmentSource !== expectedSource) throw schemaError(`${itemPath}.source`, 'contradicts success counts');
     return Object.freeze({
       provider: 'geoip', source: enrichmentSource, cache_hits: cacheHits, upstream_fetches: upstreamFetches,
-      max_age_ms: integer(source.max_age_ms, `${itemPath}.max_age_ms`, 0, 86400000), failures: Object.freeze(failures)
+      max_age_ms: maxAge, failures: Object.freeze(failures)
     });
   });
   return Object.freeze(normalized);
@@ -1855,6 +1858,9 @@ function enforceProducerResultShape(source, normalized, path) {
     // Keep that omission compatibility while closing the detail-key set.
     const optional = { ...TRACE_RESULT_DETAIL_VALIDATORS };
     normalized.details = normalizeExactResultDetails(source, path, {}, optional);
+    if (normalized.details.geoip_enrichment?.source === 'disabled' && normalized.details.geoip_provider_failures > 0) {
+      throw schemaError(`${path}.details.geoip_provider_failures`, 'disabled lookup cannot have provider failures');
+    }
     return;
   }
 

@@ -116,7 +116,7 @@ func TestCleanArchiveFixtureUsesMinimumGoVersion(t *testing.T) {
 // declared tools proves it executes nothing undeclared; a missing declared tool must
 // produce an actionable prerequisite error instead of a cryptic exec failure.
 func TestCleanArchiveContractDeclaresAndChecksItsToolPrerequisites(t *testing.T) {
-	declaredByContract := []string{"sh", "git", "find", "awk", "go", "mktemp", "mkdir", "rm", "cat", "chmod", "cp", "dirname", "tar"}
+	declaredByContract := []string{"sh", "git", "find", "awk", "go", "mktemp", "mkdir", "rm", "cat", "chmod", "cp", "dirname", "tar", "python3"}
 	pattern := regexp.MustCompile(`(?m)^required_tools='([^']+)'$`)
 
 	for _, script := range []string{"scripts/ci-clean-archive.sh", "scripts/ci-clean-archive-test.sh"} {
@@ -144,7 +144,7 @@ func TestCleanArchiveContractDeclaresAndChecksItsToolPrerequisites(t *testing.T)
 		// stops the script with an actionable error naming it. Searching the script for
 		// `command -v "$tool"` would only prove the string is present, so every omitted
 		// declared tool is exercised through the fixture instead.
-		for _, omitted := range []string{"git", "awk"} {
+		for _, omitted := range []string{"git", "awk", "python3"} {
 			isolated := t.TempDir()
 			for _, tool := range declared {
 				if tool == omitted {

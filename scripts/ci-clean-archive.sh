@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-required_tools='sh git find awk go mktemp mkdir rm cat chmod cp dirname tar make'
+required_tools='sh git find awk go mktemp mkdir rm cat chmod cp dirname tar python3 make'
 for tool in $required_tools; do
     command -v "$tool" >/dev/null 2>&1 || {
-        printf 'clean archive contract requires %s (declared prerequisite); install git/coreutils/tar or provide it on PATH\n' "$tool" >&2
+        printf 'clean archive contract requires %s (declared prerequisite); install it or provide it on PATH\n' "$tool" >&2
         exit 3
     }
 done
@@ -78,17 +78,14 @@ node_fail=$(awk '$2 == "fail" && $3 ~ /^[0-9]+$/ { count=$3 } END { print count 
     exit 1
 }
 
-android_count() {
-    find "$1" -type f -name '*.xml' -exec awk '
-        match($0, /tests="[0-9]+"/) {
-            value = substr($0, RSTART + 7, RLENGTH - 8)
-            sum += value
-        }
-        END { print sum + 0 }
-    ' {} + | awk '{ sum += $1 } END { print sum + 0 }'
-}
-debug_tests=$(android_count "$archive_dir/android/app/build/test-results/testDebugUnitTest")
-release_tests=$(android_count "$archive_dir/android/app/build/test-results/testReleaseUnitTest")
+# The verifier emits both counts only after both collections pass. Keep its
+# exit status separate from read so a validation failure stops the gate.
+android_counts=$(python3 -I -S scripts/assert_android_test_results.py --counts \
+    "$archive_dir/android/app/build/test-results/testDebugUnitTest" \
+    "$archive_dir/android/app/build/test-results/testReleaseUnitTest")
+read -r debug_tests release_tests <<EOF
+$android_counts
+EOF
 [ "$debug_tests" -ge 134 ] || {
     printf 'Android debug test count contract failed: %s (need >=134)\n' "$debug_tests" >&2
     exit 1

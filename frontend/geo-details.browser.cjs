@@ -151,7 +151,8 @@ const server=http.createServer((req,res)=>{
    assert.equal(await page.locator('.topology-canvas').getAttribute('data-selected-node-id'),'',JSON.stringify(newGraphState));
    await view('geo-map');await page.locator('#geo-node-next').click();assert.equal(await canvas.getAttribute('data-selected-node-id'),'n1');await view('topology');
    const graph=page.locator('.topology-canvas');assert.equal(await graph.getAttribute('data-selected-node-id'),'n1');await graph.focus();await page.keyboard.press('Enter');assert.equal(await page.locator('#topology-label-address').inputValue(),'8.1.0.1');
-   await page.locator('#topology-label-name').fill('Edited alias');await page.locator('#topology-label-form button[type="submit"]').click();await ready();
+   await page.locator('#topology-label-name').fill('Edited alias');await page.locator('#topology-label-form button[type="submit"]').click();
+   await page.locator('#topology-label-message.healthy').waitFor();await ready();
    await view('geo-map');assert.match(await detail.textContent(),/Edited alias/);assert.equal(await canvas.getAttribute('data-selected-node-id'),'n1');
    for(let i=0;i<3;i++){await view('topology');assert.equal(await page.locator('.topology-geo-canvas').count(),0);await view('geo-map');assert.equal(await canvas.getAttribute('data-selected-node-id'),'n1');}
    await page.locator('#geo-map-fullscreen').click();await page.waitForFunction(()=>document.fullscreenElement?.id==='geo-map-view');

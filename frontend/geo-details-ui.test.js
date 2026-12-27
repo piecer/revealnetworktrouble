@@ -84,6 +84,33 @@ test('real producer selected detail separates supplemental provenance, ISP and m
   } finally {h.close();}
 });
 
+test('a queued topology alias updates the selected Geo detail after navigation without another report', async () => {
+  const h = await harness();
+  try {
+    await h.app.start('topology'); h.drain();
+    const key = 'checknetwork.ip-labels.v1';
+    const node = h.document.querySelector('.topology-node[data-label-address="8.8.8.8"]');
+    node.click(); h.drain();
+    const before = JSON.stringify(h.app.getState().topology.result);
+    let commit;
+    Object.defineProperty(h.win.navigator, 'locks', { value: {
+      request: (name, options, callback) => new Promise(resolve => { commit = () => resolve(callback()); })
+    } });
+    h.document.querySelector('#topology-label-name').value = 'Queued alias';
+    h.document.querySelector('#topology-label-form').requestSubmit();
+    await h.view('geo-map');
+    const detail = h.document.querySelector('#geo-node-detail');
+    assert.match(detail.textContent, /8\.8\.8\.8/);
+    assert.doesNotMatch(detail.textContent, /Queued alias/);
+    commit(); await flush(); h.drain();
+    assert.equal(JSON.parse(h.win.localStorage.getItem(key))[0].label, 'Queued alias');
+    assert.match(detail.textContent, /Queued alias/);
+    assert.equal(h.document.querySelector('.topology-geo-canvas').dataset.selectedNodeId, node.dataset.nodeId);
+    assert.equal(JSON.stringify(h.app.getState().topology.result), before);
+    assert.equal(h.requests.length, 1);
+  } finally {h.close();}
+});
+
 test('raw-scope sidecar entries absent from compact nodes stay valid and only aggregate omissions enter bounded status', async () => {
   const bytes = fixture('geo-details-truncated-compact-report.json');
   const h = await harness(bytes);

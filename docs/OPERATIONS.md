@@ -12,7 +12,7 @@
 - `CHECKNETWORK_MAX_CONCURRENT_CHECKS`: 프로세스 checker supervisor capacity, 기본 80, 허용 범위 1~1024
 - `CHECKNETWORK_API_KEY`: `public` 모드에서 필수인 Bearer API key
 - `CHECKNETWORK_RATE_LIMIT_PER_MINUTE`: `public` 모드에서 필수인 source IP별 분당 요청 상한. 활성 client window는 프로세스당 최대 4096개로 제한된다.
-- `CHECKNETWORK_ALLOWED_ORIGINS`: 쉼표로 구분한 웹 origin, 기본값은 로컬 3000 포트
+- `CHECKNETWORK_ALLOWED_ORIGINS`: 쉼표로 구분한 웹 출처 목록. 직접 실행 기본값은 `http://localhost:3000,http://127.0.0.1:3000`, Compose 기본값은 `http://localhost:8090,http://127.0.0.1:8090`이다. 명시한 값은 기본 목록을 대체한다.
 - `CHECKNETWORK_GEOIP`: `on`(기본) 또는 `off`. `off`면 traceroute의 GeoIP 공급자 조회를 하지 않는다. [IP 추가 정보](IP-CONTEXT.md)와 DNS 조회는 별개다. 기본 Compose는 이 변수를 전달하지 않으므로 필요하면 운영자가 관리하는 API 서비스 환경에 명시한다.
 - `CHECKNETWORK_GEOIP_URL`: traceroute 공인 IP의 위치/ASN 조회 API base URL, 기본값 `https://ipwho.is/`
 - `CHECKNETWORK_DNS_REFERENCE`: 선택적 DNS A 레코드 비교용 기준 해석기의 IP literal과 포트. 미설정·빈 값이면 추가 비교 조회를 하지 않는다. 명시한 값은 `IP:port` 또는 `[IPv6]:port` 형식이어야 하며 hostname·zone·비정규 포트·값 주변 공백은 시작 단계에서 거부한다. `public` 모드는 기준 IP에도 기존 공인 주소 정책을 적용한다.
@@ -50,7 +50,7 @@ Geo 상세정보는 같은 공급자 응답의 추가 필드를 보존한다. �
 |---|---|---|
 | 직접 실행 기본값 | `127.0.0.1:8080`, `trusted-local`, 별도 승인 불필요 | 같은 호스트의 신뢰할 수 있는 사용자만 사용 |
 | 직접 실행 비loopback | `:8080`, `[::]:8080`, LAN IP 또는 hostname이면 `CHECKNETWORK_EXPOSE_TRUSTED_LOCAL=yes` 필수 | 인증 없는 사설망 진단 기능이 노출됨. 승인 변수 자체는 인증이나 방화벽이 아님 |
-| 기본 Compose | 컨테이너 `:8080` + 승인 `yes`; 호스트 API `127.0.0.1:8090`, Web `127.0.0.1:3000` | 같은 Docker 네트워크의 컨테이너는 API에 직접 접근할 수 있으므로 네트워크 구성원도 신뢰 대상 |
+| 기본 Compose | 컨테이너 `:8080` + 승인 `yes`; 호스트 내장 Web과 API 모두 `127.0.0.1:8090` | 같은 Docker 네트워크의 컨테이너는 API에 직접 접근할 수 있으므로 네트워크 구성원도 신뢰 대상 |
 | Public + reverse proxy | `public`, API key 및 양수 rate limit 필수 | 프록시에서 TLS·인증·사용자별 rate limit을 적용하고, backend 직접 접근은 loopback/격리 네트워크로 제한 |
 
 승인은 앞뒤 공백 없는 소문자 `yes`만 인정한다. `YES`, `true`, `1`, ` yes`는 승인으로 보지 않는다. `localhost` 같은 hostname은 DNS 결과에 의존하므로 loopback 예외로 인정하지 않으며, 로컬 실행은 IP literal을 사용한다. 승인한 비loopback trusted-local 구성은 시작 시 WARN을 기록한다. Public 모드에서는 승인 변수가 있어도 API key/rate limit 요구가 완화되지 않는다.
@@ -150,9 +150,19 @@ GOOS=windows GOARCH=amd64 go build -o bin/checknetwork-windows-amd64.exe ./cmd/c
 docker compose up --build
 ```
 
-Compose 기본 구성은 service 하나가 host의 `127.0.0.1:8090` 포트에서 내장 Web UI와 API를 같은 origin으로 제공한다. 컨테이너 API는 `trusted-local`로 실행되며 host publish도 loopback으로 제한한다. 화면과 API를 분리하는 standalone Web 구성은 `COMPOSE_PROFILES=standalone-web`로 선택한다(Web `127.0.0.1:3000`, API `127.0.0.1:8090`). 외부 공개 시에는 `public` 모드와 TLS reverse proxy를 사용하고 proxy 계층에도 인증/rate limit을 둔다. 기본 Compose build args의 exact 개발 sentinel은 `CHECKNETWORK_VERSION=0.1.0-dev`, `CHECKNETWORK_REVISION=0000000000000000000000000000000000000000`, `SOURCE_DATE_EPOCH=0`이며 API/Web에 동일하게 전달된다. zero revision은 개발 전용 sentinel이고 실제 commit 또는 release provenance가 아니므로 release artifact로 배포하지 않는다. 명시적인 `CHECKNETWORK_VERSION`, `CHECKNETWORK_REVISION`, `SOURCE_DATE_EPOCH` override는 Compose가 그대로 두 service에 전달한다.
+Compose 기본 구성은 service 하나가 host의 `127.0.0.1:8090` 포트에서 내장 Web UI와 API를 같은 origin으로 제공한다. 컨테이너 API는 `trusted-local`로 실행되며 host publish도 loopback으로 제한한다.
 
-API image는 non-root `65532:65532`로 실행하고 Web image는 nginx `worker_processes 2`를 사용한다. 두 service 모두 exec-form healthcheck가 있으며 Web은 API `/readyz` health를 기다린다. 운영 smoke는 `docker compose config`, `docker compose build api web`, `docker compose up -d --wait`, API `/readyz`와 Web URL 확인, `docker compose down` 순서로 수행한다. 단일 포트 구성에서는 같은 port의 `/`과 `/readyz`를 함께 확인한다.
+별도 Web 서비스(`127.0.0.1:3000`)를 쓰려면 위 명령 대신 다음을 실행한다. `standalone-web` 프로필만으로는 API의 CORS 허용 목록이 바뀌지 않는다.
+
+```bash
+COMPOSE_PROFILES=standalone-web CHECKNETWORK_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000 docker compose up --build --wait
+```
+
+`CHECKNETWORK_WEB_PORT`를 변경하면 두 웹 출처의 포트도 함께 변경한다. 와일드카드 대신 직접 관리하는 출처만 허용한다. 브라우저에서 `http://localhost:3000` 또는 `http://127.0.0.1:3000`을 열어 `http://localhost:8090`의 API를 사용한다. `/api/v1/reports`의 `OPTIONS` 응답은 허용하지 않은 출처에도 `204`이므로 `Access-Control-Allow-Origin`이 요청 출처와 일치하는지 확인한다. 종료 명령은 `docker compose --profile standalone-web down`이다.
+
+외부 공개 시에는 `public` 모드와 TLS reverse proxy를 사용하고 proxy 계층에도 인증/rate limit을 둔다. 기본 Compose build args의 exact 개발 sentinel은 `CHECKNETWORK_VERSION=0.1.0-dev`, `CHECKNETWORK_REVISION=0000000000000000000000000000000000000000`, `SOURCE_DATE_EPOCH=0`이며 API/Web에 동일하게 전달된다. zero revision은 개발 전용 sentinel이고 실제 commit 또는 release provenance가 아니므로 release artifact로 배포하지 않는다. 명시적인 `CHECKNETWORK_VERSION`, `CHECKNETWORK_REVISION`, `SOURCE_DATE_EPOCH` override는 Compose가 그대로 두 service에 전달한다.
+
+API image는 non-root `65532:65532`로 실행하고 Web image는 nginx `worker_processes 2`를 사용한다. 두 service 모두 exec-form healthcheck가 있으며 Web은 API `/readyz` health를 기다린다. 기본 구성의 운영 smoke는 `docker compose config --quiet`, `docker compose up --build --wait`, 같은 포트의 `/`과 `/readyz` 확인, `docker compose down` 순서로 수행한다. 두 포트 구성에서는 위 실행 명령의 환경 변수를 `config --quiet`에도 동일하게 지정하고 별도 Web URL과 API를 모두 확인한다.
 
 ### 로컬 Compose 설정 보존
 

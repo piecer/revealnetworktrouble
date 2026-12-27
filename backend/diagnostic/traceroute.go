@@ -341,6 +341,7 @@ func enrichTopologiesWithCoverage(ctx context.Context, attempts []TraceAttempt, 
 	jobs := make(chan net.IP)
 	var mu sync.Mutex
 	coverage := EnrichmentCoverage{Provider: "geoip", Source: EnrichmentSourceNone, Failures: []EnrichmentFailure{}}
+	var disabled bool
 	failureCounts := make(map[GeoIPErrorKind]int)
 	var workers sync.WaitGroup
 	workerCount := min(6, len(addresses))
@@ -351,8 +352,13 @@ func enrichTopologiesWithCoverage(ctx context.Context, attempts []TraceAttempt, 
 			for ip := range jobs {
 				metadata, err := lookup.Lookup(ctx, ip)
 				if err != nil {
-					mu.Lock()
 					kind, _ := normalizedGeoIPFailure(err)
+					mu.Lock()
+					if kind == "" {
+						disabled = true
+						mu.Unlock()
+						continue
+					}
 					failureCounts[kind]++
 					// Supplemental text can be useful while legacy Geo/ASN remains
 					// unusable. Preserve the original failure and never copy legacy
@@ -402,23 +408,27 @@ func enrichTopologiesWithCoverage(ctx context.Context, attempts []TraceAttempt, 
 			node.GeoDetails = known.metadata.GeoDetails
 		}
 	}
-	coverage.Source = enrichmentSource(coverage.CacheHits, coverage.UpstreamFetches)
 	for _, kind := range geoIPFailureKinds() {
 		if count := failureCounts[kind]; count > 0 {
 			coverage.Failures = append(coverage.Failures, EnrichmentFailure{Kind: kind, Count: count, Retryable: geoIPFailureRetryable(kind)})
 		}
 	}
+	coverage.Source = coverage.sourceForLookups(disabled)
 	return coverage
 }
 
-func enrichmentSource(cacheHits, upstreamFetches int) EnrichmentSource {
+// A configuration skip survives aggregation only when there is no actual
+// lookup evidence. Never hide a success or a provider failure behind a skip.
+func (c EnrichmentCoverage) sourceForLookups(disabled bool) EnrichmentSource {
 	switch {
-	case cacheHits > 0 && upstreamFetches > 0:
+	case c.CacheHits > 0 && c.UpstreamFetches > 0:
 		return EnrichmentSourceMixed
-	case cacheHits > 0:
+	case c.CacheHits > 0:
 		return EnrichmentSourceCache
-	case upstreamFetches > 0:
+	case c.UpstreamFetches > 0:
 		return EnrichmentSourceUpstream
+	case disabled && len(c.Failures) == 0 && c.MaxAgeMS == 0:
+		return EnrichmentSourceDisabled
 	default:
 		return EnrichmentSourceNone
 	}
@@ -445,6 +455,9 @@ func boundedGeoIPAgeMS(metadata IPMetadata, now time.Time) int64 {
 }
 
 func normalizedGeoIPFailure(err error) (GeoIPErrorKind, bool) {
+	if errors.Is(err, ErrGeoIPDisabled) {
+		return "", false // configuration skip, not a failure kind
+	}
 	var typed *GeoIPError
 	if errors.As(err, &typed) && typed != nil && validGeoIPErrorKind(typed.Kind) {
 		return typed.Kind, geoIPFailureRetryable(typed.Kind)

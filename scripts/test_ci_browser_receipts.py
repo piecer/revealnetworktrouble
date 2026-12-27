@@ -37,7 +37,7 @@ ASSETS = ('index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js'
 STORAGE_CASES = ('bootstrap-normalization-preserves-original', 'manual-failure-retains-input-and-retries',
                  'table-retained-value-explicit-retry', 'table-draft-survives-navigation-and-unrelated-save',
                  'imported-unicode-native-backspace-persists', 'unicode-draft-survives-native-quota-and-retry',
-                 'retained-file-explicit-retry')
+                 'concurrent-tabs-preserve-independent-labels', 'retained-file-explicit-retry')
 PRIMARY = {'ip-context': 'result.json', 'geo-focus': 'result.json', 'embedded-ui': 'receipt.json'}
 GATES = ('graph-first', 'route-visual', 'label-integrity', 'topology-empty', 'ip-context',
          'label-storage', 'expected-status', 'report-budget', 'geo-focus')

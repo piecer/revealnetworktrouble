@@ -398,6 +398,31 @@ test('accepts backend-shaped enrichment fixtures and builds immutable deep copie
   }
 });
 
+test('disabled GeoIP is a configuration limitation, not a failed lookup in either wire view', async () => {
+  for (const name of ['disabled', 'disabled-compact']) {
+    const raw = await readFile(new URL(`../testdata/enrichment-${name}-report.json`, import.meta.url), 'utf8');
+    const normalized = normalizeReport(JSON.parse(raw));
+    assert.equal(normalized.results[0].details.geoip_enrichment.source, 'disabled');
+    const { enrichment, limitations, provider_failures } = normalized.analysis.coverage;
+    assert.equal(enrichment[0].source, 'disabled');
+    assert.equal(limitations[0].code, 'configuration_disabled');
+    assert.deepEqual(provider_failures, []);
+    const legacy = JSON.parse(raw);
+    legacy.results[0].details.geoip_provider_failures = 0;
+    assert.equal(normalizeReport(legacy).results[0].details.geoip_provider_failures, 0);
+    legacy.results[0].details.geoip_provider_failures = 1;
+    assert.throws(() => normalizeReport(legacy), /geoip_provider_failures/);
+    for (const change of [{ cache_hits: 1 }, { upstream_fetches: 1 }, { max_age_ms: 1 },
+      { failures: [{ kind: 'timeout', count: 1, retryable: true }] }]) {
+      for (const resultLevel of [true, false]) {
+        const invalid = JSON.parse(raw);
+        Object.assign(resultLevel ? invalid.results[0].details.geoip_enrichment : invalid.analysis.coverage.enrichment[0], change);
+        assert.throws(() => normalizeReport(invalid), /enrichment|schema/i);
+      }
+    }
+  }
+});
+
 test('accepts legacy coverage without enrichment and rejects every malformed enrichment shape', () => {
   const baseCoverage = () => structuredClone(analysis().coverage);
   assert.deepEqual(normalizeAnalysis(analysis()).coverage.enrichment, []);

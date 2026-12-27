@@ -2344,16 +2344,24 @@ async function exerciseMaximumForm(t, samples) {
       assert.deepEqual(human.text.split('\n').filter(line => line.startsWith(`### ${key} [`)),
         maximum.analysis.findings.map(finding => `### ${key} [finding.${finding.code}]`), `complete export: ${key}`);
     }
-    for (const view of ['topology', 'ip-labels']) {
+    for (const view of ['topology', 'ip-labels', 'tls-expiry']) {
       const retiredViewToggle = root.querySelector('.finding-toggle');
+      const retiredCheck = document.getElementById(checkedID);
       document.querySelector(`[data-view-link="${view}"]`).click(); await flush(); budget(view);
       assert.equal(app.getState().diagnostics.result.ownerId, firstOwner);
       assert.equal(root.children.length, 0, 'inactive report must not retain mounted cards');
+      retiredCheck.click();
       document.querySelector('[data-view-link="diagnostics"]').click(); await flush();
       assertOwner(firstOwner);
+      assert.equal(document.getElementById(checkedID).checked, true, `checklist survives ${view}`);
       retiredViewToggle.click();
       assert.equal(root.querySelectorAll('.finding-panel').length, 0, 'retired navigation controls are inert');
     }
+    document.getElementById(checkedID).click();
+    document.querySelector('[data-view-link="tls-expiry"]').click(); await flush();
+    document.querySelector('[data-view-link="diagnostics"]').click(); await flush();
+    assert.equal(document.getElementById(checkedID).checked, false, 'unchecking survives without a page change');
+    document.getElementById(checkedID).click();
     assert.equal(requests.length, 1, 'details, exports and view round trips must not refetch');
 
     const stale = root.querySelector('.finding-toggle');
@@ -2363,6 +2371,8 @@ async function exerciseMaximumForm(t, samples) {
     form.requestSubmit(document.querySelector('#run')); await flush();
     const recoveredOwner = app.getState().diagnostics.result?.ownerId;
     assertOwner(recoveredOwner); assert.notEqual(recoveredOwner, firstOwner);
+    assert.equal(document.getElementById(checkedID).checked, false, 'input changes reset the checklist');
+    document.getElementById(checkedID).click();
     const replacedToggle = root.querySelector('.finding-toggle');
     form.requestSubmit(document.querySelector('#run')); await flush();
     assert.equal(requests.length, 3);
@@ -2371,6 +2381,7 @@ async function exerciseMaximumForm(t, samples) {
     assertNoExport('successor pending');
     successor.resolve(response(serialized)); await flush();
     assertOwner(successorOwner);
+    assert.equal(document.getElementById(checkedID).checked, false, 'a new run owns a fresh checklist even with identical bytes');
     replacedToggle.click(); assert.equal(root.querySelectorAll('.finding-panel').length, 0);
     const cancelledToggle = root.querySelector('.finding-toggle');
     form.requestSubmit(document.querySelector('#run')); await flush();

@@ -86,6 +86,32 @@ public final class ReportParserTest {
         assertTrue(ReportParser.parse(fixture("https-downgrade-report.json")).analysis().orElseThrow().coverage().enrichment().isEmpty());
     }
 
+    @Test public void disabledGeoIPAcceptsOnlySkippedLookupsInBothWireViews() throws Exception {
+        for (String name : List.of("disabled", "disabled-compact")) {
+            String raw = enrichmentGoFixture(name);
+            Report.Coverage coverage = ReportParser.parse(raw).analysis().orElseThrow().coverage();
+            assertEquals(Report.EnrichmentSource.DISABLED, coverage.enrichment().get(0).source());
+            assertTrue(coverage.providerFailures().isEmpty());
+            assertEquals(Report.CoverageCode.CONFIGURATION_DISABLED, coverage.limitations().get(0).code());
+            JSONObject legacy = new JSONObject(raw);
+            JSONObject details = legacy.getJSONArray("results").getJSONObject(0).getJSONObject("details");
+            details.put("geoip_provider_failures", 0);
+            ReportParser.parse(legacy.toString());
+            details.put("geoip_provider_failures", 1);
+            assertThrows(ReportParseException.class, () -> ReportParser.parse(legacy.toString()));
+            for (String field : List.of("cache_hits", "upstream_fetches", "max_age_ms", "failures")) {
+                for (boolean perResult : new boolean[]{true, false}) {
+                    JSONObject report = new JSONObject(raw);
+                    JSONObject entry = perResult ? report.getJSONArray("results").getJSONObject(0)
+                            .getJSONObject("details").getJSONObject("geoip_enrichment") : enrichmentEntry(report);
+                    entry.put(field, field.equals("failures") ? new JSONArray().put(new JSONObject()
+                            .put("kind", "timeout").put("count", 1).put("retryable", true)) : 1);
+                    assertThrows(ReportParseException.class, () -> ReportParser.parse(report.toString()));
+                }
+            }
+        }
+    }
+
     @Test public void rejectsMalformedContradictoryAndOverBudgetEnrichment() throws Exception {
         for (Object wrong : new Object[]{JSONObject.NULL, new JSONObject(), "none", new JSONArray().put(new JSONObject()).put(new JSONObject())}) rejectsEnrichment(wrong);
         JSONObject validReport = new JSONObject(enrichmentGoFixture("upstream"));

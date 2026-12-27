@@ -236,7 +236,9 @@ non-traceroute checker가 반환할 때 server는 그 정확한 completion times
 }
 ```
 
-`source`는 `upstream`, `cache`, `mixed`, `none`이며 분석 계약은 설정상 건너뛴 `disabled`도 구분한다. `retryable`은 `rate_limited`, `timeout`, `unavailable`, `busy`이면 true이고 `not_found`, `policy`, `malformed`, `cancelled`이면 false다. 이는 공급자 실패 분류이지 보고서 POST 재실행 지시가 아니다. 이 집계에는 공급자 URL, IP, 인증 정보나 절대 조회 시각이 없다.
+`source`는 `upstream`, `cache`, `mixed`, `none`, `disabled` 중 하나다. 설정으로 조회를 건너뛴 `disabled`에서는 `cache_hits`, `upstream_fetches`, `max_age_ms`가 모두 0이고 `failures`는 빈 배열이다. 기존 `geoip_provider_failures` 필드도 없거나 0이어야 한다. 해당 결과의 `configuration_disabled`는 `limitations`에 기록하며 공급자 장애로 세지 않는다. 공급자가 응답 최상위에 `ip`를 포함하면 조회한 IP와 같은 주소여야 한다. 다르면 위치·ASN·상세 정보를 사용하거나 캐시하지 않는다.
+
+`retryable`은 `rate_limited`, `timeout`, `unavailable`, `busy`이면 true이고 `not_found`, `policy`, `malformed`, `cancelled`이면 false다. 이는 공급자 실패 분류이지 보고서 POST 재실행 지시가 아니다. 이 집계에는 공급자 URL, IP, 인증 정보나 절대 조회 시각이 없다.
 
 Web과 Android는 findings/evidence/actions를 각각 64개, coverage의 각 목록을 각각 128개에서 제한하며 초과 report 전체를 거부한다. 이는 클라이언트 방어 한도이며 서버가 항상 이만큼 생성한다는 뜻은 아니다. 서버의 직렬화 한도에는 응답 바이트 외에도 누적 문자열 1,000,000바이트와 컨테이너 32,768개가 있다.
 

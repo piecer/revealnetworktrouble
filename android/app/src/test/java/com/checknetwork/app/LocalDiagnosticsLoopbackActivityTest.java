@@ -109,6 +109,8 @@ public final class LocalDiagnosticsLoopbackActivityTest {
             target(activity,CheckKind.HTTP,"http://127.0.0.1:"+http.port()+"/probe");
             activity.findViewById(R.id.run).performClick();ready();http.verify();
             Report.Result result=session.state().report().orElseThrow().results().get(0);
+            assertEquals(Report.Status.UNREACHABLE,result.status());
+            assertEquals("unexpected_status",result.errorCode());
             assertEquals(503,((Number)result.details().get("status_code")).intValue());
             View overview=activity.findViewById(R.id.results).findViewWithTag("report_overview");assertNotNull(overview);
             assertTrue(((TextView)overview.findViewWithTag("overview_observation")).getText().toString().contains("Received HTTP 503; expected 200"));
@@ -121,9 +123,15 @@ public final class LocalDiagnosticsLoopbackActivityTest {
             activity.findViewById(R.id.share).performClick();
             Intent chooser=Shadows.shadowOf(activity).getNextStartedActivity();
             Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+            assertEquals(Intent.ACTION_SEND,send.getAction());
+            assertEquals("text/plain",send.getType());
             String human=send.getStringExtra(Intent.EXTRA_TEXT);
             assertTrue(human,human.contains("Observation point: This Android device"));
             assertTrue(human,human.contains("status and headers only"));
+            assertTrue(human,human.contains("**HTTP** — Received HTTP 503; expected 200"));
+            assertTrue(human,human.contains("Overall status: HTTP status did not match the expected status"));
+            assertFalse(human,human.contains("Unreachable"));
+            assertFalse(human.contains("127.0.0.1"));
             assertFalse(human.contains("SECRET"));
             assertTrue(activity.findViewById(R.id.share_raw).isEnabled());
             activity.findViewById(R.id.share_raw).performClick();

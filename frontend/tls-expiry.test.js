@@ -206,3 +206,55 @@ test('a broken or rate-limited batch never hides an earlier batch or triggers au
     assert.ok(!ui.get('#tls-check').disabled);
   }
 });
+
+test('a partial refresh preserves the last checked time and warning for every unrefreshed site', async t => {
+  const sites = Array.from({ length: 41 }, (_, i) => `https://site${i}.test`);
+  const calls = [];
+  const ui = setup(t, async (_, opts) => {
+    const batch = JSON.parse(opts.body).sites;
+    calls.push(batch);
+    if (calls.length <= 3) return new Response(payload(batch.map(site => good(site, site === sites[40] ? day : 50 * day))));
+    if (calls.length === 5) return new Response('', { status: 429 });
+    return new Response(JSON.stringify({ checked_at: iso(day), results: batch.map(site => good(site, 10 * day)) }));
+  }, JSON.stringify(sites));
+  const count = key => ui.get(`[data-tls-filter="${key}"] strong`).textContent;
+  ui.get('#tls-check').click(); await tick();
+  assert.equal(count('week'), '1');
+  ui.get('#tls-check').click(); await tick();
+  assert.equal(calls.length, 5);
+  assert.match(ui.get('#tls-message').textContent, /20 \/ 41/);
+  assert.equal(count('week'), '1');
+  assert.equal(count('month'), '21');
+  assert.equal(count('unchecked'), '0');
+  const [last, refreshed] = ui.rows();
+  assert.match(last.textContent, /site40\.test/);
+  assert.match(last.cells[2].textContent, /2031-06-02 12:00:00/);
+  assert.match(last.cells[3].textContent, /이전 결과.*2031-06-01 12:00:00/);
+  assert.equal(refreshed.cells[3].textContent, '2031-06-02 12:00:00');
+  last.querySelector('[data-tls-retry]').click(); await tick();
+  assert.deepEqual(calls[5], [sites[40]]);
+  assert.equal(count('week'), '0');
+  ui.get('[data-tls-filter="month"]').click();
+  ui.get('#tls-next').click(); ui.get('#tls-next').click();
+  assert.equal(ui.rows()[0].cells[0].textContent, 'site40.test');
+  assert.equal(ui.rows()[0].cells[3].textContent, '2031-06-02 12:00:00');
+});
+
+test('cancel preserves previous TLS evidence but a connection change clears it', async t => {
+  let finish, calls = 0;
+  const site = 'https://renew.test';
+  const ui = setup(t, () => ++calls === 1 ? Promise.resolve(new Response(payload([good(site, day)])))
+    : new Promise(resolve => { finish = resolve; }), JSON.stringify([site]), 'en');
+  ui.get('#tls-check').click(); await tick();
+  ui.get('#tls-check').click();
+  assert.match(ui.rows()[0].cells[3].textContent, /Previous result/);
+  ui.get('#tls-cancel').click();
+  finish(new Response(payload([good(site, 60 * day)]))); await tick();
+  ui.get('[data-view-link="diagnostics"]').click(); ui.get('[data-view-link="tls-expiry"]').click();
+  assert.equal(ui.rows()[0].dataset.state, 'week');
+  assert.match(ui.rows()[0].cells[3].textContent, /Previous result.*2031-06-01/);
+  ui.get('#api-base-url').dispatchEvent(new ui.window.Event('input'));
+  assert.equal(ui.rows()[0].dataset.state, 'unchecked');
+  assert.doesNotMatch(ui.get('#tls-rows').textContent, /Previous result|2031/);
+  assert.equal(calls, 2);
+});

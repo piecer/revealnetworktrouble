@@ -832,7 +832,12 @@ func runRealComposeCLI(t *testing.T, env map[string]string, profiles ...string) 
 	args = append(args, "config", "--format", "json")
 	command := exec.Command("docker", args...)
 	command.Dir = filepath.Join("..", "..")
-	command.Env = append([]string{"PATH=" + os.Getenv("PATH")}, mapToEnvList(env)...)
+	// Render only: the client must not use the caller's config or a live daemon.
+	home := t.TempDir()
+	command.Env = append([]string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + home, "DOCKER_CONFIG=" + home, "TMPDIR=" + home,
+		"DOCKER_HOST=unix://" + filepath.Join(home, "no-daemon.sock"),
+	}, mapToEnvList(env)...)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("real docker compose config: %v\n%s", err, output)

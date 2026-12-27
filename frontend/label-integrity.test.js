@@ -22,6 +22,179 @@ function labelRows(count, offset = 0) {
 }
 function drain(queue) { while (queue.length) queue.shift()(); }
 
+function labelTabs(t, rows = []) {
+  const key = 'checknetwork.ip-labels.v1';
+  const queue = [];
+  const backing = new JSDOM('', { url: 'https://labels.example/' });
+  const storage = backing.window.localStorage;
+  storage.setItem(key, JSON.stringify(rows));
+  t.after(() => backing.window.close());
+  const open = () => {
+    const { app, dom, document } = setup(undefined, {
+      url: 'https://labels.example/#ip-labels',
+      scheduleLabelRender(callback) { queue.push(callback); return callback; },
+      configureWindow(win) { Object.defineProperty(win, 'localStorage', { value: storage }); }
+    });
+    t.after(() => { app.destroy(); dom.window.close(); });
+    drain(queue);
+    const get = selector => document.querySelector(selector);
+    return { get, win: dom.window, save(ip, label) {
+      get('#ip-label-address').value = ip;
+      get('#ip-label-name').value = label;
+      get('#ip-label-form').requestSubmit(); drain(queue);
+    } };
+  };
+  return { open, stored: () => JSON.parse(storage.getItem(key)) };
+}
+
+test('two tabs adding different IPs keep both labels after reload', t => {
+  const { open, stored } = labelTabs(t);
+  const a = open(), b = open();
+  a.save('192.0.2.2', 'A'); b.save('192.0.2.1', 'B');
+  assert.deepEqual(stored().map(row => row.label), ['B', 'A']);
+  const reloaded = open();
+  assert.equal(reloaded.get('[data-ip="192.0.2.2"] [data-field="label"]').value, 'A');
+  assert.equal(reloaded.get('[data-ip="192.0.2.1"] [data-field="label"]').value, 'B');
+});
+
+test('label writes under a Web Lock recheck storage and editor ownership after waiting', async t => {
+  const queued = [];
+  const key = 'checknetwork.ip-labels.v1';
+  const { dom, app, document } = setup(undefined, {
+    configureWindow(win) {
+      win.localStorage.setItem(key, '[]');
+      Object.defineProperty(win.navigator, 'locks', { value: {
+        request(name, options, callback) {
+          assert.equal(name, key);
+          return new Promise(resolve => queued.push(() => resolve(callback())));
+        }
+      } });
+    }
+  });
+  t.after(() => { app.destroy(); dom.window.close(); });
+  const save = ip => {
+    document.querySelector('#ip-label-address').value = ip;
+    document.querySelector('#ip-label-name').value = 'pending';
+    document.querySelector('#ip-label-form').requestSubmit();
+    assert.equal(queued.length, 1);
+  };
+  const stored = () => JSON.parse(dom.window.localStorage.getItem(key));
+  save('192.0.2.1');
+  assert.deepEqual(stored(), []);
+  dom.window.localStorage.setItem(key, JSON.stringify(labelRows(1)));
+  queued.shift()(); await flush();
+  assert.deepEqual(stored().map(row => row.label), ['node-0', 'pending']);
+  save('192.0.2.2');
+  document.querySelector('#ip-label-name').value = 'unsubmitted';
+  queued.shift()(); await flush();
+  assert.equal(document.querySelector('#ip-label-name').value, 'unsubmitted');
+  assert.equal(stored().length, 2);
+  save('192.0.2.3');
+  app.destroy(); queued.shift()(); await flush();
+  assert.equal(stored().length, 2);
+});
+
+test('stale edits, retries, deletions and imports cannot replace a newer IP label', async t => {
+  const [row] = labelRows(1);
+  const { open, stored } = labelTabs(t, [row]);
+  const a = open(), b = open();
+  const input = b.get('#ip-label-rows [data-field="note"]');
+  const file = b.get('#ip-label-import');
+  let finish;
+  Object.defineProperty(file, 'files', { value: [{ name: 'labels.json', size: 128,
+    text: () => new Promise(resolve => { finish = resolve; }) }] });
+  file.dispatchEvent(new b.win.Event('change', { bubbles: true }));
+  a.save(row.ip, 'newer');
+  const check = () => {
+    assert.deepEqual(stored(), [{ ip: row.ip, label: 'newer', note: '' }]);
+    assert.match(b.get('#ip-label-message').textContent, /다른 탭/);
+  };
+  finish(JSON.stringify([row])); await flush(); check();
+  assert.equal(b.get('#ip-label-import-retry').disabled, false);
+  b.save(row.ip, 'unsaved'); check();
+  assert.equal(b.get('#ip-label-name').value, 'unsaved');
+  input.value = 'draft'; input.dispatchEvent(new b.win.Event('change', { bubbles: true })); check();
+  b.get('#ip-label-edit-retry').click(); check();
+  b.get('.mapping-delete:not(#topology-label-delete)').click(); check();
+  assert.equal(input.value, 'draft');
+  b.get('#topology-label-address').value = row.ip;
+  b.get('#topology-label-delete').click();
+  assert.match(b.get('#topology-label-message').textContent, /다른 탭/);
+  check();
+});
+
+function queuedLabels(t) {
+  const key = 'checknetwork.ip-labels.v1';
+  const queue = [], locks = [];
+  const { dom, app, document } = setup(undefined, {
+    url: 'https://labels.example/#ip-labels',
+    scheduleLabelRender(callback) { queue.push(callback); return callback; },
+    configureWindow(win) {
+      win.localStorage.setItem(key, JSON.stringify(labelRows(1)));
+      Object.defineProperty(win.navigator, 'locks', { value: {
+        request: (name, options, callback) => new Promise(resolve => locks.push(() => resolve(callback())))
+      } });
+    }
+  });
+  t.after(() => { app.destroy(); dom.window.close(); });
+  drain(queue);
+  const stored = () => JSON.parse(dom.window.localStorage.getItem(key));
+  const release = async () => { locks.shift()(); await flush(); drain(queue); };
+  return { dom, document, queue, locks, key, stored, release };
+}
+
+test('a queued whole-row save cannot retire a later table edit for the same IP', async t => {
+  const { dom, document, stored, release } = queuedLabels(t);
+  const [row] = stored();
+  document.querySelector('#ip-label-address').value = row.ip;
+  document.querySelector('#ip-label-name').value = 'manual';
+  document.querySelector('#ip-label-form').requestSubmit();
+  const note = document.querySelector('#ip-label-rows [data-field="note"]');
+  note.value = 'later note';
+  note.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await release();
+  assert.deepEqual(stored(), [{ ...row, label: 'manual', note: '' }]);
+  await release();
+  assert.deepEqual(stored(), [{ ...row, label: 'manual', note: 'later note' }]);
+  assert.equal(document.querySelector('#ip-label-rows [data-field="note"]').value, 'later note');
+});
+
+test('a queued merge leaves the next focused field editable until its own change commits', async t => {
+  const { dom, document, key, stored, release } = queuedLabels(t);
+  const [row, other] = labelRows(2);
+  dom.window.localStorage.setItem(key, JSON.stringify([row, other]));
+  const label = document.querySelector('#ip-label-rows [data-field="label"]');
+  label.value = 'new label';
+  label.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  const note = document.querySelector('#ip-label-rows [data-field="note"]');
+  note.focus(); note.value = 'still typing';
+  note.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await release();
+  assert.deepEqual(stored(), [{ ...row, label: 'new label' }, other]);
+  assert.equal(document.activeElement === note, true, 'must not replace the active input');
+  assert.equal(note.value, 'still typing');
+  note.value += '...';
+  note.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  note.blur(); await release();
+  assert.deepEqual(stored(), [{ ...row, label: 'new label', note: 'still typing...' }, other]);
+  assert.equal(document.querySelectorAll('#ip-label-rows tr[data-ip]').length, 2);
+});
+
+test('a table edit waiting for another tab survives immediate navigation and remount', async t => {
+  const { dom, document, queue, locks, key } = queuedLabels(t);
+  const field = () => document.querySelector('#ip-label-rows [data-field="note"]');
+  const original = field();
+  original.value = 'queued edit';
+  original.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  document.querySelector('[data-view-link="diagnostics"]').click();
+  document.querySelector('[data-view-link="ip-labels"]').click(); drain(queue);
+  assert.equal(original.isConnected, false);
+  assert.equal(locks.length, 1);
+  locks.shift()(); await flush(); drain(queue);
+  assert.equal(JSON.parse(dom.window.localStorage.getItem(key))[0].note, 'queued edit');
+  assert.equal(field().value, 'queued edit');
+});
+
 test('native Storage quota preserves valid labels when optional-note normalization grows', async t => {
   const key = 'checknetwork.ip-labels.v1';
   const original = JSON.stringify([{ ip: '8.8.8.8', label: 'Existing alias' }]);

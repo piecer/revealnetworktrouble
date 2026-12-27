@@ -192,6 +192,7 @@ func TestCommittedCompactCanonicalFixturesMatchGoProducerBytes(t *testing.T) {
 		report func(*testing.T) diagnostic.Report
 	}{
 		{name: "compact-asn-context-report.json", report: compactASNContextFixtureReport},
+		{name: "enrichment-disabled-compact-report.json", report: disabledEnrichmentFixtureReport},
 		{name: "compact-zero-route-report.json", report: compactZeroRouteFixtureReport},
 		{name: "compact-zero-node-attempt-report.json", report: compactZeroNodeAttemptFixtureReport},
 		{name: "compact-empty-asn-report.json", report: compactEmptyASNFixtureReport},
@@ -276,6 +277,7 @@ func TestCommittedConsumerFixturesMatchGoProducerBytes(t *testing.T) {
 		report func(*testing.T) diagnostic.Report
 	}{
 		{name: "checker-execution-report.json", report: checkerExecutionFixtureReport},
+		{name: "enrichment-disabled-report.json", report: disabledEnrichmentFixtureReport},
 		{name: "enrichment-upstream-report.json", report: func(t *testing.T) diagnostic.Report {
 			return enrichmentFixtureReport(t, "111111111111111111111111", []string{"8.8.8.8", "1.1.1.1"}, fixtureGeoIPLookup(func(ip net.IP) (diagnostic.IPMetadata, error) {
 				return fixtureMetadata(ip, diagnostic.GeoIPSourceUpstream), nil
@@ -494,6 +496,19 @@ func runFixtureResult(t *testing.T, reportID string, target diagnostic.Target, r
 	return report
 }
 
+func disabledEnrichmentFixtureReport(t *testing.T) diagnostic.Report {
+	t.Helper()
+	lookup := diagnostic.NewIPWhoIsLookup(nil, "https://geo.example/")
+	lookup.SetDisabled(true)
+	report := enrichmentFixtureReport(t, "555555555555555555555556", []string{"8.8.8.8", "1.1.1.1"}, lookup, 0)
+	coverage := report.Analysis.Coverage
+	if coverage.Enrichment[0].Source != diagnostic.EnrichmentSourceDisabled || len(coverage.ProviderFailures) != 0 ||
+		len(coverage.Limitations) != 1 || coverage.Limitations[0].Code != diagnostic.CoverageConfigurationDisabled {
+		t.Fatalf("disabled GeoIP misclassified: %+v", coverage)
+	}
+	return report
+}
+
 func enrichmentFixtureReport(t *testing.T, reportID string, ips []string, lookup diagnostic.GeoIPLookup, maxAgeMS int64) diagnostic.Report {
 	t.Helper()
 	checker := diagnostic.NewInjectedTracerouteChecker(func(context.Context, string, ...string) ([]byte, error) {
@@ -520,7 +535,11 @@ func enrichmentFixtureReport(t *testing.T, reportID string, ips []string, lookup
 		t.Fatal(err)
 	}
 	normalizeFixtureReport(&report, 9)
-	if report.Summary.Total != 1 || report.Summary.Passed != 1 || report.Summary.Failed != 0 || report.Status != diagnostic.StatusHealthy || report.Analysis.Verdict != diagnostic.VerdictHealthy {
+	wantVerdict := diagnostic.VerdictHealthy
+	if coverage.Source == diagnostic.EnrichmentSourceDisabled {
+		wantVerdict = diagnostic.VerdictInconclusive
+	}
+	if report.Summary.Total != 1 || report.Summary.Passed != 1 || report.Summary.Failed != 0 || report.Status != diagnostic.StatusHealthy || report.Analysis.Verdict != wantVerdict {
 		t.Fatalf("inconsistent enrichment report: status=%s summary=%+v verdict=%s", report.Status, report.Summary, report.Analysis.Verdict)
 	}
 	if len(report.Analysis.Coverage.Enrichment) != 1 || !reflect.DeepEqual(report.Analysis.Coverage.Enrichment[0], coverage) {

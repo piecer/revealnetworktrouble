@@ -89,6 +89,8 @@ def parse_suite(source: Path, forbidden_class: str) -> SuiteResult:
         if name == "testsuite" and attributes.get("name") == forbidden_class:
             fail(f"Android unit-test XML contains forbidden suite {forbidden_class}: {source}")
         if name == "testcase":
+            if depth != 2:
+                fail(f"Android unit-test testcase must be a direct child of the root suite: {source}")
             classname = attributes.get("classname")
             if classname is None:
                 fail(f"Android unit-test testcase lacks classname: {source}")
@@ -147,7 +149,13 @@ def parse_suite(source: Path, forbidden_class: str) -> SuiteResult:
         fail(f"Android unit-test XML reports zero tests: {source}")
     if errors != 0 or failures != 0:
         fail(f"Android unit-test XML reports failures or errors: {source}")
-    return SuiteResult(tests, root_attributes.get("name", ""), len(testcase_classes), tuple(testcase_classes))
+    testcase_count = len(testcase_classes)
+    if tests != testcase_count:
+        fail(
+            f"Android unit-test XML testcase count mismatch: {source} "
+            f"(declared {tests}, found {testcase_count})"
+        )
+    return SuiteResult(tests, root_attributes.get("name", ""), testcase_count, tuple(testcase_classes))
 
 
 def validate_binary_companion(root: Path) -> None:
@@ -238,7 +246,9 @@ def collect_xml(root: Path) -> List[Path]:
     return sorted(files, key=lambda path: os.fsencode(str(path)))
 
 
-def verify_variant(root: Path, variant: str, expected_class: str, forbidden_class: str) -> None:
+def verify_variant(
+    root: Path, variant: str, expected_class: str, forbidden_class: str, *, report: bool = True
+) -> int:
     files = collect_xml(root)
     expected_basename = f"TEST-{expected_class}.xml"
     expected_files = [path for path in files if path.name == expected_basename]
@@ -247,34 +257,52 @@ def verify_variant(root: Path, variant: str, expected_class: str, forbidden_clas
 
     total = 0
     expected_tests = 0
+    suite_names: set[str] = set()
     for source in files:
         suite = parse_suite(source, forbidden_class)
-        total += suite.tests
+        # A renamed XML is not another Gradle suite. The variant contract
+        # class must also never contribute cases through an ordinary suite.
+        if suite.root_name in suite_names or (
+            source != expected_files[0] and expected_class in suite.testcase_classes
+        ):
+            fail(f"Android {variant} duplicate suite identity: {source}")
+        suite_names.add(suite.root_name)
+        total += suite.testcase_count
         if source == expected_files[0]:
             if suite.root_name != expected_class:
                 fail(f"Android {variant} expected suite name mismatch: {source}")
-            if suite.testcase_count != suite.tests or any(name != expected_class for name in suite.testcase_classes):
+            if any(name != expected_class for name in suite.testcase_classes):
                 fail(f"Android {variant} expected suite class identity mismatch: {source}")
             expected_tests = suite.tests
 
     if total <= 0 or expected_tests <= 0:
         fail(f"Android {variant} unit-test XML reports zero collected tests: {root}")
-    print(
-        f"Android {variant} unit-test collection verified: {root} "
-        f"({total} tests; {expected_tests} variant-contract tests)"
-    )
+    if report:
+        print(
+            f"Android {variant} unit-test collection verified: {root} "
+            f"({total} tests; {expected_tests} variant-contract tests)"
+        )
+    return total
 
 
 def main(arguments: List[str]) -> int:
+    counts_only = arguments[:1] == ["--counts"]
+    if counts_only:
+        arguments = arguments[1:]
     if len(arguments) != 2:
-        print(f"usage: {Path(sys.argv[0]).name} DEBUG-TEST-RESULT-DIR RELEASE-TEST-RESULT-DIR", file=sys.stderr)
+        print(
+            f"usage: {Path(sys.argv[0]).name} [--counts] DEBUG-TEST-RESULT-DIR RELEASE-TEST-RESULT-DIR",
+            file=sys.stderr,
+        )
         return 2
     try:
-        verify_variant(Path(arguments[0]), "debug", DEBUG_CLASS, RELEASE_CLASS)
-        verify_variant(Path(arguments[1]), "release", RELEASE_CLASS, DEBUG_CLASS)
+        debug = verify_variant(Path(arguments[0]), "debug", DEBUG_CLASS, RELEASE_CLASS, report=not counts_only)
+        release = verify_variant(Path(arguments[1]), "release", RELEASE_CLASS, DEBUG_CLASS, report=not counts_only)
     except VerificationError as error:
         print(error, file=sys.stderr)
         return 1
+    if counts_only:
+        print(debug, release)
     return 0
 
 
