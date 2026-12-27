@@ -3,10 +3,20 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/network-troubleshooting-company/checknetwork/backend/api"
+	"github.com/network-troubleshooting-company/checknetwork/backend/diagnostic"
+	"github.com/network-troubleshooting-company/checknetwork/frontend"
 )
 
 func TestLoadRuntimeConfigRejectsTrustedLocalNonLoopbackBinding(t *testing.T) {
@@ -202,5 +212,130 @@ func TestComposeResolvedExposureBoundary(t *testing.T) {
 	overriddenConfig, err := loadRuntimeConfig(testEnvironment(overridden["api"].Environment))
 	if err != nil || strings.Join(overriddenConfig.server.AllowedOrigins, ",") != "http://10.0.0.5:8090" {
 		t.Fatalf("caller override did not reach the runtime contract: %v", err)
+	}
+}
+
+// Read only the inline assignments on the actual launch command. Never execute
+// Markdown, and let a profile-only recipe exercise Compose's unmodified defaults.
+func standaloneWebRecipe(t *testing.T, page string) map[string]string {
+	t.Helper()
+	launch := regexp.MustCompile("(?m)^```(?:bash|sh)\n" +
+		`COMPOSE_PROFILES=(standalone-web)(?: CHECKNETWORK_ALLOWED_ORIGINS=(\S+))? docker compose up --build --wait` + "\n```$")
+	matches := launch.FindAllStringSubmatch(repositoryFile(t, page), -1)
+	if len(matches) != 1 {
+		t.Fatalf("%s: expected one standalone-web Compose launch block, got %d", page, len(matches))
+	}
+	env := map[string]string{"COMPOSE_PROFILES": matches[0][1]}
+	if origins := matches[0][2]; origins != "" {
+		env["CHECKNETWORK_ALLOWED_ORIGINS"] = origins
+	}
+	return env
+}
+
+func TestComposeResolvedWebCORS(t *testing.T) {
+	source := repositoryFile(t, "compose.yaml")
+	t.Run("single-port", func(t *testing.T) {
+		checkComposeReportCORS(t, mustResolve(t, source, nil, nil)["api"].Environment, "8090")
+	})
+	t.Run("profile-alone", func(t *testing.T) {
+		checkComposeReportCORS(t, mustResolve(t, source, nil, []string{"standalone-web"})["api"].Environment, "8090")
+	})
+	for _, page := range []string{"README.md", "README.en.md", "docs/OPERATIONS.md"} {
+		t.Run(page, func(t *testing.T) {
+			env := standaloneWebRecipe(t, page)
+			services := mustResolve(t, source, env, []string{env["COMPOSE_PROFILES"]})
+			web := services["web"]
+			if len(web.Ports) != 1 || web.Ports[0].Published != "3000" || web.BuildArgs["API_PORT"] != "8090" {
+				t.Fatalf("unexpected standalone Web publication or API port: %+v", web)
+			}
+			checkComposeReportCORS(t, services["api"].Environment, web.Ports[0].Published)
+		})
+	}
+}
+
+func TestRealComposeCLIWebCORS(t *testing.T) {
+	requireComposeIntegration(t)
+	t.Run("single-port", func(t *testing.T) {
+		defaults := runRealComposeCLI(t, nil)
+		checkComposeReportCORS(t, defaults.Services["api"].Environment, "8090")
+	})
+	t.Run("standalone-web", func(t *testing.T) {
+		// Let Compose select the profile from the documented environment, not --profile.
+		standalone := runRealComposeCLI(t, standaloneWebRecipe(t, "README.md"))
+		web, backend := standalone.Services["web"], standalone.Services["api"]
+		if len(web.Ports) != 1 || web.Ports[0].Published != "3000" || len(backend.Ports) != 1 ||
+			backend.Ports[0].Published != "8090" || web.Build.Args["API_PORT"] != backend.Ports[0].Published {
+			t.Fatal("standalone recipe did not resolve Web :3000 with API :8090")
+		}
+		checkComposeReportCORS(t, backend.Environment, web.Ports[0].Published)
+	})
+}
+
+func checkComposeReportCORS(t *testing.T, env map[string]string, port string) {
+	t.Helper()
+	config, err := loadRuntimeConfig(testEnvironment(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := []string{"http://localhost:" + port, "http://127.0.0.1:" + port}
+	if env["CHECKNETWORK_ALLOWED_ORIGINS"] != strings.Join(allowed, ",") || !slices.Equal(config.server.AllowedOrigins, allowed) {
+		t.Errorf("resolved origins %q, runtime %q, want only %q", env["CHECKNETWORK_ALLOWED_ORIGINS"], config.server.AllowedOrigins, allowed)
+	}
+	var calls atomic.Int32
+	runner := diagnostic.NewRunner(noNetworkChecker{calls: &calls})
+	handler, err := api.NewServerWithConfig(runner, slog.New(slog.NewTextHandler(io.Discard, nil)), "test", config.server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.webUI {
+		handler = frontend.WithUI(handler)
+	}
+	for _, origin := range []string{
+		"http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8090", "http://127.0.0.1:8090",
+		"http://localhost:3001", "https://untrusted.example",
+	} {
+		t.Run(origin, func(t *testing.T) {
+			const url = "http://localhost:8090/api/v1/reports?geo_details=1"
+			before := calls.Load()
+			preflight := httptest.NewRequest(http.MethodOptions, url, nil)
+			preflight.Header.Set("Origin", origin)
+			preflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
+			preflight.Header.Set("Access-Control-Request-Headers", "content-type")
+			options := httptest.NewRecorder()
+			handler.ServeHTTP(options, preflight)
+			if options.Code != http.StatusNoContent || options.Body.Len() != 0 || calls.Load() != before {
+				t.Fatalf("unexpected preflight: status=%d body=%q checker calls=%d", options.Code, options.Body, calls.Load()-before)
+			}
+
+			// CORS controls browser access, not authentication. A direct POST still
+			// runs the report even when a browser would stop after the preflight.
+			post := httptest.NewRequest(http.MethodPost, url, strings.NewReader(`{"targets":[{"kind":"dns","address":"cors.example"}]}`))
+			post.Header.Set("Origin", origin)
+			post.Header.Set("Content-Type", "application/json")
+			report := httptest.NewRecorder()
+			handler.ServeHTTP(report, post)
+			if report.Code != http.StatusOK || calls.Load() != before+1 {
+				t.Fatalf("unexpected report: status=%d checker calls=%d", report.Code, calls.Load()-before)
+			}
+			pre, actual := options.Result().Header, report.Result().Header
+			if !slices.Contains(allowed, origin) {
+				for _, header := range []string{"Access-Control-Allow-Origin", "Access-Control-Allow-Methods", "Access-Control-Allow-Headers"} {
+					if pre.Values(header) != nil || actual.Values(header) != nil {
+						t.Errorf("unexpected %s for %s: OPTIONS=%v POST=%v", header, origin, pre.Values(header), actual.Values(header))
+					}
+				}
+				return
+			}
+			for method, h := range map[string]http.Header{"OPTIONS": pre, "POST": actual} {
+				if !slices.Equal(h.Values("Access-Control-Allow-Origin"), []string{origin}) || h.Get("Vary") != "Origin" {
+					t.Errorf("%s missing CORS for %s: %v", method, origin, h)
+				}
+			}
+			methods := strings.Split(pre.Get("Access-Control-Allow-Methods"), ", ")
+			headers := strings.Split(pre.Get("Access-Control-Allow-Headers"), ", ")
+			if !slices.Contains(methods, http.MethodPost) || !slices.Contains(headers, "Content-Type") {
+				t.Errorf("preflight did not allow JSON POST: %v", pre)
+			}
+		})
 	}
 }

@@ -32,7 +32,17 @@ curl --fail http://127.0.0.1:8090/readyz
 curl --fail http://127.0.0.1:8090/api/v1/health
 ```
 
-Browser and API share one origin: `http://localhost:8090`. Container API port: 8080. The two-port layout is opt-in with `COMPOSE_PROFILES=standalone-web` (Web `3000`, API `8090`); `CHECKNETWORK_API_PORT=18090` changes the host publication and the standalone Web build-time API default together, so rebuild the Web image when changing it.
+Browser and API share one origin: `http://localhost:8090`. Container API port: 8080.
+
+For **two ports**, run this instead. The `standalone-web` profile adds the Web service but does not change the API's CORS allowlist, so specify the Web origins in the same command:
+
+```sh
+COMPOSE_PROFILES=standalone-web CHECKNETWORK_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000 docker compose up --build --wait
+```
+
+Open `http://localhost:3000` or `http://127.0.0.1:3000`. The API URL is `http://localhost:8090`. If you change `CHECKNETWORK_WEB_PORT`, update both Web origins to match. Allow only origins you control. `CHECKNETWORK_API_PORT=18090` changes the host publication and the standalone Web build-time API default together, so rebuild the Web image when changing it.
+
+Stop the default stack with `docker compose down` or the two-port stack with `docker compose --profile standalone-web down`.
 
 `/livez` checks process liveness; `/readyz` includes startup traceroute capability and draining; `/api/v1/health` reports build identity. A successful health response does not prove readiness or release provenance.
 
