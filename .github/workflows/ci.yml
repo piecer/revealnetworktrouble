@@ -30,6 +30,9 @@ jobs:
         run: |
           mkdir -p "$CI_EVIDENCE_DIR"
           make ci-quick ci-workflows 2>&1 | tee "$CI_EVIDENCE_DIR/quick.log"
+      - name: Cross-check Compose configuration on PRs
+        if: github.event_name == 'pull_request'
+        run: make test-integration 2>&1 | tee "$CI_EVIDENCE_DIR/compose-config.log"
       - name: Preserve Quick evidence even on failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

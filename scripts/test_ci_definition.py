@@ -196,14 +196,19 @@ class PipelineDefinitionTests(unittest.TestCase):
         self.assertIn("if: inputs.android == 'true' && github.workflow == 'CI'\n", seed[0])
         self.assertLess(steps.index(cache), steps.index(seed[0]))
 
-    def test_pr_android_and_independent_browser_jobs_use_canonical_gates(self):
+    def test_pr_jobs_use_canonical_gates(self):
         body = (ROOT / '.github/workflows/ci.yml').read_text()
         self.assertRegex(body, r'(?m)^name: CI$')
         pairs = re.findall(r'^  ([a-z_]+):\n(.*?)(?=^  [a-z_]+:|\Z)', body.split('\njobs:\n', 1)[1], re.M | re.S)
         jobs = dict(pairs)
         self.assertEqual(len(pairs), len(jobs), 'no duplicate jobs')
-        for name in ('full', 'android_pr', 'browser', 'required'):
+        for name in ('quick', 'full', 'android_pr', 'browser', 'required'):
             self.assertIn(name, jobs)
+        # Full is intentionally skipped on PRs; Quick must run the real CLI gate.
+        checks, upload = jobs['quick'].split('      - name: Preserve Quick evidence', 1)
+        self.assertIn("        if: github.event_name == 'pull_request'\n"
+                      '        run: make test-integration 2>&1 | tee "$CI_EVIDENCE_DIR/compose-config.log"\n', checks)
+        self.assertIn('if: always()', upload)
         for job in ('full', 'android_pr'):
             self.assertIn("uses: ./.github/actions/toolchain\n        with:\n          android: 'true'", jobs[job])
             self.assertNotIn('cache-hit', jobs[job])

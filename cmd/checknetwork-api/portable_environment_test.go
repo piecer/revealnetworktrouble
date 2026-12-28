@@ -47,6 +47,36 @@ func TestComposeIntegrationMakeTargetRunsExplicitChecks(t *testing.T) {
 	}
 }
 
+func TestComposeConfigIsolatedFromLongTempPaths(t *testing.T) {
+	// Check the actual child environment even on hosts whose Compose plugin
+	// doesn't validate the socket path for a render-only operation.
+	bin := t.TempDir()
+	long := filepath.Join(bin, strings.Repeat("x", 120))
+	if err := os.Mkdir(long, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const docker = `#!/bin/sh
+set -eu
+test "${#HOME}" -gt 107
+test -d "$HOME"
+test "$DOCKER_CONFIG" = "$HOME"
+test "$TMPDIR" = "$HOME"
+test "$DOCKER_HOST" = unix:///dev/null/no-daemon.sock
+printf '%s\n' '{"services":{"api":{}}}'
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("TMPDIR", long)
+	t.Setenv("CHECKNETWORK_RUN_INTEGRATION_TESTS", "1")
+	t.Run("standalone-web", func(t *testing.T) {
+		if _, ok := runRealComposeCLI(t, nil, "standalone-web").Services["api"]; !ok {
+			t.Fatal("isolated Compose command did not return its service")
+		}
+	})
+}
+
 func TestComposeChecksAreOptionalWithoutDocker(t *testing.T) {
 	t.Run("TestRealComposeCLIResolvesIdenticallyToPureResolver", func(t *testing.T) {
 		// Only the cross-check depends on Docker; execute it with no Docker rather than
