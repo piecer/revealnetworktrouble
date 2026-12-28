@@ -71,7 +71,8 @@ textarea:focus { border-color:#6b754e; box-shadow:0 0 0 2px rgba(201,255,70,.08)
 .topology-label-intro strong { color:#dfe5d7; font:700 10px ui-monospace,monospace; letter-spacing:.05em; }
 .topology-label-intro span { color:var(--text-3); font-size:9px; line-height:1.35; }
 .topology-label-form label { color:var(--muted); font-size:10px; }
-.topology-label-form input { margin-top:5px; padding:10px; font-size:11px; }
+.topology-label-form textarea,.ip-label-form textarea,.mapping-table textarea { display:block; min-height:0; font:inherit; }
+.topology-label-form input,.topology-label-form textarea { margin-top:5px; padding:10px; font-size:11px; }
 .topology-label-actions { display:flex; align-items:center; gap:7px; }
 .topology-label-actions .primary { height:39px; padding:0 15px; }
 .topology-label-form .mapping-message { grid-column:2/-1; min-height:14px; margin:0; }
@@ -86,7 +87,7 @@ textarea:focus { border-color:#6b754e; box-shadow:0 0 0 2px rgba(201,255,70,.08)
 .mapping-table td { padding:8px 12px; border-top:1px solid #2b2e29; }
 .mapping-table td:first-child { width:24%; }
 .mapping-table td:nth-child(2),.mapping-table td:nth-child(3) { width:33%; }
-.mapping-table input { padding:8px 9px; font-size:11px; font-variant-numeric:tabular-nums; }
+.mapping-table textarea { margin:0; padding:8px 9px; font-size:11px; font-variant-numeric:tabular-nums; }
 .mapping-table code { color:#dce2d5; font-size:11px; }
 .common-prefix-actions { display:flex; align-items:center; gap:14px; margin-top:16px; }
 #common-prefix-empty { margin-top:18px; }

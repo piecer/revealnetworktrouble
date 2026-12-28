@@ -42,6 +42,14 @@ func TestObservationIntegrityFixtureMatchesProducer(t *testing.T) {
 		t.Fatal(err)
 	}
 	normalizeFixtureReport(&report, 10)
+	if len(report.Analysis.Findings) != 1 || report.Analysis.Findings[0].Code != diagnostic.FindingTraceroutePartialReachability {
+		t.Fatalf("expected partial reachability: %+v", report.Analysis.Findings)
+	}
+	for _, issue := range report.Analysis.Coverage.Limitations {
+		if issue.Code == diagnostic.CoverageMalformedDetails {
+			t.Fatalf("completed reached and unreached attempts are not malformed: %+v", issue)
+		}
+	}
 	// FetchedAt is a provider clock; freeze derived age without bypassing the
 	// actual GeoIP decoder, cache, checker, Runner or compact serializer.
 	for i := range report.Analysis.Coverage.Enrichment {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -449,6 +450,47 @@ func TestAnalyzeContradictoryOrUnknownErrorIsInconclusive(t *testing.T) {
 		if analysis.Verdict != VerdictInconclusive || len(analysis.Findings) != 0 || len(analysis.Coverage.Limitations) == 0 {
 			t.Fatalf("result=%+v analysis=%+v", result, analysis)
 		}
+	}
+}
+
+func TestAnalysisActionsFollowEvidenceKindAtSameAddress(t *testing.T) {
+	for _, tc := range []struct{ code, general, trace string }{
+		{"timeout", "Verify the timeout", "Repeat the timed-out trace"},
+		{"cancelled", "Repeat the cancelled check", "Repeat the cancelled trace"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			dns := Result{Kind: KindDNS, Address: "same.example", Status: StatusUnreachable, ErrorCode: tc.code}
+			trace := dns
+			trace.Kind = KindTraceroute
+			trace.Details = map[string]any{
+				"attempts_total": 1, "attempts_reached": 0, "attempts_failed": 1, "attempts_unreached": 0,
+				"attempts_execution_failed": 1, "attempts_timed_out": 1, "attempts_cancelled": 0,
+			}
+			if tc.code == "cancelled" {
+				trace.Details["attempts_timed_out"], trace.Details["attempts_cancelled"] = 0, 1
+			}
+			for _, results := range [][]Result{{dns, trace, dns}, {trace, dns, dns}} {
+				a := Analyze(results, analysisTestNow)
+				if len(a.Findings) != 2 || len(a.Evidence) != 3 {
+					t.Fatalf("unexpected findings or evidence: %+v", a)
+				}
+				actions := map[string]string{}
+				for _, action := range a.Actions {
+					actions[action.ID] = action.Title
+				}
+				for _, f := range a.Findings {
+					for _, e := range a.Evidence {
+						if !slices.Contains(f.EvidenceIDs, e.ID) {
+							continue
+						}
+						want := map[Kind]string{KindDNS: tc.general, KindTraceroute: tc.trace}[e.Kind]
+						if len(f.ActionIDs) != 1 || actions[f.ActionIDs[0]] != want {
+							t.Errorf("%s finding %s uses %v from %v; want %q", e.Kind, f.ID, f.ActionIDs, actions, want)
+						}
+					}
+				}
+			}
+		})
 	}
 }
 

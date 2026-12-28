@@ -11,23 +11,28 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/checknetwork-web-archive-real.XXXXXX")
 inventory_started=false
 
 inventory_images() {
-    docker image ls --all --quiet --no-trunc | LC_ALL=C sort -u
+    docker image ls --all --quiet --no-trunc >"$tmp/listing" || return 1
+    LC_ALL=C sort -u "$tmp/listing"
 }
 inventory_tags() {
-    docker image ls --all --no-trunc --digests --format '{{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.ID}}' | LC_ALL=C sort
+    docker image ls --all --no-trunc --digests --format '{{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.ID}}' >"$tmp/listing" || return 1
+    LC_ALL=C sort "$tmp/listing"
 }
 inventory_containers() {
-    docker container ls --all --no-trunc --format '{{.ID}}\t{{.Image}}\t{{.Names}}' | LC_ALL=C sort
+    docker container ls --all --no-trunc --format '{{.ID}}\t{{.Image}}\t{{.Names}}' >"$tmp/listing" || return 1
+    LC_ALL=C sort "$tmp/listing"
 }
 inventory_networks() {
-    docker network ls --no-trunc --format '{{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}' | LC_ALL=C sort
+    docker network ls --no-trunc --format '{{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}' >"$tmp/listing" || return 1
+    LC_ALL=C sort "$tmp/listing"
 }
 
 compare_inventory() {
-    inventory_images >"$tmp/images.after"
-    inventory_tags >"$tmp/tags.after"
-    inventory_containers >"$tmp/containers.after"
-    inventory_networks >"$tmp/networks.after"
+    # Cleanup calls this in a conditional, where set -e alone is not effective.
+    inventory_images >"$tmp/images.after" || return 1
+    inventory_tags >"$tmp/tags.after" || return 1
+    inventory_containers >"$tmp/containers.after" || return 1
+    inventory_networks >"$tmp/networks.after" || return 1
     inventory_ok=true
     if ! cmp -s "$tmp/images.before" "$tmp/images.after"; then
         printf '%s\n' 'daemon image inventory changed' >&2
@@ -143,9 +148,12 @@ cmp -s "$result_one" "$result_two" || {
     exit 1
 }
 
-base_sha=$(sha256sum "$base_archive_one" | cut -d ' ' -f 1)
-derived_sha=$(sha256sum "$archive_one" | cut -d ' ' -f 1)
-python3 - "$base_sha" "$derived_sha" "$result_one" <<'PY'
+base_sha=$(sha256sum <"$base_archive_one")
+derived_sha=$(sha256sum <"$archive_one")
+# Publish only after the final inventories are known to match.
+inventory_started=false
+compare_inventory
+python3 - "${base_sha%% *}" "${derived_sha%% *}" "$result_one" <<'PY'
 import json
 import sys
 result = json.load(open(sys.argv[3], encoding="utf-8"))

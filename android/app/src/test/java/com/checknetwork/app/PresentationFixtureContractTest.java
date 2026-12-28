@@ -26,7 +26,7 @@ import org.robolectric.RobolectricTestRunner;
 
 @RunWith(RobolectricTestRunner.class)
 public final class PresentationFixtureContractTest {
-    private static final String FIXTURE_SHA256 = "67649607d2589238d8854b93457fd86b3a8b8432bdaeffbe6d4d0366d00d8eff";
+    private static final String FIXTURE_SHA256 = "197b85ac80841d6e5c0904b1e3ca8801c75c91c4c94ff259e51aafba6ad01a79";
     private static final String GREETING_SCOPE = AnalysisPresentationRegistry.GREETING_SCOPE;
 
     @Test public void exactProducerFixtureClosesEveryLocalRegistryAndEveryScenarioRenders() throws Exception {

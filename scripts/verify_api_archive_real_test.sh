@@ -16,10 +16,12 @@ extract_two=$tmp/extract-two
 mkdir -m 0700 "$extract_one" "$extract_two"
 
 inventory_images() {
-    docker image ls --all --quiet --no-trunc | LC_ALL=C sort -u
+    docker image ls --all --quiet --no-trunc >"$tmp/listing" || return 1
+    LC_ALL=C sort -u "$tmp/listing"
 }
 inventory_tags() {
-    docker image ls --all --no-trunc --digests --format '{{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.ID}}' | LC_ALL=C sort
+    docker image ls --all --no-trunc --digests --format '{{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.ID}}' >"$tmp/listing" || return 1
+    LC_ALL=C sort "$tmp/listing"
 }
 
 inventory_images >"$tmp/images.before"

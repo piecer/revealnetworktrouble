@@ -189,6 +189,45 @@ test('corrupt or concurrently modified storage and failed writes never silently 
   assert.match(ui.get('#tls-message').textContent, /저장/);
 });
 
+test('other tabs can remove TLS sites without leaving stale retries or losing the draft', async t => {
+  const sites = ['https://a.test', 'https://b.test'];
+  let signal, finish, calls = 0;
+  const ui = setup(t, (_url, options) => {
+    calls++; signal = options.signal;
+    return new Promise(resolve => { finish = resolve; });
+  }, JSON.stringify(sites));
+  const { window, get } = ui;
+  get('#tls-sites').value = 'draft.test';
+  get('#tls-check').click();
+  window.localStorage.setItem(TLS_SITE_KEY, JSON.stringify(sites.slice(1)));
+  window.dispatchEvent(new window.StorageEvent('storage', { key: TLS_SITE_KEY, storageArea: window.localStorage }));
+  assert.equal(signal.aborted, true);
+  finish(new Response(payload(sites.map(address => good(address, day))))); await tick();
+  assert.equal(ui.rows().length, 1);
+  assert.equal(get('[data-tls-retry]').dataset.tlsRetry, sites[1]);
+  assert.equal(ui.rows()[0].dataset.state, 'unchecked');
+  assert.equal(get('#tls-sites').value, 'draft.test');
+  window.localStorage.clear();
+  get('[data-tls-retry]').click(); // before the storage event is delivered
+  assert.equal(calls, 1);
+  assert.equal(ui.rows().length, 0);
+  assert.equal(get('#tls-check').disabled, true);
+});
+
+test('TLS checks revalidate storage before each later batch even if no storage event arrives', async t => {
+  const sites = Array.from({ length: 21 }, (_, i) => `https://s${i}.test`);
+  let calls = 0;
+  const ui = setup(t, async (_url, options) => {
+    calls++;
+    ui.window.localStorage.setItem(TLS_SITE_KEY, JSON.stringify(sites.slice(0, 20)));
+    return new Response(payload(JSON.parse(options.body).sites.map(address => good(address, day))));
+  }, JSON.stringify(sites));
+  ui.get('#tls-check').click(); await tick();
+  assert.equal(calls, 1);
+  assert.equal(ui.get('#tls-cancel').hidden, true);
+  assert.match(ui.get('#tls-message').textContent, /다른 탭/);
+});
+
 test('a broken or rate-limited batch never hides an earlier batch or triggers automatic retries', async t => {
   for (const failure of [new Response('CANARY', { status: 429 }), new Response('CANARY'), new Response('x'.repeat(16385))]) {
     let calls = 0;

@@ -121,8 +121,8 @@ google.com</textarea></label>
 
           <div class="topology-label-intro"><strong id="topology-label-title">노드 라벨 바로 편집</strong><span>개별 IP 노드 클릭: 로컬 표시 이름과 설명만 저장합니다. 원본 IP · 홉 · 지연 관측은 변경하지 않습니다.</span></div>
           <label><span id="topology-label-subject-label">IP 주소</span><input id="topology-label-address" placeholder="노드를 선택하거나 IP 입력" required></label>
-          <label>표시 라벨<input id="topology-label-name" maxlength="256" placeholder="서울 IDC 경계 라우터" required></label>
-          <label>설명<input id="topology-label-note" maxlength="1024" placeholder="선택 입력"></label>
+          <label>표시 라벨<textarea id="topology-label-name" rows="1" maxlength="256" placeholder="서울 IDC 경계 라우터" required></textarea></label>
+          <label>설명<textarea id="topology-label-note" rows="1" maxlength="1024" placeholder="선택 입력"></textarea></label>
           <div class="topology-label-actions"><button class="primary" type="submit">저장</button><button class="mapping-delete" id="topology-label-delete" type="button" hidden>삭제</button></div>
           <p id="topology-label-message" class="mapping-message" role="status"></p>
         </form>
@@ -166,8 +166,8 @@ google.com</textarea></label>
         <p class="section-description">IP에 장비명이나 지점명을 연결하면 토폴로지에서 라벨을 먼저 표시합니다. 데이터는 이 브라우저에 저장되며 CSV는 <code>ip,label,note</code>, JSON은 배열 또는 IP-라벨 객체 형식을 지원합니다.</p>
         <form id="ip-label-form" class="ip-label-form">
           <label>IP 주소<input id="ip-label-address" placeholder="203.0.113.10" required></label>
-          <label>표시 라벨<input id="ip-label-name" maxlength="256" placeholder="서울 IDC 경계 라우터" required></label>
-          <label>설명<input id="ip-label-note" maxlength="1024" placeholder="선택 입력"></label>
+          <label>표시 라벨<textarea id="ip-label-name" rows="1" maxlength="256" placeholder="서울 IDC 경계 라우터" required></textarea></label>
+          <label>설명<textarea id="ip-label-note" rows="1" maxlength="1024" placeholder="선택 입력"></textarea></label>
           <button class="primary" type="submit">매핑 추가</button>
         </form>
         <p id="ip-label-message" class="mapping-message" role="status"></p>

@@ -575,21 +575,28 @@ public final class MainActivity extends Activity {
         showRawShareFailure();
     }
 
+    private boolean hasRenderedRawReport(){
+        return readyRaw!=null&&presentationPhase==PresentationPhase.RENDERED&&installedCandidateOwner!=null
+                &&isCurrentReady(installedCandidateGeneration,installedCandidateOwner);
+    }
+
     private void renderRawShareState(RawShareRuntime.Snapshot snapshot){
         if(!hasActionAuthority()||!rawAttached)return;
+        // Cleanup can outlive its report. Keep recovery available without replacing a newer diagnosis.
+        boolean rendered=hasRenderedRawReport();
         switch(snapshot.phase()){
-            case CLEANING->{if(pendingRawShare!=null)status.setText(R.string.raw_share_state_cleaning);}
-            case PREPARING->{if(pendingRawShare!=null)status.setText(R.string.raw_share_state_preparing);}
-            case MATERIALIZED->{status.setText(R.string.raw_share_state_materialized);launchMaterializedRaw(snapshot);}
-            case GRANTED->status.setText(R.string.raw_share_state_granted);
-            case RETIRED->status.setText(R.string.raw_share_state_retired);
-            case DISPOSED->status.setText(R.string.raw_share_state_disposed);
-            case CLEANUP_FAILED->{pendingRawShare=null;showRawShareFailure();}
+            case CLEANING->{if(rendered&&pendingRawShare!=null)status.setText(R.string.raw_share_state_cleaning);}
+            case PREPARING->{if(rendered&&pendingRawShare!=null)status.setText(R.string.raw_share_state_preparing);}
+            case MATERIALIZED->{if(rendered)status.setText(R.string.raw_share_state_materialized);launchMaterializedRaw(snapshot);}
+            case GRANTED->{if(rendered)status.setText(R.string.raw_share_state_granted);}
+            case RETIRED->{if(rendered)status.setText(R.string.raw_share_state_retired);}
+            case DISPOSED->{if(rendered)status.setText(R.string.raw_share_state_disposed);}
+            case CLEANUP_FAILED->{pendingRawShare=null;if(error.getVisibility()!=View.VISIBLE)showRawShareFailure();}
             case IDLE->{
                 boolean failed=pendingRawShare!=null&&snapshot.failure()!=null;
                 pendingRawShare=null;
                 if(failed)showRawShareFailure();
-                else if(session.state().phase()==RequestState.Phase.READY)status.setText(R.string.state_ready);
+                else if(rendered)status.setText(R.string.state_ready);
             }
         }
         refreshRawShareEligibility();
@@ -599,14 +606,15 @@ public final class MainActivity extends Activity {
         RawShareRuntime.Phase phase=rawRuntime.snapshot().phase();
         boolean cleanupFailed=hasActionAuthority()&&rawAttached&&phase==RawShareRuntime.Phase.CLEANUP_FAILED;
         retryRawCleanup.setVisibility(cleanupFailed?View.VISIBLE:View.GONE);retryRawCleanup.setEnabled(cleanupFailed);
-        boolean rendered=readyRaw!=null&&presentationPhase==PresentationPhase.RENDERED&&installedCandidateOwner!=null&&isCurrentReady(installedCandidateGeneration,installedCandidateOwner);
-        shareRaw.setEnabled(hasActionAuthority()&&rawAttached&&rendered&&pendingRawShare==null&&rawWarningDialog==null&&(phase==RawShareRuntime.Phase.IDLE||phase==RawShareRuntime.Phase.GRANTED));
+        shareRaw.setEnabled(rawAttached&&hasRenderedRawReport()&&pendingRawShare==null&&rawWarningDialog==null&&(phase==RawShareRuntime.Phase.IDLE||phase==RawShareRuntime.Phase.GRANTED));
     }
 
     private void retryRawCleanup(){
         if(!hasActionAuthority()||!rawAttached||rawRuntime.snapshot().phase()!=RawShareRuntime.Phase.CLEANUP_FAILED)return;
         if(rawRuntime.retryCleanup()==RawShareRuntime.Admission.ACCEPTED){
-            pendingRawShare=null;hideError();status.setText(R.string.raw_share_state_cleaning);
+            pendingRawShare=null;
+            if(getString(R.string.raw_share_error).contentEquals(error.getText()))hideError();
+            if(hasRenderedRawReport())status.setText(R.string.raw_share_state_cleaning);
         }
         refreshRawShareEligibility();
     }

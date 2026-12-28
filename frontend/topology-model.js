@@ -68,7 +68,7 @@ function clonePlain(value) {
 }
 
 function compactModel(compact, report) {
-  const value = normalizeCompactTopology(compact);
+  const value = normalizeCompactTopology(compact, 'compact_topology', report.results);
   return {
     source: 'compact',
     nodes: clonePlain(value.nodes),
@@ -113,7 +113,9 @@ function legacyRoutes(report) {
     }
     attempts.sort((left, right) => (left.item.attempt - right.item.attempt) || (left.occurrence - right.occurrence));
     for (const { item, occurrence } of attempts) {
-      if (!item.topology || !Array.isArray(item.topology.nodes)) continue;
+      // A failed command may still have parsed hops. They belong in the raw
+      // report, not in completed paths or their latency and location aggregates.
+      if (item.error_code || !item.topology || !Array.isArray(item.topology.nodes)) continue;
       const ordered = item.topology.nodes.map((node, index) => ({ node, index }))
         .sort((left, right) => (left.node.hop - right.node.hop) || (left.index - right.index));
       if (ordered.length === 0) continue;

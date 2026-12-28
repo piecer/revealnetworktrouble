@@ -105,7 +105,7 @@ const server = http.createServer((req, res) => {
       const page = await pageFor([existing]);
       try {
         await fillQuota(page);
-        const input = page.locator('#ip-label-rows input[data-field="label"]').first();
+        const input = page.locator('#ip-label-rows [data-field="label"]').first();
         const updatedLabel = 'Updated alias requiring extra storage';
         assert.ok(updatedLabel.length > existing.label.length);
         await input.fill(updatedLabel); await input.press('Tab');
@@ -124,7 +124,7 @@ const server = http.createServer((req, res) => {
       const rows = Array.from({ length: 150 }, (_, index) => ({ ip: `10.0.0.${index}`, label: `Stored alias ${index}`, note: '' }));
       const page = await pageFor(rows);
       try {
-        const field = page.locator('#ip-label-rows tr[data-ip="10.0.0.0"] input[data-field="label"]');
+        const field = page.locator('#ip-label-rows tr[data-ip="10.0.0.0"] [data-field="label"]');
         const draft = '  Retained longer unsaved label draft  ';
         await fillQuota(page);
         await field.fill(draft); await field.press('Tab');
@@ -170,8 +170,8 @@ const server = http.createServer((req, res) => {
         await page.waitForFunction(() => document.querySelector('#ip-label-rows tr[data-ip]'));
         assert.deepEqual(await stored(page), [row]);
         for (const field of ['label', 'note']) {
-          const input = page.locator(`#ip-label-rows input[data-field="${field}"]`);
-          await input.focus(); await input.press('End'); await input.press('Backspace'); await input.press('Tab');
+          const input = page.locator(`#ip-label-rows [data-field="${field}"]`);
+          await input.focus(); await input.press('Control+End'); await input.press('Backspace'); await input.press('Tab');
           const shorter = '🙂'.repeat(limits[field] - 1);
           assert.equal(await input.inputValue(), shorter, 'native Backspace must remove one Unicode character');
           await settled(page);
@@ -179,7 +179,7 @@ const server = http.createServer((req, res) => {
         }
         await page.reload();
         await page.waitForFunction(() => document.querySelector('#ip-labels-view').dataset.state === 'ready');
-        for (const field of ['label', 'note']) assert.equal(await page.locator(`#ip-label-rows input[data-field="${field}"]`).inputValue(), '🙂'.repeat(limits[field] - 1));
+        for (const field of ['label', 'note']) assert.equal(await page.locator(`#ip-label-rows [data-field="${field}"]`).inputValue(), '🙂'.repeat(limits[field] - 1));
       } finally { await page.close(); }
     });
     await run('unicode-draft-survives-native-quota-and-retry', async () => {
@@ -190,8 +190,8 @@ const server = http.createServer((req, res) => {
       const original = [{ ip: '8.8.8.8', label: '🙂'.repeat(limit) }];
       const page = await pageFor(original, true);
       try {
-        const input = page.locator('#ip-label-rows input[data-field="label"]');
-        await input.focus(); await input.press('End'); await input.press('Backspace'); await input.press('Tab');
+        const input = page.locator('#ip-label-rows [data-field="label"]');
+        await input.focus(); await input.press('Control+End'); await input.press('Backspace'); await input.press('Tab');
         const draft = '🙂'.repeat(limit - 1);
         assert.equal(await input.inputValue(), draft);
         await settled(page);
@@ -249,18 +249,22 @@ const server = http.createServer((req, res) => {
         };
         await hold();
         await submit(second, '192.0.2.1', 'replacement');
-        await note.fill('after submission'); await note.press('Tab');
+        const description = 'after submission\nsecond line';
+        await note.fill(description); await note.press('Tab');
         await release();
-        assert.deepEqual((await stored(second))[0], { ip: '192.0.2.1', label: 'replacement', note: 'after submission' });
+        assert.deepEqual((await stored(second))[0], { ip: '192.0.2.1', label: 'replacement', note: description });
 
         await first.reload(); await settled(first);
         await submit(first, '192.0.2.3', 'third'); await settled(first);
         await hold();
         const label = row.locator('[data-field="label"]');
         await label.fill('merged'); await label.press('Tab');
+        assert.ok(await note.evaluate(input => input === document.activeElement));
+        // A textarea can receive keyboard focus with the caret at the start.
+        await second.keyboard.press('Control+End');
         await second.keyboard.type('typing');
         const draft = await note.inputValue();
-        assert.match(draft, /typing/);
+        assert.equal(draft, description + 'typing');
         await release();
         assert.ok(await note.evaluate(input => input === document.activeElement));
         assert.equal(await note.inputValue(), draft);

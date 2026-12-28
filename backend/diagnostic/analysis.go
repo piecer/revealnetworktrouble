@@ -43,10 +43,18 @@ type normalizedResultFacts struct {
 	comparison  *recordComparison
 }
 
+// Two checks at the same address may have the same finding code but need
+// different advice (for example, a DNS timeout and a timed-out trace).
+type actionKey struct {
+	code    FindingCode
+	address string
+	advice  Action // ID is assigned only after deduplication.
+}
+
 type analysisBuilder struct {
 	analysis       Analysis
 	findingByKey   map[string]int
-	actionByKey    map[string]int
+	actionByKey    map[actionKey]int
 	hasUnexplained bool
 }
 
@@ -58,7 +66,7 @@ func Analyze(results []Result, now time.Time) Analysis {
 			Coverage: Coverage{Available: []string{}, Missing: []string{}, ProviderFailures: []CoverageIssue{}, Limitations: []CoverageIssue{}},
 		},
 		findingByKey: make(map[string]int),
-		actionByKey:  make(map[string]int),
+		actionByKey:  make(map[actionKey]int),
 	}
 	facts := normalizeResults(results, &builder.analysis.Coverage, now.UTC())
 	for _, fact := range facts {
@@ -376,16 +384,18 @@ func (b *analysisBuilder) add(fact normalizedResultFacts, code FindingCode, seve
 	evidence := Evidence{ID: fmt.Sprintf("e-%03d", len(b.analysis.Evidence)+1), ResultIndex: fact.index, Kind: fact.kind, Address: fact.address, Signal: signal, Observed: observed, Expected: expected, Provenance: provenance}
 	b.analysis.Evidence = append(b.analysis.Evidence, evidence)
 	key := string(code) + "\x00" + string(fact.kind) + "\x00" + fact.address
-	actionKey := string(code) + "\x00" + fact.address
-	actionIndex, actionExists := b.actionByKey[actionKey]
-	if !actionExists {
-		actionIndex = len(b.analysis.Actions)
-		b.actionByKey[actionKey] = actionIndex
-		b.analysis.Actions = append(b.analysis.Actions, Action{ID: fmt.Sprintf("a-%03d", actionIndex+1), Title: actionTitle, Step: step, ExpectedResult: expectedResult, EscalationCondition: escalation})
-	}
 	if findingIndex, exists := b.findingByKey[key]; exists {
 		b.analysis.Findings[findingIndex].EvidenceIDs = append(b.analysis.Findings[findingIndex].EvidenceIDs, evidence.ID)
 		return
+	}
+	advice := Action{Title: actionTitle, Step: step, ExpectedResult: expectedResult, EscalationCondition: escalation}
+	identity := actionKey{code: code, address: fact.address, advice: advice}
+	actionIndex, actionExists := b.actionByKey[identity]
+	if !actionExists {
+		actionIndex = len(b.analysis.Actions)
+		b.actionByKey[identity] = actionIndex
+		advice.ID = fmt.Sprintf("a-%03d", actionIndex+1)
+		b.analysis.Actions = append(b.analysis.Actions, advice)
 	}
 	findingIndex := len(b.analysis.Findings)
 	b.findingByKey[key] = findingIndex
@@ -678,7 +688,8 @@ func normalizeResults(results []Result, coverage *Coverage, now time.Time) []nor
 					}
 					coverage.Limitations = append(coverage.Limitations, issue)
 				}
-				if result.Status == StatusDegraded && fact.traceExecutionFail == 0 && !fact.tracePathUnstable && !fact.tracePathDegraded {
+				// Partial reachability already explains degradation, even on a stable path.
+				if result.Status == StatusDegraded && reached == total && !fact.tracePathUnstable && !fact.tracePathDegraded {
 					reason := "degraded traceroute lacked a valid degraded topology or path variation"
 					if attemptsObserved {
 						reason = "degraded traceroute attempts did not contain an observable degradation signal"

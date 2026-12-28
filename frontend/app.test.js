@@ -17,6 +17,14 @@ assert.deepEqual(parseIPLabelImport('{"2001:db8::1":"IPv6 경계"}', 'labels.jso
 assert.deepEqual(parseIPLabelImport('address,name,description\n192.0.2.1,경계 라우터,서울', 'labels.csv'), [
   { ip: '192.0.2.1', label: '경계 라우터', note: '서울' }
 ]);
+for (const newline of ['\n', '\r\n', '\r']) {
+  const csv = ['ip,label,note', '192.0.2.1,"A, B","First ""line""', '192.0.2.2,Backup"', '', '192.0.2.3,Last,OK'].join(newline);
+  assert.deepEqual(parseIPLabelImport(csv, 'labels.csv'), [
+    { ip: '192.0.2.1', label: 'A, B', note: `First "line"${newline}192.0.2.2,Backup` },
+    { ip: '192.0.2.3', label: 'Last', note: 'OK' }
+  ]);
+  assert.throws(() => parseIPLabelImport(`192.0.2.1,A,"unfinished${newline}192.0.2.2,B`, 'labels.csv'), SyntaxError);
+}
 assert.equal(isIPAddress('192.0.2.10'), true);
 assert.equal(isIPAddress('999.0.0.1'), false);
 assert.equal(isIPAddress('2001:db8::1'), true);

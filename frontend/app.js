@@ -75,17 +75,29 @@ function isIPAddress(value) {
   return canonicalIPAddress(value) !== '';
 }
 
-function parseCSVLine(line) {
-  const fields = []; let value = ''; let quoted = false;
-  for (let index = 0; index < line.length; index++) {
-    const char = line[index];
-    if (char === '"' && quoted && line[index + 1] === '"') { value += '"'; index++; }
-    else if (char === '"') quoted = !quoted;
-    else if (char === ',' && !quoted) { fields.push(value.trim()); value = ''; }
-    else value += char;
+// A quoted description can span lines, including lines that look like another IP row.
+function* csvRecords(text) {
+  let fields = [], value = '', quoted = false, closed = false;
+  for (let i = 0; i <= text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (char === undefined) throw new SyntaxError('Unclosed CSV field');
+      if (char !== '"') value += char;
+      else if (text[i + 1] === '"') { value += '"'; i++; }
+      else { quoted = false; closed = true; }
+    } else if (char === ',' || char === '\n' || char === '\r' || char === undefined) {
+      if (char === ',' || fields.length || value || closed) fields.push(value.trim());
+      if (char !== ',' && fields.length) { yield fields; fields = []; }
+      value = ''; closed = false;
+    } else if ((!value || closed) && /\s/.test(char)) {
+      continue;
+    } else if (char === '"' && !closed && !value) {
+      quoted = true;
+    } else {
+      if (closed) throw new SyntaxError('Unexpected text after CSV field');
+      value += char;
+    }
   }
-  fields.push(value.trim());
-  return fields;
 }
 
 function parseIPLabelImport(text, filename = '') {
@@ -94,17 +106,18 @@ function parseIPLabelImport(text, filename = '') {
     if (Array.isArray(parsed)) return parsed.map(row => ({ ip: row.ip || row.address, label: row.label || row.name, note: row.note || row.description || '' }));
     return Object.entries(parsed).map(([ip, value]) => typeof value === 'string' ? { ip, label: value, note: '' } : { ip, label: value?.label || value?.name, note: value?.note || value?.description || '' });
   }
-  const lines = String(text).split(/\r?\n/).filter(line => line.trim());
-  if (!lines.length) return [];
-  const first = parseCSVLine(lines[0]).map(value => value.toLowerCase());
+  const records = csvRecords(String(text));
+  const header = records.next().value;
+  if (!header) return [];
+  const first = header.map(value => value.toLowerCase());
   const hasHeader = first.includes('ip') || first.includes('address');
   const ipIndex = hasHeader ? Math.max(first.indexOf('ip'), first.indexOf('address')) : 0;
   const labelIndex = hasHeader ? Math.max(first.indexOf('label'), first.indexOf('name')) : 1;
   const noteIndex = hasHeader ? Math.max(first.indexOf('note'), first.indexOf('description')) : 2;
-  return lines.slice(hasHeader ? 1 : 0).map(line => {
-    const fields = parseCSVLine(line);
-    return { ip: fields[ipIndex], label: fields[labelIndex], note: noteIndex >= 0 ? fields[noteIndex] || '' : '' };
-  });
+  const row = fields => ({ ip: fields[ipIndex], label: fields[labelIndex], note: fields[noteIndex] || '' });
+  const rows = hasHeader ? [] : [row(header)];
+  for (const fields of records) rows.push(row(fields));
+  return rows;
 }
 
 
@@ -1048,11 +1061,29 @@ function createTLSInventory({ doc, win, lang, connection, fetchImpl, setTimer, c
     tbody.replaceChildren(fragment);
   }
 
-  function save(next) {
+  // A storage event can arrive after a click or a fetch continuation. Read the
+  // current list at those boundaries too; never run a stale selection implicitly.
+  function listUnchanged(initial = false) {
     try {
-      if (snapshot === undefined || win.localStorage.getItem(TLS_SITE_KEY) !== snapshot) {
-        message(text(snapshot === undefined ? 'storage' : 'changed'), true); return false;
-      }
+      const raw = win.localStorage.getItem(TLS_SITE_KEY);
+      if (raw === snapshot) return true;
+      sites = savedTLSSites(raw);
+      snapshot = raw;
+    } catch {
+      snapshot = undefined; sites = [];
+    }
+    for (const address of results.keys()) if (!sites.includes(address)) results.delete(address);
+    filter = 'all'; page = 0;
+    stop();
+    if (snapshot === undefined) message(text('storage'), true);
+    else if (!initial) message(text('changed'), true);
+    if (!initial) render();
+    return false;
+  }
+
+  function save(next) {
+    if (!listUnchanged()) return false;
+    try {
       const encoded = JSON.stringify(next);
       win.localStorage.setItem(TLS_SITE_KEY, encoded);
       if (win.localStorage.getItem(TLS_SITE_KEY) !== encoded) throw new Error('storage');
@@ -1094,7 +1125,7 @@ function createTLSInventory({ doc, win, lang, connection, fetchImpl, setTimer, c
     if (mounted) { message(''); render(); }
   }
   async function check(addresses) {
-    if (active || !addresses.length) return;
+    if (active || !addresses.length || !listUnchanged()) return;
     let owner;
     try { owner = connection(); } catch { message(text('auth'), true); return; }
     const job = { controller: new win.AbortController() }; active = job;
@@ -1122,7 +1153,7 @@ function createTLSInventory({ doc, win, lang, connection, fetchImpl, setTimer, c
         });
         if (active !== job) return;
         const body = await readResponseText(response, lang, 16384);
-        if (active !== job) return;
+        if (active !== job || !listUnchanged()) return;
         clearTimer(job.timer);
         const current = connection();
         if (owner.base !== current.base || owner.token !== current.token) { reset(); return; }
@@ -1158,12 +1189,10 @@ function createTLSInventory({ doc, win, lang, connection, fetchImpl, setTimer, c
     root.lang = lang; root.replaceChildren(content);
     mounted = new win.AbortController();
     const listen = (selector, type, handler) => get(selector).addEventListener(type, handler, { signal: mounted.signal });
-    try {
-      const raw = win.localStorage.getItem(TLS_SITE_KEY);
-      sites = savedTLSSites(raw);
-      if (raw !== snapshot) { results.clear(); filter = 'all'; page = 0; }
-      snapshot = raw;
-    } catch { snapshot = undefined; sites = []; results.clear(); message(text('storage'), true); }
+    listUnchanged(true);
+    win.addEventListener('storage', event => {
+      if (event.key === null || event.key === TLS_SITE_KEY) listUnchanged();
+    }, { signal: mounted.signal });
     get('#tls-sites').value = draft;
     listen('#tls-form', 'submit', add);
     listen('#tls-check', 'click', () => check(sites));
@@ -1215,7 +1244,7 @@ function activateView(doc, requestedView) {
   return view;
 }
 
-export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.bind(win), clock = () => Date.now(), setTimer = win.setTimeout.bind(win), clearTimer = win.clearTimeout.bind(win), scheduler, scheduleLabelRender = callback => win.queueMicrotask(callback), cancelLabelRender = () => {} } = {}) {
+export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.bind(win), clock = () => Date.now(), monotonicClock = () => win.performance.now(), setTimer = win.setTimeout.bind(win), clearTimer = win.clearTimeout.bind(win), scheduler, scheduleLabelRender = callback => win.queueMicrotask(callback), cancelLabelRender = () => {} } = {}) {
   let activeInstance = true;
   const labelInstance = {};
   const targetFilterInstance = {};
@@ -1456,7 +1485,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       const target = event.target, originView = activeView, editVersion = ipLabelEditVersion;
       if (type === 'click' && currentTarget !== target && !target.classList.contains('mapping-delete')) return;
       // Never submit a newer form draft or a detached row after waiting.
-      const fields = [...(target.closest('form')?.querySelectorAll('input') || [target])];
+      const fields = [...(target.closest('form')?.elements || [target])];
       const values = fields.map(field => field.value);
       try {
         await withLabelLock(() => {
@@ -1574,14 +1603,17 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     catch { return true; }
   }
 
-  function upsertIPLabels(rows, { manual = false, originView, editVersion }) {
-    if (!ownsLabelEditor()) return { imported: 0, invalid: [], omitted: 0, reason: 'storage' };
-    // Never build an edit on an empty fallback when the persisted keyset was unreadable.
-    if (ipLabelLoadStatus.readFailed) {
-      const loaded = loadIPLabels();
-      if (loaded.readFailed) return { imported: 0, invalid: [], omitted: 0, reason: 'storage' };
-      ipLabels = loaded.labels; ipLabelLoadStatus = loaded;
-    }
+  // Never use the empty fallback from an unreadable store as an edit or import base.
+  function ensureIPLabelsLoaded() {
+    if (!ipLabelLoadStatus.readFailed) return true;
+    const loaded = loadIPLabels();
+    if (loaded.readFailed) return false;
+    ipLabels = loaded.labels; ipLabelLoadStatus = loaded;
+    return true;
+  }
+
+  function upsertIPLabels(rows, { manual = false, originView, editVersion, importBase }) {
+    if (!ownsLabelEditor() || !ensureIPLabelsLoaded()) return { imported: 0, invalid: [], omitted: 0, reason: 'storage' };
     if (manual) {
       const row = rows[0] || {}; const ip = canonicalIPAddress(row.ip);
       const rawLabel = String(row.label ?? '').trim(); const rawNote = String(row.note ?? '').trim();
@@ -1591,6 +1623,15 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     // Normalize the whole bounded file before admission so an existing-key update
     // cannot be discarded just because 500 new keys sort ahead of it.
     const incoming = normalizeIPLabelRows(rows, rows.length);
+    // Each save replaces the map, retaining unchanged rows. Check under the
+    // write lock, after file.text(), before committing any part of this import.
+    if (importBase && importBase !== ipLabels) {
+      for (const ip of incoming.labels.keys()) {
+        if (importBase.get(ip) !== ipLabels.get(ip)) {
+          return { imported: 0, reason: 'storage', error: '파일을 읽는 동안 같은 IP의 라벨이 변경되어 가져오지 않았습니다. 최신 목록을 확인한 뒤 다시 시도하세요.' };
+        }
+      }
+    }
     const combined = new Map(ipLabels);
     const replaced = [];
     let imported = 0;
@@ -1613,10 +1654,17 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     const draft = ipLabelDrafts.get(row.ip);
     const tr = ownerDocument.createElement('tr'); tr.dataset.ip = row.ip;
     const addressCell = ownerDocument.createElement('td'); const code = ownerDocument.createElement('code'); code.textContent = row.ip; addressCell.append(code);
-    const labelCell = ownerDocument.createElement('td'); const label = ownerDocument.createElement('input'); label.dataset.field = 'label'; label.value = draft?.label?.raw ?? row.label; label.maxLength = LABEL; label.setAttribute('aria-label', `${row.ip} 표시 라벨`); labelCell.append(label);
-    const noteCell = ownerDocument.createElement('td'); const note = ownerDocument.createElement('input'); note.dataset.field = 'note'; note.value = draft?.note?.raw ?? row.note; note.maxLength = NOTE; note.setAttribute('aria-label', `${row.ip} 설명`); noteCell.append(note);
+    const editCell = (field, maximum, title) => {
+      const cell = ownerDocument.createElement('td');
+      const editor = ownerDocument.createElement('textarea');
+      editor.rows = 1; editor.dataset.field = field; editor.maxLength = maximum;
+      editor.value = draft?.[field]?.raw ?? row[field];
+      editor.setAttribute('aria-label', `${row.ip} ${title}`);
+      cell.append(editor);
+      return cell;
+    };
     const actionCell = ownerDocument.createElement('td'); const remove = ownerDocument.createElement('button'); remove.type = 'button'; remove.className = 'mapping-delete'; remove.textContent = '삭제'; actionCell.append(remove);
-    tr.append(addressCell, labelCell, noteCell, actionCell);
+    tr.append(addressCell, editCell('label', LABEL, '표시 라벨'), editCell('note', NOTE, '설명'), actionCell);
     return tr;
   }
 
@@ -1653,7 +1701,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     if (activeView !== 'ip-labels') { unmountIPLabelTable(); return; }
     const root = doc.querySelector('#ip-label-rows'); if (!root) return;
     const focused = doc.activeElement;
-    if (root.contains(focused) && focused.matches('input[data-field]') && ipLabels.has(focused.closest('tr').dataset.ip)) {
+    if (root.contains(focused) && focused.matches('[data-field]') && ipLabels.has(focused.closest('tr').dataset.ip)) {
       labelRefreshPending = true;
       return;
     }
@@ -2224,7 +2272,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     if (!activeInstance) return false;
     const request = active.get(purpose);
     if (request) {
-      request.reason = 'input-change'; safeClearTimer(request.timer);
+      safeClearTimer(request.timer);
       try { request.controller.abort('input-change'); }
       catch { /* Ownership invalidation remains authoritative. */ }
       finally { if (active.get(purpose) === request) active.delete(purpose); }
@@ -2248,25 +2296,29 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     if (!activeInstance) return false;
     if (purpose === 'topology') contextController.cancel();
     const request = active.get(purpose); if (!request) return;
-    request.reason = reason; safeClearTimer(request.timer);
-    try { request.controller.abort(reason); }
-    finally {
-      if (ownsRequest(lanes[purpose], request.ownerId, request.signature)) {
-        try {
-          lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_CANCELLED', ownerId: request.ownerId, inputSignature: request.signature, reason: reason === 'navigation' ? 'navigation' : 'user' });
-        } finally {
-          active.delete(purpose);
-          try { lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_FINALIZED', ownerId: request.ownerId, inputSignature: request.signature }); }
-          finally { clearPurpose(purpose); renderState(purpose); doc.querySelector('#request-live').textContent = lexLabel('diagnostics.cancelled', lang); if (reason === 'user') ui(purpose).run.focus(); }
-        }
+    const owner = { ownerId: request.ownerId, inputSignature: request.signature };
+    // Retire the lane before abort callbacks can run or a stalled body can settle.
+    active.delete(purpose); safeClearTimer(request.timer);
+    try {
+      if (!ownsRequest(lanes[purpose], request.ownerId, request.signature)) return;
+      const expired = reason === 'timeout';
+      lanes[purpose] = transitionRequest(lanes[purpose], expired
+        ? { ...owner, type: 'REQUEST_FAILED', error: { name: 'AbortError', reason } }
+        : { ...owner, type: 'REQUEST_CANCELLED', reason: reason === 'user' ? 'user' : 'navigation' });
+      lanes[purpose] = transitionRequest(lanes[purpose], { ...owner, type: 'REQUEST_FINALIZED' });
+      clearPurpose(purpose); renderState(purpose);
+      if (expired) publishError(purpose, lanes[purpose].error, { focus: canFocusResponse() });
+      else {
+        doc.querySelector('#request-live').textContent = lexLabel('diagnostics.cancelled', lang);
+        if (reason === 'user') ui(purpose).run.focus();
       }
-    }
+    } finally { request.controller.abort(reason); }
   }
   async function start(purpose) {
     if (!activeInstance) return undefined;
     const draft = presetHost.value.trim();
     if (purpose === 'diagnostics' && draft) return showPresetHint(isPresetHost(draft) ? 'preset.pending' : 'preset.invalid');
-    const previous = active.get(purpose); if (previous) { previous.reason = 'replaced'; safeClearTimer(previous.timer); previous.controller.abort('replaced'); }
+    const previous = active.get(purpose); if (previous) { active.delete(purpose); safeClearTimer(previous.timer); previous.controller.abort('replaced'); }
     clearPurpose(purpose); let input;
     try { input = readInput(purpose); } catch (error) { lanes[purpose] = transitionRequest(lanes[purpose], { type: 'INPUT_CHANGED', inputSignature: '' }); renderState(purpose); publishError(purpose, { kind: 'http', code: 'invalid_input', message: error.message }); return; }
     const signature = inputSignature(purpose, input, authRevision(input.apiBaseURL)); const ownerId = `${purpose}:${++ownerSequence}`; const controller = new win.AbortController();
@@ -2276,7 +2328,15 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         })), timeout_ms: input.timeout_ms }
       : { targets: input.addresses.map(address => ({ kind: 'traceroute', address, attempts: input.attempts })), timeout_ms: input.timeout_ms, topology_mode: 'compact' };
     const startedAt = clock(); const total = clientTimeoutMS(payload);
-    const request = { ownerId, signature, apiBaseURL: input.apiBaseURL, controller, reason: null, timer: null }; active.set(purpose, request); laneBases.set(purpose, input.apiBaseURL);
+    const deadline = monotonicClock() + total;
+    const request = { ownerId, signature, apiBaseURL: input.apiBaseURL, controller, timer: null }; active.set(purpose, request); laneBases.set(purpose, input.apiBaseURL);
+    const owns = () => activeInstance && active.get(purpose) === request && ownsRequest(lanes[purpose], ownerId, signature);
+    const expire = () => { if (owns()) cancel(purpose, 'timeout'); };
+    const live = () => {
+      if (!owns()) return false;
+      if (monotonicClock() < deadline) return true;
+      expire(); return false;
+    };
     lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_STARTED', ownerId, inputSignature: signature, startedAt }); renderState(purpose);
     doc.querySelector('#request-live').textContent = lexLabel(`${purpose}.started`, lang);
     try {
@@ -2284,27 +2344,28 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         throw { kind: 'http', code: 'credential_indeterminate', message: lexLabel('credential.unknown', lang), retryable: false };
       }
       const remaining = Math.max(0, total - Math.max(0, clock() - startedAt));
-      if (remaining === 0) {
-        request.reason = 'timeout'; controller.abort('timeout');
-        throw { name: 'AbortError', reason: 'timeout' };
-      }
-      request.timer = setTimer(() => { if (active.get(purpose) === request) { request.reason = 'timeout'; controller.abort('timeout'); } }, remaining);
+      if (remaining === 0) return expire();
+      request.timer = setTimer(expire, remaining);
+      if (!live()) return;
       const headers = { 'Content-Type': 'application/json' }; const token = input.authEnabled ? tokenFor(input.apiBaseURL) : '';
       if (token) { const url = new URL(input.apiBaseURL); if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname)) throw { kind: 'http', code: 'insecure_auth', message: lexLabel('credential.insecure', lang), retryable: false }; headers.Authorization = `Bearer ${token}`; }
       const response = await fetchImpl(`${input.apiBaseURL}/api/v1/reports?geo_details=1`, { method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal });
-      const body = await readResponseText(response, lang); const parsed = parseResponse(response, body, clock()); if (!parsed.ok) throw parsed.error;
+      if (!live()) return;
+      const body = await readResponseText(response, lang);
+      if (!live()) return;
+      const parsed = parseResponse(response, body, clock()); if (!parsed.ok) throw parsed.error;
       let report;
       try { report = sanitizeCredentialReflection(parsed.report, token); }
       catch { throw { kind: 'invalid-response', code: 'credential_reflection', message: 'The server response reflected an authorization credential.', retryable: false }; }
-      if (!activeInstance || !ownsRequest(lanes[purpose], ownerId, signature)) return;
       let topologyModel;
       if (purpose === 'diagnostics') validatePresentationContract(report);
       if (purpose === 'topology') topologyModel = topologyModelFromReport(report);
+      if (!live()) return;
       if (purpose === 'diagnostics') {
         if (activeView === 'diagnostics' && doc.querySelector('#ip-label-rows tr[data-ip]')) unmountIPLabelTable();
         const diagnostics = { report, sampleCounts: payload.targets.map(target => target.samples), checked: new Set() };
         presentOwnedDiagnostics(diagnostics, ownerId, signature);
-        if (!activeInstance || !ownsRequest(lanes[purpose], ownerId, signature)) return;
+        if (!live()) return;
         lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_SUCCEEDED', ownerId, inputSignature: signature, report, completedAt: clock() });
         currentDiagnostics = diagnostics;
       } else {
@@ -2322,9 +2383,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
         doc.querySelector('#report-section').scrollIntoView?.({ block: 'start' });
       }
     } catch (error) {
-      if (!activeInstance || !ownsRequest(lanes[purpose], ownerId, signature)) return;
-      if (request.reason === 'timeout') error = { name: 'AbortError', reason: 'timeout' };
-      if (error?.name === 'AbortError' && request.reason !== 'timeout' && ['user', 'navigation', 'replaced', 'input-change'].includes(request.reason)) return;
+      if (!live()) return;
       lanes[purpose] = transitionRequest(lanes[purpose], { type: 'REQUEST_FAILED', ownerId, inputSignature: signature, error });
       clearPurpose(purpose); renderState(purpose);
       publishError(purpose, lanes[purpose].error, { focus: canFocusResponse() });
@@ -2604,11 +2663,13 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     let persisted = false;
     try {
       syncIPLabelRetryControls();
+      if (!ensureIPLabelsLoaded()) { message.textContent = IP_LABEL_SAVE_FAILED; return; }
+      const importBase = ipLabels;
       const text = await pending.file.text();
       if (!ownsImport()) return;
       // Rebuild against the current committed mappings, not the failed candidate.
       const rows = parseIPLabelImport(text, pending.file.name);
-      const result = await withLabelLock(() => ownsImport() && upsertIPLabels(rows, { originView, editVersion }));
+      const result = await withLabelLock(() => ownsImport() && upsertIPLabels(rows, { originView, editVersion, importBase }));
       if (!ownsImport()) return;
       persisted = result.reason !== 'storage';
       if (!persisted) { message.textContent = result.error || IP_LABEL_SAVE_FAILED; return; }
@@ -2868,10 +2929,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   listen(win, 'beforeunload', () => {
     tlsInventory.stop();
     unmountContext(true);
-    for (const [purpose, request] of [...active.entries()]) {
-      request.reason = 'beforeunload'; safeClearTimer(request.timer);
-      try { request.controller.abort('beforeunload'); } finally { if (active.get(purpose) === request) active.delete(purpose); }
-    }
+    for (const purpose of [...active.keys()]) cancel(purpose, 'beforeunload');
     disposeTopologyRender('beforeunload', true);
   });
   const labelMessage = doc.querySelector('#ip-label-message');
@@ -2904,7 +2962,6 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     topologyResizeObserver = null;
     for (const remove of [...listeners].reverse()) { try { remove(); } catch { /* best-effort listener cleanup */ } }
     for (const request of active.values()) {
-      request.reason = 'destroy';
       safeClearTimer(request.timer);
       try { request.controller.abort('destroy'); } catch { /* best-effort request cleanup */ }
     }

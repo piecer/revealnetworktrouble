@@ -60,10 +60,10 @@ class PipelineDefinitionTests(unittest.TestCase):
                                   env={**os.environ, "MAKEFLAGS": "", "MAKEOVERRIDES": ""},
                                   capture_output=True, text=True, check=True)
         commands = [shlex.split(line) for line in expanded.stdout.splitlines() if line.strip()]
-        required = ["PYTHONDONTWRITEBYTECODE=1", "python3", "scripts/verify_api_archive_test.py", "-v"]
-        self.assertIn(required, commands)
         marker = commands.index(["printf", r"CI_OK: ci-policy\n"])
-        self.assertLess(commands.index(required), marker)
+        for component in ("api", "web"):
+            required = ["PYTHONDONTWRITEBYTECODE=1", "python3", f"scripts/verify_{component}_archive_test.py", "-v"]
+            self.assertIn(required, commands[:marker])
 
     def test_npm_lock_contains_reviewed_security_fixes(self):
         # Audit feeds may lag a vendor advisory; keep the reviewed floor explicit.
