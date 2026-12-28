@@ -42,7 +42,7 @@ make ci
 make ci-security
 ```
 
-- `ci-quick`: 기존 `frontend-deps`, `test`, `web-test-syntax`, `vet`, `build` 재사용.
+- `ci-quick`: 기존 `frontend-deps`, `test`, `web-test-syntax`, `vet`, `build` 재사용. GitHub의 PR에서는 Full을 건너뛰므로 Quick 작업이 별도 단계로 `make test-integration`을 실행하고 `compose-config.log`를 보관한다. 다른 이벤트에서는 Full의 `make ci`가 같은 검사를 실행한다.
 - `ci-policy`: stdlib Python unittest로 필수 작업 상태 조합, browser entrypoint·toolchain·receipt·process ownership, 보안 게이트 실패 주입, release 입력, 워크플로 계약, 검토된 npm 보안 수정의 최소 버전 및 release base 준비를 검증한다. API와 Web 아카이브 검증기 테스트를 모두 실행하고, Docker 대역으로 목록 조회 실패와 정상적인 빈 목록을 구분하는지 확인한다. `make test`와 `make ci`에도 포함되지만 실제 Chromium 실행이나 Buildx 빌드를 대신하지 않는다.
 - `ci-workflows`: actionlint 1.7.12로 GitHub 표현식·스키마·실행 스크립트를 검사한다. CI와 같은 셸 분석을 하려면 ShellCheck가 PATH에 있어야 한다. 없으면 actionlint가 해당 분석을 생략하므로 위 예제는 먼저 존재 여부를 확인한다.
 - `ci-security`: 도구를 고정 버전으로 준비한 뒤 `security-test`, `go-vuln`, `npm-audit`, `secret-scan`을 모두 실행한다. 하나가 실패해도 나머지 결과를 수집하지만 최종 성공으로 처리하지 않는다.
