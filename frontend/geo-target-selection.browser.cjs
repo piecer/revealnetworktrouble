@@ -164,14 +164,24 @@ const server = http.createServer((req, res) => {
       await page.screenshot({ path: path.join(out, `maximum-label-${width}x${height}.png`) });
       await root.locator('[data-filter-action="all"]').click(); await ready();
       assert.equal(await canvas.getAttribute('data-markers'), '500');
-      const seen = new Set(); for (let i = 0; i < 5; i++) {
-        (await page.locator('.topology-geo-list button:not([hidden])').evaluateAll(es => es.map(e => e.dataset.nodeId))).forEach(id => seen.add(id));
-        if (i < 4) await page.locator('#geo-page-next').click();
+      // With the maximum retained form the renderer can admit fewer than 100
+      // buttons. Require every available slot and traverse the last partial page.
+      const slots = await page.locator('.topology-geo-list button').count();
+      const otherElements = await page.locator('*').count() - slots;
+      assert.equal(slots, Math.min(100, 1200 - 300 - otherElements));
+      assert.ok(slots > 0);
+      const seen = [], next = page.locator('#geo-page-next');
+      for (let offset = 0; offset < 500; offset += slots) {
+        const ids = await page.locator('.topology-geo-list button:not([hidden])').evaluateAll(es => es.map(e => e.dataset.nodeId));
+        assert.equal(ids.length, Math.min(slots, 500 - offset));
+        seen.push(...ids);
+        assert.equal(await next.isDisabled(), seen.length === 500);
+        if (seen.length < 500) await next.click();
       }
-      assert.equal(seen.size, 500);
+      assert.deepEqual(new Set(seen), new Set(report.compact_topology.nodes.map(node => node.id)));
       const census = await page.evaluate(() => ({ ...__census, elements: document.querySelectorAll('*').length, slots: document.querySelectorAll('.topology-geo-list button').length,
         hiddenFilter: document.querySelector('#topology-target-filter').childElementCount, hiddenLabels: document.querySelector('#ip-label-rows').childElementCount, overflow: document.documentElement.scrollWidth > innerWidth }));
-      assert.ok(census.peak <= 1200, JSON.stringify(census)); assert.ok(Math.max(...census.chunks) <= 100); assert.equal(census.slots, 100); assert.equal(census.hiddenFilter, 0); assert.equal(census.hiddenLabels, 0); assert.equal(census.overflow, false);
+      assert.ok(census.peak <= 1200, JSON.stringify(census)); assert.ok(Math.max(...census.chunks) <= 100); assert.equal(census.slots, slots); assert.equal(census.hiddenFilter, 0); assert.equal(census.hiddenLabels, 0); assert.equal(census.overflow, false);
       // Full inventory exists even when no result has coordinates or any observed route.
       for (const failed of [false, true]) {
         report = fixture(false, true);

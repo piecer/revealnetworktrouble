@@ -197,6 +197,21 @@ public final class RawShareActivityTest {
         assertEquals(List.of(oldUri),fixture.revoked);assertFalse(oldFile.exists());assertEquals(1,sharedFiles(fixture.activity).length);
     }
 
+    @Test public void retiringSharedFileKeepsTheNewRequestStatus() {
+        Fixture fixture = readyFixture(RAW);
+        confirmRawShare(fixture,fixture.activity);
+        fixture.activity.findViewById(R.id.run).performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        android.widget.TextView status=fixture.activity.findViewById(R.id.request_status);
+        assertEquals(RequestState.Phase.LOADING,fixture.session.state().phase());
+        assertEquals(fixture.activity.getString(R.string.state_loading),status.getText().toString());
+        fixture.activity.findViewById(R.id.cancel).performClick();
+        fixture.flushRaw();
+        assertEquals(RequestState.Phase.CANCELLED,fixture.session.state().phase());
+        assertEquals(fixture.activity.getString(R.string.state_cancelled),status.getText().toString());
+        assertEquals(0,sharedFiles(fixture.activity).length);
+    }
+
     @Test public void newRequestDeletesConfirmedCacheFile() {
         Fixture fixture = readyFixture(RAW);
         confirmRawShare(fixture,fixture.activity);

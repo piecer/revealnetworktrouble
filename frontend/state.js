@@ -1376,6 +1376,14 @@ function normalizeCompactTopology(value, path = 'compact_topology', reportResult
     const status = enumValue(item.status, STATUSES, `${itemPath}.status`);
     const reached = boolean(item.reached, `${itemPath}.reached`);
     if (reached !== (status !== 'unreachable')) throw schemaError(itemPath, 'reached contradicts status');
+    // Legacy inventories without execution counters only verify references:
+    // they can contain duplicate attempt numbers. With recorded failures,
+    // evidence may reference a failed attempt but a route must be completed.
+    const details = reportResults?.[result_index]?.details;
+    if (details?.attempts_execution_failed > 0 && details.attempts &&
+        !details.attempts.some(a => a.attempt === attempt && !a.error_code && a.status === status)) {
+      throw schemaError(itemPath, 'route requires a matching completed attempt');
+    }
     routeObservationCounts.push({ result_index, nodes: rawNodeIDs.length, links: Math.max(0, rawNodeIDs.length - 1) });
     return {
       result_index,
@@ -1432,15 +1440,27 @@ function normalizeCompactTopology(value, path = 'compact_topology', reportResult
   }
   const routeCounts = new Map();
   for (const route of routes) {
-    const counts = routeCounts.get(route.result_index) ?? { displayed: 0, complete: 0, partial: 0 };
+    const counts = routeCounts.get(route.result_index) ?? { displayed: 0, complete: 0, partial: 0, reached: 0 };
     counts.displayed++;
+    if (route.reached) counts.reached++;
     counts[route.complete ? 'complete' : 'partial']++;
     routeCounts.set(route.result_index, counts);
   }
   for (const item of result_stats) {
-    const counts = routeCounts.get(item.result_index) ?? { displayed: 0, complete: 0, partial: 0 };
+    const counts = routeCounts.get(item.result_index) ?? { displayed: 0, complete: 0, partial: 0, reached: 0 };
     if (item.routes.displayed !== counts.displayed || item.routes.complete !== counts.complete || item.routes.partial !== counts.partial) {
       throw schemaError(`${path}.result_stats`, 'displayed routes do not match route array');
+    }
+    const details = reportResults?.[item.result_index]?.details;
+    // Compact reports omit the attempt inventory. Failed executions consume
+    // attempt numbers but cannot contribute routes, including omitted routes.
+    if (details?.attempts_execution_failed > 0) {
+      const { attempts_total: total, attempts_execution_failed: failed, attempts_reached: reached, attempts_unreached: unreached } = details;
+      if ((total !== undefined && item.routes.total > total - failed) ||
+          (reached !== undefined && counts.reached > reached) ||
+          (unreached !== undefined && counts.displayed - counts.reached > unreached)) {
+        throw schemaError(`${path}.result_stats`, 'routes exceed completed trace attempts');
+      }
     }
     const observations = routeObservationCounts.filter(route => route.result_index === item.result_index);
     const displayedNodes = observations.reduce((total, route) => total + route.nodes, 0);
@@ -1574,7 +1594,7 @@ const HTTP_RESULT_DETAIL_VALIDATORS = Object.freeze({
   tls_version: nonEmptyResultText
 });
 
-const TRACE_RESULT_DETAIL_VALIDATORS = Object.freeze({
+const TRACE_COUNTERS = Object.freeze({
   attempts_cancelled: (value, path) => integer(value, path, 0, 10),
   attempts_execution_failed: (value, path) => integer(value, path, 0, 10),
   attempts_failed: (value, path) => integer(value, path, 0, 10),
@@ -1582,6 +1602,8 @@ const TRACE_RESULT_DETAIL_VALIDATORS = Object.freeze({
   attempts_timed_out: (value, path) => integer(value, path, 0, 10),
   attempts_total: (value, path) => integer(value, path, 0, 10),
   attempts_unreached: (value, path) => integer(value, path, 0, 10),
+});
+const TRACE_OBSERVATIONS = Object.freeze({
   attempts: (value, path) => array(value, path, 10).map((entry, index) => normalizeTraceAttempt(entry, `${path}[${index}]`)),
   geoip_enrichment: (value, path) => normalizeEnrichment([value], path)[0],
   geoip_provider_failures: (value, path) => integer(value, path),
@@ -1735,6 +1757,32 @@ function validatePresentAggregateBlocks(source, path, kind, status, code) {
   }
 }
 
+// A cancelled checker can publish completed, unreached attempts alongside
+// cancelled attempts. Compact reports omit the individual observations.
+function normalizeCancelledTrace(source, path) {
+  const d = normalizeExactResultDetails(source, path, TRACE_COUNTERS, TRACE_OBSERVATIONS);
+  if (!d.attempts_cancelled || d.attempts_execution_failed !== d.attempts_cancelled || d.attempts_timed_out !== 0 ||
+      d.attempts_reached !== 0 || d.attempts_failed !== d.attempts_total ||
+      d.attempts_unreached + d.attempts_cancelled !== d.attempts_total ||
+      (d.topology && (d.topology.reached || !d.attempts_unreached))) {
+    throw schemaError(`${path}.details`, 'inconsistent trace cancellation counters');
+  }
+  if (!d.attempts) return d;
+  let cancelled = 0;
+  for (const [index, attempt] of d.attempts.entries()) {
+    const key = `${path}.details.attempts[${index}]`;
+    allowedFields(source.details.attempts[index], ['attempt', 'status'], ['error_code', 'message', 'topology'], key);
+    if (attempt.attempt !== index + 1 || attempt.status !== 'unreachable' || (attempt.error_code && attempt.error_code !== 'cancelled')) {
+      throw schemaError(key, 'inconsistent cancelled trace attempt');
+    }
+    if (attempt.error_code === 'cancelled') cancelled++;
+  }
+  if (d.attempts.length !== d.attempts_total || cancelled !== d.attempts_cancelled) {
+    throw schemaError(`${path}.details.attempts`, 'trace cancellation contradicts attempt counters');
+  }
+  return d;
+}
+
 function enforceProducerResultShape(source, normalized, path) {
   const hasDetails = Object.hasOwn(source, 'details');
   const hasErrorCode = Object.hasOwn(source, 'error_code');
@@ -1840,15 +1888,19 @@ function enforceProducerResultShape(source, normalized, path) {
     return;
   }
 
+  // Pre-execution cancellations are handled by validNoDetailsTerminal above.
+  const cancelledTrace = normalized.kind === 'traceroute' && normalized.status === 'unreachable' &&
+    code === 'cancelled' && hasDetails && Object.hasOwn(normalized.details, 'attempts_cancelled');
   const detailedTraceCodeValid = normalized.kind === 'traceroute' && hasDetails && (
     ((normalized.status === 'healthy' || normalized.status === 'degraded') && !hasErrorCode && code === '') ||
     (normalized.status === 'unreachable' && hasErrorCode && TRACEROUTE_DETAILED_ERRORS.has(code) && code !== '')
   );
-  if (detailedTraceCodeValid) {
+  if (detailedTraceCodeValid || cancelledTrace) {
     // Legacy full reports may contain a subset of traceroute observations.
     // Keep that omission compatibility while closing the detail-key set.
-    const optional = { ...TRACE_RESULT_DETAIL_VALIDATORS };
-    normalized.details = normalizeExactResultDetails(source, path, {}, optional);
+    normalized.details = cancelledTrace
+      ? normalizeCancelledTrace(source, path)
+      : normalizeExactResultDetails(source, path, {}, { ...TRACE_COUNTERS, ...TRACE_OBSERVATIONS });
     if (normalized.details.geoip_enrichment?.source === 'disabled' && normalized.details.geoip_provider_failures > 0) {
       throw schemaError(`${path}.details.geoip_provider_failures`, 'disabled lookup cannot have provider failures');
     }

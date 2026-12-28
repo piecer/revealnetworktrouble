@@ -169,11 +169,20 @@ public final class TopologyGraphView extends LinearLayout {
             points.clear();
             if(selectedRoute>=0){int position=0;for(Node n:projection.nodes())points.put(n.id(),new PointF(dp(75+position++*150),dp(65)));}
             else {
-                Map<Integer,Integer> sizes=new HashMap<>(),slots=new HashMap<>();int largest=1;
-                for(var group:comparison.nodes()){int ttl=group.observations().get(0).ttlMin();int count=sizes.getOrDefault(ttl,0)+1;sizes.put(ttl,count);largest=Math.max(largest,count);}
+                // Compact ranges belong to several attempts. Position each occurrence in route
+                // order without turning its display column into a measured TTL.
+                Map<Integer,Integer> previous=new HashMap<>(),sizes=new HashMap<>(),slots=new HashMap<>();
+                Map<String,Integer> columns=new HashMap<>();int largest=1;
+                for(Node n:projection.nodes()){
+                    int column=n.ttlMin();
+                    if(n.ttlMin()!=n.ttlMax())column=Math.max(column,Math.max(n.position(),previous.getOrDefault(n.route(),-1)+1));
+                    previous.put(n.route(),column);
+                    String id=comparison.displayIds().get(n.id());
+                    if(columns.putIfAbsent(id,column)==null)largest=Math.max(largest,sizes.merge(column,1,Integer::sum));
+                }
                 for(var group:comparison.nodes()){
-                    int ttl=group.observations().get(0).ttlMin(),slot=slots.getOrDefault(ttl,0);slots.put(ttl,slot+1);
-                    points.put(group.id(),new PointF(dp(75+ttl*150),dp(65+(slot+(largest-sizes.get(ttl))/2f)*100)));
+                    int column=columns.get(group.id()),slot=slots.merge(column,1,Integer::sum)-1;
+                    points.put(group.id(),new PointF(dp(75+column*150),dp(65+(slot+(largest-sizes.get(column))/2f)*100)));
                 }
             }
             fit();invalidate();
@@ -230,7 +239,10 @@ public final class TopologyGraphView extends LinearLayout {
                 }
                 if(shared.equals(comparison.displayIds().get(projection.nodes().get(selectedNode).id()))){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2));paint.setColor(Color.WHITE);canvas.drawCircle(p.x,p.y,radius+dp(6),paint);}
                 paint.setStyle(Paint.Style.FILL);
-                paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(dp(10));paint.setColor(Color.WHITE);canvas.drawText(n.unknown()?"?":String.valueOf(n.ttlMin()),p.x,p.y+dp(3),paint);
+                paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(dp(10));paint.setColor(Color.WHITE);
+                String caption=n.unknown()?"?":ttl(n);
+                if(n.ttlMin()!=n.ttlMax()&&paint.measureText(caption)>radius*1.8f)caption="…";
+                canvas.drawText(caption,p.x,p.y+dp(3),paint);
                 String label=nodeLabel(n);if(label.length()>22)label=label.substring(0,21)+"…";
                 paint.setTextSize(dp(11));float width=paint.measureText(label)+dp(8);float y=p.y+radius+dp(18);
                 android.graphics.RectF box=new android.graphics.RectF(p.x-width/2,y-dp(12),p.x+width/2,y+dp(17));boolean collision=false;

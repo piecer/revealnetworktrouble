@@ -94,6 +94,59 @@ test('label writes under a Web Lock recheck storage and editor ownership after w
   assert.equal(stored().length, 2);
 });
 
+test('a multiline CSV note stays one record and survives a rename in the topology editor', async t => {
+  const [row, other] = labelRows(2);
+  const { open, stored } = labelTabs(t);
+  const { get, save, win } = open();
+  const file = get('#ip-label-import');
+  const note = `First\n${other.ip},Backup`;
+  const label = 'Main\nRouter';
+  const csv = `ip,label,note\n${row.ip},"${label}","${note}"`;
+  let finish;
+  Object.defineProperty(file, 'files', { value: [{ name: 'labels.csv', size: csv.length,
+    text: () => new Promise(resolve => { finish = resolve; }) }] });
+  file.dispatchEvent(new win.Event('change'));
+  save(other.ip, 'unrelated');
+  finish(csv); await flush();
+  assert.deepEqual(stored(), [{ ip: row.ip, label, note }, { ip: other.ip, label: 'unrelated', note: '' }]);
+  const fresh = open();
+  assert.equal(fresh.get('#ip-label-rows [data-field="label"]').value, label);
+  assert.equal(fresh.get('#ip-label-rows [data-field="note"]').value, note);
+  const address = fresh.get('#topology-label-address');
+  address.value = row.ip;
+  address.dispatchEvent(new fresh.win.Event('change'));
+  fresh.get('#topology-label-note').value = note + '!';
+  fresh.get('#topology-label-form').requestSubmit(); await flush();
+  assert.deepEqual(stored()[0], { ip: row.ip, label, note: note + '!' });
+  fresh.get('#topology-label-name').value = 'Renamed';
+  fresh.get('#topology-label-form').requestSubmit(); await flush();
+  assert.deepEqual(stored()[0], { ip: row.ip, label: 'Renamed', note: note + '!' });
+});
+
+test('a delayed import cannot undo a later save or deletion of the same label in this tab', async t => {
+  for (const action of ['add', 'edit', 'delete']) await t.test(action, async t => {
+    const [row, other] = labelRows(2);
+    const { open, stored } = labelTabs(t, action === 'add' ? [] : [row]);
+    const { get, save, win } = open();
+    const file = get('#ip-label-import');
+    let finish;
+    const text = JSON.stringify([{ ...row, label: 'older' }, other]);
+    Object.defineProperty(file, 'files', { value: [{ name: 'labels.json', size: text.length,
+      text: () => new Promise(resolve => { finish = resolve; }) }] });
+    file.dispatchEvent(new win.Event('change'));
+    if (action === 'delete') get('#ip-label-rows .mapping-delete').click();
+    else save(row.ip, 'newer');
+    const latest = stored();
+    assert.deepEqual(latest, action === 'delete' ? [] : [{ ...row, label: 'newer', note: '' }]);
+    finish(text); await flush();
+    assert.deepEqual(stored(), latest, 'no partial import or resurrection');
+    assert.match(get('#ip-label-message').textContent, /변경/);
+    assert.equal(get('#ip-label-import-retry').disabled, false);
+    get('#ip-label-import-retry').click(); finish(text); await flush();
+    assert.deepEqual(stored(), JSON.parse(text), 'explicit retry starts from the current labels');
+  });
+});
+
 test('stale edits, retries, deletions and imports cannot replace a newer IP label', async t => {
   const [row] = labelRows(1);
   const { open, stored } = labelTabs(t, [row]);
@@ -142,6 +195,25 @@ function queuedLabels(t) {
   const release = async () => { locks.shift()(); await flush(); drain(queue); };
   return { dom, document, queue, locks, key, stored, release };
 }
+
+test('a queued form cannot submit or reset text edited after submission', async t => {
+  for (const form of ['ip-label', 'topology-label']) for (const field of ['name', 'note']) {
+    await t.test(`${form} ${field}`, async t => {
+      const { document, stored, release } = queuedLabels(t);
+      const initial = stored();
+      const get = suffix => document.getElementById(`${form}-${suffix}`);
+      get('address').value = initial[0].ip;
+      get('name').value = 'submitted';
+      get('form').requestSubmit();
+      get(field).value = 'later draft';
+      await release();
+      assert.deepEqual(stored(), initial);
+      assert.equal(get(field).value, 'later draft');
+      get('form').requestSubmit(); await release();
+      assert.equal(stored()[0][field === 'name' ? 'label' : field], 'later draft');
+    });
+  }
+});
 
 test('a queued whole-row save cannot retire a later table edit for the same IP', async t => {
   const { dom, document, stored, release } = queuedLabels(t);
@@ -438,6 +510,34 @@ test('native Storage quota retains failed import selection for a durable retry',
       assert.deepEqual([...document.querySelectorAll('#ip-label-rows tr[data-ip]')].map(row => row.querySelector('[data-field="label"]').value), expected.map(row => row.label));
     } finally { app.destroy(); reloaded?.destroy(); dom.window.close(); }
   });
+});
+
+test('import after storage recovers compares against the recovered map, not the unread fallback', async t => {
+  const key = 'checknetwork.ip-labels.v1';
+  const before = labelRows(2);
+  let unavailable = true, storage;
+  const { dom, app, document } = setup(undefined, {
+    url: 'https://labels.example/#ip-labels',
+    configureWindow(win) {
+      storage = win.localStorage; storage.setItem(key, JSON.stringify(before));
+      Object.defineProperty(win, 'localStorage', { get() {
+        if (unavailable) throw new win.DOMException('blocked read', 'SecurityError');
+        return storage;
+      } });
+    }
+  });
+  t.after(() => { app.destroy(); dom.window.close(); });
+  const file = document.querySelector('#ip-label-import');
+  const replacement = { ...before[0], label: 'replacement' };
+  const text = JSON.stringify([replacement]);
+  Object.defineProperty(file, 'files', { value: [{ name: 'labels.json', size: text.length, text: async () => text }] });
+  file.dispatchEvent(new dom.window.Event('change')); await flush();
+  assert.deepEqual(JSON.parse(storage.getItem(key)), before);
+  unavailable = false;
+  document.querySelector('#ip-label-import-retry').click(); await flush();
+  assert.deepEqual(JSON.parse(storage.getItem(key)), [replacement, before[1]]);
+  assert.equal(document.querySelectorAll('#ip-label-rows tr[data-ip]').length, 2);
+  assert.equal(document.querySelector('#ip-label-import-retry').disabled, true);
 });
 
 test('storage read exceptions never clear unread labels and saving retries a safe load', async t => {

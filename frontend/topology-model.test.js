@@ -161,6 +161,32 @@ test('topologyModelFromReport consumes compact data first without mutation and k
   assert.deepEqual(topologyModelFromReport(untruncated).serverTruncation, { truncated: false, reasons: [] });
 });
 
+test('failed trace observations stay in raw evidence and out of full and compact route projections', async () => {
+  for (const stem of ['traceroute-failed-reached-parse', 'traceroute-mixed-completed-failed', 'traceroute-timeout', 'traceroute-command-failure']) {
+    const load = async mode => normalizeReport(JSON.parse(await readFile(new URL(`../testdata/${stem}-${mode}-report.json`, import.meta.url))));
+    const full = await load('full'), compact = await load('compact');
+    const before = structuredClone(full);
+    const completed = full.results[0].details.attempts.filter(a => !a.error_code).map(a => a.attempt);
+    for (const source of [full, compact]) {
+      const projected = topologyModelFromReport(source);
+      assert.deepEqual(projected.routes.map(r => r.attempt), completed, stem);
+      if (!completed.length) { assert.deepEqual(projected.nodes, []); assert.deepEqual(projected.links, []); }
+    }
+    assert.deepEqual(full, before);
+  }
+});
+
+test('cancelled attempts cannot become a reached route even with parseable raw hops', () => {
+  const cancelled = { ...compactTraceResult('target.test'), status: 'unreachable', error_code: 'cancelled' };
+  Object.assign(cancelled.details, { attempts_reached: 0, attempts_failed: 1, attempts_execution_failed: 1, attempts_cancelled: 1 });
+  const full = structuredClone(cancelled);
+  full.details.attempts = [{ attempt: 1, status: 'unreachable', error_code: 'cancelled', topology: legacyTopology(0, 1, 2) }];
+  const parsed = normalizeReport(report([full]));
+  assert.deepEqual(topologyModelFromReport(parsed).routes, []);
+  assert.equal(parsed.results[0].details.attempts[0].topology.reached, true);
+  assert.throws(() => topologyModelFromReport(report([cancelled], compactTopology())), /invalid response schema/);
+});
+
 test('topologyModelFromReport rejects present malformed compact data instead of falling back to legacy', () => {
   const legacy = traceResult('target.test', [{ attempt: 1, status: 'healthy', error_code: '', message: '', topology: legacyTopology(0, 1, 1) }]);
   assert.throws(() => topologyModelFromReport(report([legacy], { schema: 'wrong' })), /compact|schema/i);

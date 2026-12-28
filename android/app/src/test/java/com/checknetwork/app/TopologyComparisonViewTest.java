@@ -38,6 +38,21 @@ public class TopologyComparisonViewTest {
         var file=java.nio.file.Files.createTempFile(root,name+"-",".png");try(var out=java.nio.file.Files.newOutputStream(file)){assertTrue(bitmap(view).compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));}System.out.println("Native Canvas fixture screenshot: "+file);
     }
     static void touch(View view,int action,float x,float y){var e=android.view.MotionEvent.obtain(0,10,action,x,y,0);try{view.onTouchEvent(e);}finally{e.recycle();}}
+    @Test public void compactRangeKeepsRouteOrderAndDoesNotClaimAnExactTtl() throws Exception {
+        var report=com.checknetwork.app.core.ReportParser.parse(
+                com.checknetwork.app.core.GeoDetailsTest.fixture("compact-observation-integrity-report.json"));
+        var view=mount(report);
+        int last=occurrence(view,1,3);
+        var node=view.projectionForTests().nodes().get(last);
+        assertEquals(1,node.ttlMin());assertEquals(3,node.ttlMax());
+        assertTrue(view.nodePointForTests(last).x>view.nodePointForTests(occurrence(view,1,2)).x);
+        assertNotEquals(view.nodePointForTests(occurrence(view,0,1)),view.nodePointForTests(last));
+        ((Spinner)view.findViewWithTag("topology_nodes")).setSelection(last);idle();
+        assertTrue(details(view),details(view).contains("1–3"));
+        view.findViewWithTag("topology_hide").performClick();
+        assertTrue(view.nodePointForTests(occurrence(view,1,3)).x>view.nodePointForTests(occurrence(view,1,1)).x);
+    }
+
     @Test public void sharedDragMovesEveryOccurrenceAndHideUnknownPreservesThePartialTail() throws Exception {
         var report=TopologyComparisonFixtures.mixed();String facts=report.results().toString();var v=mount(report);layout(v,1080);
         var before=v.nodePointForTests(occurrence(v,0,1));var tail=v.nodePointForTests(occurrence(v,0,4));View canvas=v.findViewWithTag("topology_canvas");var image=bitmap(canvas);var projection=v.projectionForTests();

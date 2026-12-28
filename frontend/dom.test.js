@@ -1751,6 +1751,48 @@ test('replacement and destroy own request-start clocks, timers, and aborts indep
   assert.ok(cleared.includes(2));
 });
 
+test('late report responses cannot recover an expired or unloaded request or replace its retry', async t => {
+  for (const purpose of ['diagnostics', 'topology']) {
+    for (const cause of ['timer', 'beforeunload', 'delayed timer']) await t.test(`${purpose}: ${cause}`, async t => {
+      const pending = deferred(); let timer, delay, signal, now = 0, requests = 0;
+      const { dom, app, document } = setup((_url, options) => {
+        signal = options.signal;
+        return ++requests === 1 ? pending.promise : response(JSON.stringify(report('retry')));
+      }, {
+        clock: () => now, monotonicClock: () => now,
+        setTimer(fn, ms) { timer = fn; delay = ms; return 1; }, clearTimer() {}
+      });
+      t.after(() => { app.destroy(); dom.window.close(); });
+      const first = app.start(purpose);
+      const expected = cause === 'beforeunload' ? 'cancelled' : 'error';
+      if (cause === 'timer') timer();
+      if (cause === 'beforeunload') dom.window.dispatchEvent(new dom.window.Event('beforeunload'));
+      if (cause !== 'delayed timer') {
+        assert.equal(signal.aborted, true);
+        assert.equal(app.getState()[purpose].phase, expected, 'do not wait for a stalled transport');
+        assert.equal(app.getState()[purpose].active, null);
+      } else now = delay;
+      const oldTimer = timer;
+      if (cause === 'delayed timer') {
+        pending.resolve(response(JSON.stringify(report('too-late'))));
+        await first;
+      }
+      const state = app.getState()[purpose];
+      assert.equal(state.phase, expected);
+      assert.equal(state.active, null);
+      assert.equal(state.result, null);
+      if (expected === 'error') assert.equal(state.error.code, 'timeout');
+      assert.equal(document.querySelector(purpose === 'topology' ? '#download-topology' : '#download').disabled, true);
+      const retry = app.start(purpose);
+      oldTimer();
+      if (cause !== 'delayed timer') pending.resolve(response(JSON.stringify(report('too-late'))));
+      await Promise.all([first, retry]);
+      assert.equal(app.getState()[purpose].phase, 'ready');
+      assert.equal(app.getState()[purpose].result.report.id, 'retry');
+    });
+  }
+});
+
 test('timeout abort produces focused error alert and previous output stays removed', async () => {
   let timer;
   const { document } = setup((_url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))), { setTimer: fn => { timer = fn; return 1; }, clearTimer: () => {} });
@@ -4395,7 +4437,7 @@ test('every text color clears WCAG AA against the surface that rule renders on',
     '.finding': '#191c17', '.standalone-topology .topology-node': '#111510', '.topology-link': '#0e1313',
     '.topology-route': '#101217', '.topology-inspector': '#101210', '.secondary-results': '#0b0d0b',
     '.connection-settings': '--panel', '.error': '#271412', '.request-alert': '#271412',
-    'input': '#0f110f', 'textarea': '#0f110f', '.mapping-table input': '#10120f',
+    'input': '#0f110f', 'textarea': '#0f110f', '.mapping-table textarea': '#10120f',
     '.target-filter-actions button': '#111410', '.target-toggles label': '#111410',
     '.unknown-node-toggle': '#111410', '.finding-toggle': '#161b14',
     '.topology-view-controls span': '#0d110d', '.common-family': '#0d0f0c', '.common-members li': '#0d0f0c',

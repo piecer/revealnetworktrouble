@@ -624,6 +624,62 @@ test('the shape block union does not license every kind inside the shape', async
   assert.deepEqual(accepted.details.sample_stats, details.sample_stats);
 });
 
+test('every Go presentation scenario survives the HTTP parser, including a cancelled trace in a mixed report', async () => {
+  const { scenarios } = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url)));
+  for (const { name, report } of scenarios) {
+    const parsed = parseResponse(response(200), JSON.stringify(report), 0);
+    assert.equal(parsed.ok, true, name);
+    assert.equal(parsed.report.results.length, report.results.length, name);
+  }
+  const trace = scenarios.find(s => s.name === 'control.mixed_greeting_healthy_dns_failed').report.results[2];
+  const compact = structuredClone(trace);
+  delete compact.details.attempts;
+  assert.deepEqual(normalizeResult(compact).details, compact.details);
+  assert.equal(normalizeResult(trace).details.attempts[0].error_code, 'cancelled');
+  const mixed = structuredClone(trace);
+  const full = JSON.parse(await readFile(new URL('../testdata/full-observation-integrity-report.json', import.meta.url)));
+  const completed = full.results[0].details.attempts.find(a => !a.error_code && !a.topology.reached);
+  mixed.details.attempts.push({ ...completed, attempt: 2 });
+  Object.assign(mixed.details, { attempts_total: 2, attempts_failed: 2, attempts_unreached: 1, topology: structuredClone(completed.topology) });
+  assert.equal(normalizeResult(mixed).details.attempts[1].topology.reached, false);
+  const linked = legacyReport({ results: [mixed], status: 'unreachable', summary: { total: 1, passed: 0, failed: 1 }, compact_topology: compactTopology() });
+  Object.assign(linked.compact_topology.routes[0], { reached: false, status: 'unreachable' });
+  assert.throws(() => normalizeReport(linked), /matching completed attempt/);
+  linked.compact_topology.routes[0].attempt = 2;
+  assert.equal(normalizeReport(linked).compact_topology.routes[0].attempt, 2);
+  for (const change of [
+    d => { delete d.attempts_failed; }, d => { d.attempts_total = 0; }, d => { d.attempts_reached = 1; },
+    d => { d.attempts_cancelled = 0; }, d => { d.attempts_timed_out = 1; }, d => { d.attempts_unreached = 1; },
+    d => { d.attempts = []; }, d => { d.attempts[0].attempt = 2; }, d => { d.attempts[0].error_code = 'timeout'; },
+    d => { d.sample_stats = {}; }, d => { d.extra = 1; }, d => { d.attempts[0].extra = 1; }
+  ]) {
+    const bad = structuredClone(trace);
+    change(bad.details);
+    assert.throws(() => normalizeResult(bad), /invalid response schema/);
+  }
+});
+
+test('compact routes cannot claim failed executions, even when their attempt number is in range', () => {
+  for (const code of ['cancelled', 'timeout', 'traceroute_failed']) {
+    const details = { attempts_total: 1, attempts_failed: 1, attempts_execution_failed: 1, attempts_reached: 0,
+      attempts_unreached: 0, attempts_cancelled: Number(code === 'cancelled'), attempts_timed_out: Number(code === 'timeout') };
+    const report = legacyReport({ status: 'unreachable', summary: { total: 1, passed: 0, failed: 1 },
+      results: [result({ kind: 'traceroute', status: 'unreachable', error_code: code, details })],
+      compact_topology: emptyCompactTopology([zeroResultStats(0)]) });
+    assert.deepEqual(normalizeReport(report).compact_topology.routes, []);
+    report.compact_topology = compactTopology();
+    assert.throws(() => normalizeReport(report), /invalid response schema/, code);
+    const route = report.compact_topology.routes[0];
+    Object.assign(route, { status: 'unreachable', reached: false });
+    assert.throws(() => normalizeReport(report), /invalid response schema/, code);
+    // One completed unreached attempt may coexist with a failed execution.
+    Object.assign(details, { attempts_total: 2, attempts_unreached: 1, attempts_failed: 2 });
+    assert.deepEqual(normalizeReport(report).compact_topology.routes, [route]);
+    Object.assign(route, { status: 'healthy', reached: true });
+    assert.throws(() => normalizeReport(report), /invalid response schema/, code);
+  }
+});
+
 test('producer observation witness preserves measured RTT and ASN without inventing coordinates', async () => {
   const bytes = await readFile(new URL('../testdata/compact-observation-integrity-report.json', import.meta.url), 'utf8');
   const report = normalizeReport(JSON.parse(bytes));

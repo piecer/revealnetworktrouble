@@ -19,6 +19,8 @@ INTEGRITIES = {
 class BrowserToolchainTests(unittest.TestCase):
     def test_canonical_syntax_inventory_covers_new_browser_paths(self):
         command = json.loads((ROOT / 'frontend/package.json').read_text())['scripts']['test:syntax']
+        modules = [p.name for p in (ROOT / 'frontend').iterdir() if p.suffix in ('.js', '.cjs') and p.is_file()]
+        self.assertCountEqual(command.split(' && '), ['node --check ' + name for name in modules])
         for name in ('label-storage.browser.cjs', 'expected-status.browser.cjs',
                      'report-budget.browser.cjs', 'geo-focus.browser.cjs', 'embedded-assets.cjs'):
             with self.subTest(path=name):
