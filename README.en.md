@@ -93,6 +93,11 @@ Up to 100 unique HTTPS origins are saved in this browser profile for this Web or
 
 ## Web workspace
 
+- Diagnostics shows up to three candidates on the first page. Page through the remaining findings and expand their evidence. HTTP(S) phase bars describe the last response; an unobserved phase is not zero milliseconds.
+- **Additional observations** can compare the first IPv4 and IPv6 addresses for TCP or send DNS names to the server’s configured reference resolver for a selected record type. Only the reference result and count are shown, not the record contents. See the [API limits](docs/API.md).
+- Save the raw JSON and use **Compare with a saved report** on a later run (8 MiB maximum). The browser matches exact check type and address, flags duplicates, and does not upload or automatically retain the file. Review it for sensitive addresses before sharing.
+- An offline map does not make enrichment offline. To avoid sending public route IPs to the default GeoIP service, use `CHECKNETWORK_GEOIP=off` or set `CHECKNETWORK_GEOIP=offline` and `CHECKNETWORK_GEOIP_DB` to an [operator-provided CSV](docs/OPERATIONS.md). Missing entries do not fall back to online GeoIP. Separately requested IP context lookups can still contact outside services.
+
 The UI provides integrated diagnostics, 2D/optional 3D topology, an offline Geo map, local IP labels and local common-prefix CIDR/range calculations. 2D/3D modes project the same facts and do not change diagnosis. A common prefix does not prove an observed common route segment.
 
 ![Actual local API diagnostics](docs/images/diagnostics.png)
@@ -127,7 +132,7 @@ Local mode needs no API URL or token in either build variant. Enable **Use remot
 ## Development
 
 ```sh
-# Node 22+, Go, Python 3, Git and make are required; Full also needs Android tooling.
+# Node (^22.22.2 || ^24.15.0 || >=26.0.0), Go, Python 3, Git and make are required; Full also needs Android tooling.
 export GOTOOLCHAIN=go1.27.5
 make ci-quick
 make ci-workflows

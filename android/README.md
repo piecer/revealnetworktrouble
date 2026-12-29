@@ -67,6 +67,14 @@ make ci                # 기존 Go/웹 테스트와 Android 게이트 전체
 
 `android-test`는 에뮬레이터 없이 실행되며 로컬 loopback probing, API 없는 Activity → session → engine → 표시/공유 경로, 원격 `/checks` discovery, request/report schema, body/deadline/cancel 경계, owner lifecycle, manifest/resources와 Activity recreation/share 계약을 검사합니다. `android-lint`는 baseline이나 issue 비활성화 없이 실제 lint 오류에서 실패합니다. 이 JVM/Robolectric 게이트는 실제 Android TLS provider, 기기 Wi-Fi/모바일망, 계측 테스트 또는 스크린 리더 접근성 검증을 대신하지 않습니다.
 
+### 기기 수용 전 확인
+
+호스트 빌드와 별도로 에뮬레이터와 실기기의 기종·API 수준·ABI·앱 버전·결과를 각각 기록합니다. 디버그 APK를 사용하고 승인된 테스트 대상만 검사합니다. 인증 정보, 실제 대상 주소와 원본 보고서는 공개 기록에 넣지 않습니다.
+
+1. API 주소 없이 시작해 **이 기기**에서 검사합니다. 결과 첫 화면, 상세 근거, 취소 후 재실행, 회전·백그라운드 복귀 시 이전 응답의 혼입 여부를 확인합니다.
+2. Wi-Fi와 모바일망에서 지원되는 주소 체계, UDP 경로의 응답·미응답·중단과 권한 제한을 구분합니다. 에뮬레이터에서 재현하지 못한 네트워크는 통과로 기록하지 않습니다.
+3. 큰 글꼴과 TalkBack으로 첫 판정, 접힌 근거, 원본 JSON 공유 전 경고와 돌아가기를 확인합니다. 원격 모드는 승인된 HTTPS 테스트 서버로 별도 실행해 관측 위치 표시와 인증서 오류 처리를 확인합니다.
+
 ## 보안 및 배포
 
 - **원격 API 전송**은 기존 정책을 유지합니다. 개발 HTTP API는 디버그 빌드만 허용하고, 릴리스 원격 모드는 HTTPS와 유효한 인증서를 요구합니다. 릴리스의 기본 API 주소가 비어 있어도 로컬 모드는 사용할 수 있습니다.
