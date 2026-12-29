@@ -222,6 +222,11 @@ create_owned_web_container() {
         --mount "type=bind,src=$source_dir/frontend/nginx.conf,dst=/etc/nginx/nginx.conf,readonly" \
         --mount "type=bind,src=$source_dir/frontend/app.js,dst=/usr/share/nginx/html/app.js,readonly" \
         --mount "type=bind,src=$source_dir/frontend/lexicon.js,dst=/usr/share/nginx/html/lexicon.js,readonly" \
+        --mount "type=bind,src=$source_dir/frontend/diagnostics.js,dst=/usr/share/nginx/html/diagnostics.js,readonly" \
+        --mount "type=bind,src=$source_dir/frontend/ip-context-view.js,dst=/usr/share/nginx/html/ip-context-view.js,readonly" \
+        --mount "type=bind,src=$source_dir/frontend/ip-labels.js,dst=/usr/share/nginx/html/ip-labels.js,readonly" \
+        --mount "type=bind,src=$source_dir/frontend/tls-inventory.js,dst=/usr/share/nginx/html/tls-inventory.js,readonly" \
+        --mount "type=bind,src=$source_dir/frontend/ui-helpers.js,dst=/usr/share/nginx/html/ui-helpers.js,readonly" \
         --mount "type=bind,src=$source_dir/frontend/common-prefix.js,dst=/usr/share/nginx/html/common-prefix.js,readonly" \
         --mount "type=bind,src=$source_dir/frontend/index.html,dst=/usr/share/nginx/html/index.html,readonly" \
         --mount "type=bind,src=$source_dir/frontend/state.js,dst=/usr/share/nginx/html/state.js,readonly" \

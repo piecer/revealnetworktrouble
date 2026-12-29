@@ -12,7 +12,7 @@ const output = path.resolve(arg);
 fs.mkdirSync(output, { mode: 0o700 });
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const save = (name, data) => fs.writeFileSync(path.join(output, name), JSON.stringify(data, null, 2) + '\n');
-const assets = ['index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js', 'topology-model.js', 'topology-presentation.js', 'topology-visualizer.js', 'topology-renderer.js', 'geo-map.js'];
+const assets = ['index.html', 'styles.css', 'app.js', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js', 'common-prefix.js', 'state.js', 'topology-model.js', 'topology-presentation.js', 'topology-visualizer.js', 'topology-renderer.js', 'geo-map.js'];
 const sourceBytes = Object.fromEntries(assets.map(name => [name, fs.readFileSync(path.join(__dirname, name))]));
 const source = Object.fromEntries(assets.map(name => [name, hash(sourceBytes[name])]));
 const fixturePath = path.join(__dirname, '../testdata/geo-details-rich-compact-report.json');

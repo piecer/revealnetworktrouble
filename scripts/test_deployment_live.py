@@ -18,7 +18,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ('app.js', 'common-prefix.js', 'index.html', 'lexicon.js', 'state.js', 'styles.css', 'topology-model.js',
+ASSETS = ('app.js', 'common-prefix.js', 'index.html', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js', 'state.js', 'styles.css', 'topology-model.js',
           'topology-renderer.js', 'geo-map.js', 'topology-presentation.js', 'topology-visualizer.js')
 
 
@@ -157,8 +157,8 @@ def run(receipts):
     (html / 'health-rejection').mkdir(mode=0o755)
     for name in ASSETS:
         shutil.copyfile(ROOT / 'frontend' / name, html / name)
-    paths = {'/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/lexicon.js': 'lexicon.js',
-             '/styles.css': 'styles.css', '/state.js': 'state.js', '/spa/route': 'index.html'}
+    paths = {'/' + name: name for name in ASSETS}
+    paths.update({'/': 'index.html', '/spa/route': 'index.html'})
     before = {}
     for name in set(paths.values()):
         path = html / name

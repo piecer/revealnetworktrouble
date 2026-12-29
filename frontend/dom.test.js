@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { createApp, LABEL_PAGE, MAX_DOCUMENT_ELEMENTS, MAX_TARGETS } from './app.js';
-import { label as lexLabel, SYMPTOM_PRESETS } from './lexicon.js';
+import { label as lexLabel, findingLabel, SYMPTOM_PRESETS } from './lexicon.js';
 
 const markup = await readFile(new URL('./index.html', import.meta.url), 'utf8');
 const started = '2026-09-01T12:00:00Z';
@@ -399,6 +399,23 @@ test('credential indeterminate state is isolated when the canonical API base cha
   assert.equal(app.getState().diagnostics.error.code, 'credential_indeterminate');
 });
 
+test('offline GeoIP retains a measured origin, a missing location and the cache age qualification', async () => {
+  for (const name of ['offline', 'offline-compact']) {
+    const raw = await readFile(new URL(`../testdata/enrichment-${name}-report.json`, import.meta.url), 'utf8');
+    const { app, document, dom } = setup(async () => response(raw));
+    try {
+      await app.start('diagnostics');
+      const report = app.getOwnedReport('diagnostics');
+      const nodes = report.compact_topology?.nodes ?? report.results[0].details.topology.nodes;
+      const point = nodes.find(node => node.address === '8.8.8.8').geolocation;
+      assert.deepEqual([point.latitude, point.longitude, point.city], [0, 0, 'Fixture, City']);
+      assert.ok(!nodes.find(node => node.address === '1.1.1.1').geolocation);
+      const text = document.querySelector('[data-analysis-section="coverage"]').textContent;
+      assert.match(text, /캐시 사용: 1회.*공급자 조회: 0회.*데이터 갱신일이 아닙니다.*정보 없음: 1회/);
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
 test('coverage renders fixed enrichment summaries after available and missing without reflecting prose', async () => {
   const serialized = await readFile(new URL('../testdata/enrichment-failures-report.json', import.meta.url), 'utf8');
   const parsed = JSON.parse(serialized);
@@ -407,7 +424,7 @@ test('coverage renders fixed enrichment summaries after available and missing wi
   // Isolate the enrichment renderer from the fixture's correctly derived
   // aggregate provider-failure coverage, which is rendered separately.
   parsed.analysis.coverage.provider_failures = [];
-  const { app, document } = setup(async () => response(JSON.stringify(parsed)));
+  const { app, document } = setup(async () => response(JSON.stringify(parsed)), { url: 'https://ui.example.test/?lang=en#diagnostics' });
   await app.start('diagnostics');
   const coverage = document.querySelector('[data-analysis-section="coverage"]');
   assert.ok(coverage);
@@ -1342,6 +1359,21 @@ test('stored labels are sanitized, bounded, rewritten, paginated, and progressiv
   assert.equal(document.activeElement?.classList.contains('mapping-delete'), true, 'delete must move focus to a surviving row action');
 });
 
+test('first diagnosis page limits candidate cards and preserves every checklist entry', async () => {
+  const wire = await readFile(new URL('../testdata/maximum-analysis-report.json', import.meta.url), 'utf8');
+  const { dom, app, document } = setup(async () => response(wire));
+  try {
+    await app.start('diagnostics');
+    assert.equal(document.querySelectorAll('#finding-list .finding').length, 3);
+    assert.match(document.querySelector('#finding-page-status').textContent, /1–3.*40/);
+    document.querySelector('#action-1').click();
+    document.querySelector('#finding-page-next').click();
+    assert.ok(document.querySelector('#action-3'));
+    document.querySelector('#finding-page-previous').click();
+    assert.equal(document.querySelector('#action-1').checked, true);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('maximum report navigation and budgeted label import stay within the document-wide element budget', async t => {
   const maximum = JSON.parse(await readFile(new URL('../testdata/maximum-analysis-report.json', import.meta.url), 'utf8'));
   const queue = []; let peak = 0;
@@ -1355,7 +1387,7 @@ test('maximum report navigation and budgeted label import stay within the docume
   const initialElements = document.querySelectorAll('*').length;
   const tlsShell = document.querySelectorAll('[data-view-link="tls-expiry"], #tls-expiry-view, #tls-expiry-template');
   assert.equal(tlsShell.length, 3, 'only a navigation link, empty view and inert template are retained');
-  assert.equal(initialElements - tlsShell.length, 1030, 'maximum report baseline including the repeat control, label and hint');
+  assert.ok(initialElements < 1030, 'initial candidate summary is smaller than the legacy all-card mount');
   assert.equal(document.querySelector('#tls-expiry-view').childElementCount, 0);
   document.querySelector('[data-view-link="tls-expiry"]').click(); observe();
   assert.equal(document.querySelector('#analysis-report').childElementCount, 0);
@@ -1374,7 +1406,7 @@ test('maximum report navigation and budgeted label import stay within the docume
 
   document.querySelector('[data-view-link="diagnostics"]').click(); observe();
   assert.equal(document.querySelectorAll('#ip-label-rows tr').length, 0);
-  assert.equal(document.querySelectorAll('.finding-toggle').length, 40, 'navigation reconstructs the owned report');
+  assert.equal(document.querySelectorAll('.finding-toggle').length, 3, 'navigation reconstructs the owned summary');
   assert.ok(document.querySelectorAll('*').length <= initialElements, 'reconstructed report remains no larger than the original mount');
   document.querySelector('[data-view-link="ip-labels"]').click(); drainObserved();
   assertBudgetedLabelPage(document, 500); // Navigation reconstructs the budgeted page.
@@ -1854,6 +1886,26 @@ test('checker execution findings render generic text instead of backend prose', 
   assert.doesNotMatch(findings.textContent, /private target|panic prose|secret-token|Bearer/i);
 });
 
+test('Korean result guide, coverage and download use local copy without disclosing raw details', async () => {
+  const { scenarios } = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url)));
+  const { dom, app, document } = setup();
+  const { presentReport } = await import('./app.js');
+  try {
+    for (const { report: value } of scenarios) {
+      const markdown = presentReport(document, value, { exportLang: 'ko' });
+      const guide = document.querySelector('[data-analysis-section="verdict"] details p').textContent;
+      assert.match(guide, /신뢰도.*근거.*확률/);
+      assert.match(markdown, /관측 위치: API 서버/);
+      assert.doesNotMatch(guide + markdown, /observed checks|greeting|unreachable|finding\.|coverage_limitation|connection_failed|missing_details/);
+      for (const line of document.querySelectorAll('[data-analysis-section="coverage"] li')) {
+        assert.match(line.textContent, /[가-힣]/);
+        assert.ok(markdown.includes(line.textContent));
+      }
+      assert.equal(markdown.split('### 다음 단계 [').length - 1, value.analysis.findings.length);
+    }
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('U-2 localizes every finding body and directness without changing default English export', async () => {
   const contract = JSON.parse(await readFile(new URL('../testdata/presentation-contract.json', import.meta.url), 'utf8'));
   const { FINDING_PRESENTATION_REGISTRY, presentReport } = await import('./app.js');
@@ -1989,6 +2041,199 @@ test('direct sample presentation rejects untrusted labels and invalid aggregates
   } finally { app.destroy(); dom.window.close(); }
 });
 
+test('file comparison is local, groups ambiguous duplicates, keeps missing targets distinct and retires stale reads', async () => {
+  const value = report('now', { results: [result({latency_ms:0}), result({address:'other.test'})], summary: {total:2, passed:2, failed:0} });
+  let calls = 0;
+  const { app, document, dom } = setup(async () => { calls++; return response(JSON.stringify(value)); });
+  try {
+    await app.start('diagnostics');
+    const file = document.querySelector('#compare-report');
+    const output = document.querySelector('#comparison-result');
+    assert.ok(file && output);
+    const pending = [];
+    dom.window.FileReader = class {
+      readAsArrayBuffer() { pending.push(this); }
+      abort() { this.aborted = true; }
+    };
+    function choose(text, size = new TextEncoder().encode(text).length) {
+      Object.defineProperty(file, 'files', {configurable:true, value:[{size}]});
+      file.dispatchEvent(new dom.window.Event('change', {bubbles:true}));
+      const reader = pending.at(-1);
+      return () => { reader.result = new TextEncoder().encode(text).buffer; reader.onload?.(); };
+    }
+    const old = choose(JSON.stringify(value));
+    const before = JSON.parse(JSON.stringify(app.getOwnedReport('diagnostics')));
+    before.results[0].latency_ms = 7;
+    before.results[1].address = 'old.test';
+    choose(JSON.stringify(before))();
+    assert.match(output.textContent, /7 ms → 0 ms/);
+    assert.match(output.textContent, /이전 파일에 없음/);
+    assert.match(output.textContent, /현재 검사에 없음/);
+    assert.doesNotMatch(output.textContent, /example\.test|other\.test|old\.test/);
+    const kept = output.textContent;
+    old(); assert.equal(output.textContent, kept);
+    before.results[1].address = 'example.test';
+    choose(JSON.stringify(before))();
+    assert.match(output.textContent, /중복/);
+    assert.doesNotMatch(output.textContent, /7 ms →/);
+    choose('{"id":"duplicated",' + JSON.stringify(before).slice(1))();
+    assert.match(output.textContent, /비교할 수 없/);
+    const n = pending.length;
+    choose('', 8 * 1024 * 1024 + 1);
+    assert.equal(pending.length, n);
+    const stale = choose(JSON.stringify(before));
+    await app.start('diagnostics'); stale();
+    assert.equal(output.textContent, '');
+    const navigated = choose(JSON.stringify(value));
+    document.querySelector('[data-view-link="topology"]').click();
+    document.querySelector('[data-view-link="diagnostics"]').click();
+    navigated();
+    assert.equal(output.textContent, '');
+    const destroyed = choose(JSON.stringify(value));
+    app.destroy();
+    const next = createApp({ document, window: dom.window });
+    try {
+      output.textContent = 'next owner';
+      destroyed();
+      assert.equal(output.textContent, 'next owner');
+    } finally { next.destroy(); }
+    assert.equal(calls, 2);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('saved report comparison does not turn a fractional primary latency into an observed zero', async () => {
+  const { readSavedReport } = await import('./state.js');
+  const wire = JSON.stringify(report('saved-latency', { results: [result({latency_ms: 0})] }));
+  const load = token => readSavedReport(new TextEncoder().encode(wire.replace('"latency_ms":0', `"latency_ms":${token}`)));
+  assert.equal(load('0.0').results[0].latency_ms, 0);
+  assert.equal(load('5e1').results[0].latency_ms, 50);
+  assert.throws(() => load('1e-999'));
+  assert.throws(() => load('1.00000000000000001'));
+});
+
+test('raw additional observations reject rounding and underflow in live and saved reports', async () => {
+  const { parseResponse, readSavedReport } = await import('./state.js');
+  const value = report('precision', {
+    results: [result(), result({kind:'tcp', details:{local_address:'', remote_address:''}})],
+    summary: {total: 2, passed: 2, failed: 0},
+    dns_records: [{result_index: 0, record: 'MX', outcome: 'answered', count: 1, latency_ms: 301000}],
+    family_comparisons: [{result_index: 1, ipv4: {outcome: 'connected', latency_ms: 0}, ipv6: {outcome: 'absent'}}]
+  });
+  const wire = JSON.stringify(value);
+  const load = raw => readSavedReport(new TextEncoder().encode(raw));
+  assert.equal(parseResponse(response(wire), wire).ok, true);
+  assert.equal(load(wire).dns_records[0].latency_ms, 301000);
+  for (const [from, to] of [
+    ['"result_index":0', '"result_index":1e-999'],
+    ['"result_index":1', '"result_index":1.00000000000000001'],
+    ['"count":1', '"count":1.00000000000000001'],
+    ['"latency_ms":301000', '"latency_ms":301000.00000000001'],
+    ['"latency_ms":0', '"latency_ms":1e-999']
+  ]) {
+    const bad = wire.replace(from, to);
+    assert.notEqual(bad, wire);
+    assert.equal(parseResponse(response(bad), bad).ok, false, to);
+    assert.throws(() => load(bad));
+  }
+});
+
+test('TCP family comparison distinguishes a missing family from a failed dial and a real zero', async () => {
+  const extra = { result_index: 0, ipv4: {outcome: 'connected', latency_ms: 0}, ipv6: {outcome: 'absent'} };
+  const value = report('family', { results: [result({kind: 'tcp', details: {local_address:'', remote_address:''}})], family_comparisons: [extra] });
+  let payload;
+  const { app, document, dom } = setup(async (_, init) => { payload = JSON.parse(init.body); return response(JSON.stringify(value)); });
+  try {
+    const control = document.querySelector('#compare-families');
+    assert.ok(control);
+    const kind = document.querySelector('#targets select');
+    kind.value = 'tcp'; kind.dispatchEvent(new dom.window.Event('change', {bubbles:true}));
+    document.querySelector('#targets input').value = 'service.test:443';
+    control.click();
+    await app.start('diagnostics');
+    assert.ok(payload.targets[0].compare_families);
+    const text = () => document.querySelector('#analysis-report').textContent;
+    assert.match(text(), /IPv4.*0 ms.*IPv6.*주소 없음/);
+    assert.doesNotMatch(text(), /한쪽만/);
+    extra.ipv6.outcome = 'failed';
+    await app.start('diagnostics');
+    assert.match(text(), /IPv6.*실패.*한쪽만/);
+    extra.ipv6.latency_ms = 0;
+    await app.start('diagnostics');
+    assert.equal(app.getState().diagnostics.phase, 'error');
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('a skipped reference query cannot be attributed to a healthy primary DNS lookup', async () => {
+  const { parseResponse, readSavedReport } = await import('./state.js');
+  const value = report('skipped', { dns_records: [{result_index: 0, record: 'A', outcome: 'skipped', count: 0}] });
+  const invalid = JSON.stringify(value);
+  const failed = JSON.stringify({ ...value, status: 'unreachable', summary: {total: 1, passed: 0, failed: 1},
+    results: [result({status: 'unreachable', error_code: 'connection_failed', details: undefined})] });
+  const read = raw => readSavedReport(new TextEncoder().encode(raw));
+  assert.equal(parseResponse(response(failed), failed).ok, true);
+  assert.equal(read(failed).dns_records[0].outcome, 'skipped');
+  assert.equal(parseResponse(response(invalid), invalid).ok, false);
+  assert.throws(() => read(invalid));
+});
+
+test('DNS record selection belongs to the submitted DNS rows only and displays reference outcomes separately', async () => {
+  const posts = [];
+  const wire = JSON.stringify(report('lookup', { dns_records: [{result_index: 0, record: 'MX', outcome: 'servfail', count: 0, latency_ms: 0}] }));
+  const { parseResponse } = await import('./state.js');
+  const { dom, document, app } = setup(async (url, options) => { posts.push(JSON.parse(options.body)); return response(wire); });
+  try {
+    const control = document.querySelector('#dns-record');
+    assert.ok(control);
+    const kind = document.querySelector('#targets select');
+    kind.value = 'dns'; kind.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    document.querySelector('#targets input').value = 'example.test';
+    control.value = 'MX'; control.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    assert.equal(posts.length, 0);
+    await app.start('diagnostics');
+    assert.equal(posts[0].targets[0].dns_record, 'MX');
+    assert.match(document.querySelector('#analysis-report').textContent, /MX.*SERVFAIL.*0 ms/);
+    for (const invalid of [{count: 1}, {record:'ANY'}, {outcome:'bogus'}, {result_index: 8}, {latency_ms: null}]) {
+      const bad = JSON.parse(wire); Object.assign(bad.dns_records[0], invalid);
+      assert.equal(parseResponse(response(wire), JSON.stringify(bad)).ok, false);
+    }
+    kind.value = 'https'; kind.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    assert.equal(app.getOwnedReport('diagnostics'), null);
+    document.querySelector('#targets input').value = 'https://example.test';
+    await app.start('diagnostics');
+    assert.equal(Object.hasOwn(posts[1].targets[0], 'dns_record'), false);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('HTTP phase chart and export retain zero, missing and measured phases on the exact producer responses', async () => {
+  const { cases } = JSON.parse(await readFile(new URL('../testdata/http-stage-timing-contract.json', import.meta.url)));
+  const { parseResponse } = await import('./state.js');
+  const { presentReport } = await import('./app.js');
+  for (const lang of ['ko', 'en']) {
+    const { document, app, dom } = setup(undefined, { url: `https://ui.example.test/?lang=${lang}` });
+    try {
+      for (const suffix of ['full', 'zero', 'subset', 'absent']) {
+        const item = cases.find(entry => entry.name === `https.simulated.unexpected_status.${suffix}`);
+        const wire = Buffer.from(item.wire_base64, 'base64').toString();
+        const value = parseResponse(response(wire), wire).report;
+        const before = JSON.stringify(value);
+        const saved = presentReport(document, value, { exportLang: lang });
+        const timings = value.results[0].details.stage_timing;
+        const chart = document.querySelector('#results .phase-chart');
+        assert.equal(Boolean(chart), !!timings, suffix);
+        if (!timings) continue;
+        for (const phase of ['dns_ms', 'connect_ms', 'tls_ms', 'ttfb_ms']) {
+          const row = chart.querySelector(`[data-phase="${phase}"]`);
+          const expected = Object.hasOwn(timings, phase) ? `${timings[phase]} ms` : lang === 'ko' ? '미관측' : 'Not observed';
+          assert.ok(row.textContent.endsWith(expected));
+          assert.ok(saved.includes(row.textContent));
+        }
+        assert.match(document.querySelector('#results').textContent, lang === 'ko' ? /서버 처리 시간.*아닙니다/ : /not server processing time/);
+        assert.equal(JSON.stringify(value), before);
+      }
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
 test('sampled HTTP failures do not display zero latency as a measured distribution', async () => {
   const { cases } = JSON.parse(await readFile(new URL('../testdata/http-stage-timing-contract.json', import.meta.url), 'utf8'));
   const wire = Buffer.from(cases.find(item => item.name === 'http.simulated.sampled_503').wire_base64, 'base64').toString();
@@ -2021,7 +2266,7 @@ test('sampled HTTP failures do not display zero latency as a measured distributi
     await flush();
     assert.match(samples(), /5회 요청.*3회/);
     document.querySelector('#download-human').click(); document.querySelector('#download').click();
-    assert.match(downloads[0], /5 requested.*3 observed.*0 succeeded.*3 failed.*latency unavailable/i);
+    assert.match(downloads[0], /5회 요청.*3회 중 성공 0회.*실패 3회.*지연 시간을 집계할 수 없/);
     assert.doesNotMatch(downloads[0], /p50|p95|timing\.example/);
     assert.deepEqual(JSON.parse(downloads[1]).results[0].details, JSON.parse(wire).results[0].details);
   } finally { app.destroy(); dom.window.close(); }
@@ -2175,7 +2420,7 @@ test('all 24 coverage issues combine their fixed private label and category with
     value.analysis.coverage.missing = [];
     value.analysis.coverage.provider_failures = [];
     value.analysis.coverage.limitations = Object.keys(COVERAGE_CODE_PRESENTATION_REGISTRY).map(code => ({ code, result_index: 0, kind: 'dns', signal, reason }));
-    const { dom, document } = setup();
+    const { dom, document } = setup(undefined, { url: 'https://ui.example.test/?lang=en#diagnostics' });
     const markdown = presentReport(document, value);
     assert.equal(COVERAGE_SIGNAL_PRESENTATION_REGISTRY[signal].label, label, signal);
     assert.equal(COVERAGE_SIGNAL_PRESENTATION_REGISTRY[signal].category, category, signal);
@@ -2381,10 +2626,10 @@ async function exerciseMaximumForm(t, samples) {
     const human = downloads.at(-1);
     assert.equal(human.filename, 'checknetwork-human-report.md');
     assert.equal(human.type, 'text/markdown;charset=utf-8');
-    assert.equal(human.text.match(/90% success/g)?.length ?? 0, samples ? MAX_TARGETS : 0);
+    assert.equal(human.text.match(/성공률 90%/g)?.length ?? 0, samples ? MAX_TARGETS : 0);
     for (const key of ['cause', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation', 'next_action']) {
-      assert.deepEqual(human.text.split('\n').filter(line => line.startsWith(`### ${key} [`)),
-        maximum.analysis.findings.map(finding => `### ${key} [finding.${finding.code}]`), `complete export: ${key}`);
+      assert.deepEqual(human.text.split('\n').filter(line => line.startsWith(`### ${lexLabel(key, 'ko')} [`)),
+        maximum.analysis.findings.map(finding => `### ${lexLabel(key, 'ko')} [${findingLabel(finding.code, 'ko')}]`), `complete export: ${key}`);
     }
     for (const view of ['topology', 'ip-labels', 'tls-expiry']) {
       const retiredViewToggle = root.querySelector('.finding-toggle');
@@ -2460,40 +2705,51 @@ test('maximum producer report lazily owns one bounded finding panel and rejects 
   const { dom, document, app } = setup(async () => response(JSON.stringify(maximum)));
   await app.start('diagnostics');
   const root = document.querySelector('#analysis-report');
-  const toggles = [...root.querySelectorAll('.finding-toggle')];
-  assert.equal(toggles.length, 40);
+  assert.equal(root.querySelectorAll('.finding-toggle').length, 3);
   assert.equal(root.querySelectorAll('.finding-panel').length, 0);
-  assert.equal(root.querySelectorAll('[data-semantic-key="cause"]').length, 40);
-  assert.equal(root.querySelectorAll('[data-semantic-key]:not([data-semantic-key="cause"])').length, 40, 'next-action checklists stay visible on every card while evidence stays folded until claimed');
+  assert.equal(root.querySelectorAll('[data-semantic-key="cause"]').length, 3);
+  assert.equal(root.querySelectorAll('[data-semantic-key="next_action"]').length, 3);
   const initialElements = document.querySelectorAll('*').length;
   let peakElements = initialElements;
   assert.ok(initialElements <= 1200, `initial document elements: ${initialElements}`);
   let previousPanel;
-  for (const [index, toggle] of toggles.entries()) {
-    toggle.focus();
-    toggle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: index % 2 ? 'Enter' : ' ', bubbles: true }));
-    const panel = document.getElementById(toggle.getAttribute('aria-controls'));
-    assert.ok(panel?.isConnected, `panel ${index}`);
-    assert.match(toggle.textContent, /접기/);
-    if (index) assert.match(toggles[index - 1].textContent, /보기/);
-    assert.equal(document.activeElement, toggle, `focus ${index}`);
-    assert.equal(root.querySelectorAll('.finding-panel').length, 1, `owned panel ${index}`);
-    assert.deepEqual([...toggle.closest('article').querySelectorAll('[data-semantic-key]')].map(node => node.dataset.semanticKey),
-      ['cause', 'next_action', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation'], `keys ${index}`);
-    const cardActionBlock = toggle.closest('article').querySelector('[data-semantic-key="next_action"]');
-    assert.equal(cardActionBlock.querySelectorAll('p').length, 0, `card ${index}: the action sentence is shown once, as the checklist label`);
-    assert.equal(toggle.closest('article').textContent.split(cardActionBlock.querySelector('label').textContent).length - 1, 1, `card ${index}: no duplicated action sentence`);
-    if (previousPanel) assert.equal(previousPanel.isConnected, false, `prior panel ${index}`);
-    const elementCount = document.querySelectorAll('*').length;
-    peakElements = Math.max(peakElements, elementCount);
-    assert.ok(elementCount <= 1200, `document elements ${index}: ${elementCount}`);
-    const visible = document.querySelector('#diagnostics-view').cloneNode(true);
-    visible.querySelector('[data-analysis-section="raw"]')?.remove();
-    visible.querySelector('.secondary-results')?.remove();
-    assert.doesNotMatch(visible.textContent, new RegExp(poison), `producer prose ${index}`);
-    for (const item of maximum.results) assert.doesNotMatch(visible.textContent, new RegExp(item.address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), `raw target ${index}`);
-    previousPanel = panel;
+  let visited = 0;
+  for (;;) {
+    const page = [...root.querySelectorAll('.finding-toggle')];
+    assert.ok(page.length);
+    for (const [index, toggle] of page.entries()) {
+      toggle.focus();
+      toggle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: index % 2 ? 'Enter' : ' ', bubbles: true }));
+      const panel = document.getElementById(toggle.getAttribute('aria-controls'));
+      assert.ok(panel?.isConnected, `panel ${index}`);
+      assert.match(toggle.textContent, /접기/);
+      if (index) assert.match(page[index - 1].textContent, /보기/);
+      assert.equal(document.activeElement, toggle, `focus ${index}`);
+      assert.equal(root.querySelectorAll('.finding-panel').length, 1, `owned panel ${index}`);
+      assert.deepEqual([...toggle.closest('article').querySelectorAll('[data-semantic-key]')].map(node => node.dataset.semanticKey),
+        ['cause', 'next_action', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation'], `keys ${index}`);
+      const cardActionBlock = toggle.closest('article').querySelector('[data-semantic-key="next_action"]');
+      assert.equal(cardActionBlock.querySelectorAll('p').length, 0, `card ${index}: the action sentence is shown once, as the checklist label`);
+      assert.equal(toggle.closest('article').textContent.split(cardActionBlock.querySelector('label').textContent).length - 1, 1, `card ${index}: no duplicated action sentence`);
+      if (previousPanel) assert.equal(previousPanel.isConnected, false, `prior panel ${index}`);
+      const elementCount = document.querySelectorAll('*').length;
+      peakElements = Math.max(peakElements, elementCount);
+      assert.ok(elementCount <= 1200, `document elements ${index}: ${elementCount}`);
+      const visible = document.querySelector('#diagnostics-view').cloneNode(true);
+      visible.querySelector('[data-analysis-section="raw"]')?.remove();
+      visible.querySelector('.secondary-results')?.remove();
+      assert.doesNotMatch(visible.textContent, new RegExp(poison), `producer prose ${index}`);
+      for (const item of maximum.results) assert.doesNotMatch(visible.textContent, new RegExp(item.address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), `raw target ${index}`);
+      previousPanel = panel;
+    }
+    visited += page.length;
+    assert.ok(visited <= maximum.analysis.findings.length);
+    const next = root.querySelector('#finding-page-next');
+    if (!next || next.disabled) break;
+    next.click();
   }
+  assert.equal(visited, 40);
+  const toggles = [...root.querySelectorAll('.finding-toggle')];
   toggles.at(-1).click();
   assert.equal(root.querySelectorAll('.finding-panel').length, 0);
 
@@ -2509,7 +2765,7 @@ test('maximum producer report lazily owns one bounded finding panel and rejects 
   dom.window.HTMLAnchorElement.prototype.click = () => {};
   document.querySelector('#download-human').click();
   for (const key of ['cause', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation', 'next_action']) {
-    assert.equal(markdown.match(new RegExp(`^### ${key} \\[finding\\.`, 'gm'))?.length, 40, key);
+    assert.equal(markdown.split(`### ${lexLabel(key, 'ko')} [`).length - 1, 40, key);
   }
   for (const item of maximum.results) assert.doesNotMatch(markdown, new RegExp(item.address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   assert.doesNotMatch(markdown, new RegExp(poison));
@@ -2573,7 +2829,7 @@ test('maximum producer report lazily owns one bounded finding panel and rejects 
   assert.equal(guardedRuntime.document.querySelector('#download-human').disabled, true);
   assert.deepEqual([...foreign.children], runtimeForeignNodes);
   guardedRuntime.app.destroy(); guardedRuntime.dom.window.close();
-  t.diagnostic(`maximum report DOM elements: initial=${initialElements}, peak=${peakElements}, findings=${toggles.length}`);
+  t.diagnostic(`maximum report DOM elements: initial=${initialElements}, peak=${peakElements}, findings=${visited}`);
 });
 
 test('WEB-02 one complete finding fits at the exact bound and capacity-only retirement preserves exports', async t => {
@@ -2628,7 +2884,7 @@ test('WEB-02 one complete finding fits at the exact bound and capacity-only reti
       assert.equal(document.querySelector(selector).disabled, false); document.querySelector(selector).click();
     }
     assert.deepEqual(JSON.parse(downloads[0]), JSON.parse(JSON.stringify(accepted.report)));
-    assert.match(downloads[1], /### supporting_evidence \[finding\.dns_resolution_failed\]/);
+    assert.match(downloads[1], /### 근거 \[DNS 해석 실패\]/);
     // A fresh response with the same one-element deficit also uses the explicit
     // limited path; it must not preserve the previous request's authority.
     await app.start('diagnostics');
@@ -2708,19 +2964,27 @@ test('all 26 finding families render and export only six stable local semantic s
   const { dom, document } = setup(async () => response(JSON.stringify(report(poison.report, {
     status: 'unreachable', summary: { total: 1, passed: 0, failed: 1 },
     results: [result({ address: poison.target, status: 'unreachable', error_code: 'connection_failed', message: poison.observed, details: { poison: poison.observed } })], analysis
-  }))));
+  }))), { url: 'https://ui.example.test/?lang=en#diagnostics' });
   dom.window.Blob = class { constructor(parts) { exported = parts.join(''); } };
   dom.window.URL.createObjectURL = () => 'blob:human'; dom.window.URL.revokeObjectURL = () => {};
   dom.window.HTMLAnchorElement.prototype.click = () => {};
   submit(document); await flush();
 
   const semanticKeys = ['cause', 'next_action', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation'];
-  const articles = [...document.querySelectorAll('[data-analysis-section="findings"] article')];
-  assert.equal(articles.length, 26);
-  for (const article of articles) {
-    article.querySelector('.finding-toggle').click();
-    assert.deepEqual([...article.querySelectorAll('[data-semantic-key]')].map(node => node.dataset.semanticKey), semanticKeys);
+  const seen = new Set();
+  for (;;) {
+    for (const article of document.querySelectorAll('[data-analysis-section="findings"] article')) {
+      assert.ok(!seen.has(article.dataset.presentationKey));
+      seen.add(article.dataset.presentationKey);
+      article.querySelector('.finding-toggle').click();
+      assert.deepEqual([...article.querySelectorAll('[data-semantic-key]')].map(node => node.dataset.semanticKey), semanticKeys);
+      for (const value of Object.values(poison)) assert.doesNotMatch(article.textContent, new RegExp(value, 'i'));
+    }
+    const next = document.querySelector('#finding-page-next');
+    if (!next || next.disabled) break;
+    next.click();
   }
+  assert.equal(seen.size, 26);
   const visible = document.querySelector('#diagnostics-view').cloneNode(true);
   visible.querySelector('[data-analysis-section="raw"]')?.remove();
   visible.querySelector('.secondary-results')?.remove();
@@ -2749,7 +3013,7 @@ test('all eight valid greeting then close service kinds retain exact bounded mea
         limitations: [{ code: 'unsupported_details', result_index: 0, kind, signal: 'service_verification_scope', reason: 'POISON_SERVICE_REASON' }]
       }
     };
-    const { dom, document } = setup(async () => response(JSON.stringify(report(`POISON_${kind}_ID`, { results: [serviceResult], analysis }))));
+    const { dom, document } = setup(async () => response(JSON.stringify(report(`POISON_${kind}_ID`, { results: [serviceResult], analysis }))), { url: 'https://ui.example.test/?lang=en#diagnostics' });
     dom.window.Blob = class { constructor(parts) { exported = parts.join(''); } };
     dom.window.URL.createObjectURL = () => 'blob:human'; dom.window.URL.revokeObjectURL = () => {};
     dom.window.HTMLAnchorElement.prototype.click = () => {};
@@ -2951,7 +3215,7 @@ test('legacy analysis has usable evidence limits and next action on screen and h
 test('legacy report is ready but explicitly unsupported/inconclusive', async () => {
   const { document } = setup(); submit(document); await flush();
   assert.equal(document.querySelector('#diagnostics-workspace').dataset.state, 'ready');
-  assert.match(document.querySelector('#analysis-report').textContent, /Automated analysis unavailable|insufficient for a conclusion/);
+  assert.match(document.querySelector('#analysis-report').textContent, /자동 분석 불가|검사 범위 내 판정 불가/);
   for (const [key, message] of Object.entries({ findings: /자동 분석/, evidence: /근거/, actions: /다시 실행/, coverage: /상태와 건수/ })) {
     assert.match(document.querySelector(`[data-analysis-section="${key}"] p`).textContent, message);
   }
@@ -3669,7 +3933,7 @@ test('human export omits targets, producer prose, and report ID and uses a gener
   assert.equal(filename, 'checknetwork-human-report.md');
   assert.doesNotMatch(exported, /private\.internal\.example|internal\.example/i);
   assert.doesNotMatch(exported, /Visit|Resolve/);
-  assert.match(exported, /### cause \[finding\.dns_resolution_failed\]/);
+  assert.match(exported, /### 후보 원인 \[DNS 해석 실패\]/);
 });
 
 test('oversized responses use the selected language in both diagnostic error surfaces', async () => {
@@ -3890,7 +4154,7 @@ test('healthy result status counts remain independent from warning findings on s
     assert.match(markdown, /Result status: no issue reported: 1/);
     assert.match(markdown, /Result status: issue reported: 0/);
     for (const text of [document.querySelector('#analysis-report').textContent, markdown]) {
-      assert.match(text, /Result-status counts are independent of analysis findings; zero result-status issues does not mean zero warning findings/);
+      assert.match(text, text === markdown ? /Result-status counts are independent of analysis findings; zero result-status issues does not mean zero warning findings/ : /검사 결과 건수와 분석 경고는 별개.*실패가 없어도 경고/);
       assert.doesNotMatch(text, /without reported attention|Checks requiring attention/);
     }
     assert.match(markdown, new RegExp(`finding\\.${normalized.analysis.findings[0].code}`));
@@ -3939,7 +4203,7 @@ test('result status counts do not confuse observed HTTP failure with incomplete 
 test('measurement interpretation survives safe screen and human export for analysis and legacy reports', async () => {
   const { presentReport } = await import('./app.js');
   for (const analysis of [undefined, fullAnalysis()]) {
-    const { document, dom, app } = setup();
+    const { document, dom, app } = setup(undefined, { url: 'https://ui.example.test/?lang=en#diagnostics' });
     const value = report('private-vantage-report', { ...(analysis ? { analysis } : {}) });
     const markdown = presentReport(document, value);
     const safeHeader = document.querySelector('#summary').textContent + document.querySelector('[data-analysis-section="verdict"]').textContent;
@@ -3973,7 +4237,7 @@ test('compact vantage and coverage header precedes analysis and folded raw works
   assert.match(summary.textContent, new RegExp(lexLabel('metric.observation_point', 'ko')));
   assert.match(summary.textContent, new RegExp(lexLabel('metric.coverage', 'ko')));
   // The canonical observation-scope sentence survives in the folded guide.
-  assert.match(analysisRoot.textContent, /not this browser or phone/);
+  assert.match(analysisRoot.textContent, /API 서버 실행 환경.*현재 브라우저나 휴대전화가 아닙니다/);
   assert.ok(summary.compareDocumentPosition(analysisRoot) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING);
   assert.ok(analysisRoot.compareDocumentPosition(rawCards) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING);
   assert.equal(rawCards.open, false);

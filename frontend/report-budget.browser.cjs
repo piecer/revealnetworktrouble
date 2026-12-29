@@ -15,7 +15,7 @@ fs.mkdirSync(output, { recursive: false }); // Never overwrite an earlier receip
 const CAP = 1200;
 const assetNames = ['index.html', 'styles.css', 'app.js', 'state.js', 'topology-model.js',
   'geo-map.js', 'topology-renderer.js', 'topology-visualizer.js', 'common-prefix.js',
-  'topology-presentation.js', 'lexicon.js'];
+  'topology-presentation.js', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js'];
 const sourceNames = [...assetNames, 'dom.test.js', 'report-budget.browser.cjs',
   '../testdata/maximum-analysis-report.json', '../backend/diagnostic/analysis_test.go'];
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -255,6 +255,11 @@ const routes = new Set();
     }
     const raw = await download('#download', `checknetwork-${maximum.id}.json`);
     assert.deepEqual(JSON.parse(raw.text), JSON.parse(JSON.stringify(accepted.parsed.report)));
+    await page.locator('#report-comparison summary').click();
+    await page.locator('#compare-report').setInputFiles({ name:'previous.json', mimeType:'application/json', buffer:Buffer.from(raw.text) });
+    await page.waitForFunction(() => document.querySelector('#comparison-result').textContent.startsWith('File → current'));
+    assert.ok(await page.locator('#comparison-result').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.locator('#report-comparison summary').click();
     const human = await download('#download-human', 'checknetwork-human-report.md');
     for (const key of ['cause', 'supporting_evidence', 'expectation', 'evidence_directness', 'coverage_limitation', 'next_action']) {
       assert.deepEqual(human.text.split('\n').filter(line => line.startsWith(`### ${key} [`)),

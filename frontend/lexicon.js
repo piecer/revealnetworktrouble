@@ -9,7 +9,37 @@ export function resolveLang(search = '') {
   return LEXICON_LANGS.includes(lang) ? lang : 'ko';
 }
 
+export const REPORT_KO = Object.freeze({
+  guide: '관측은 측정한 사실, 추론은 그 사실의 해석입니다. 미관측은 확인할 수 없었다는 의미입니다. 신뢰도는 근거의 직접성이지 원인의 확률이 아닙니다. 검사 결과 건수와 분석 경고는 별개입니다. 실패가 없어도 경고가 있을 수 있습니다.',
+  greeting: '예상한 서버 인사말만 확인했습니다. 명령·인증·STARTTLS·사서함과 서비스 전체 동작은 검사하지 않았습니다.',
+  signals: Object.freeze({
+    certificate_expires_at: '인증서 만료 시각', details: '검사 세부 정보', dns_answers: 'DNS 응답', endpoint: '연결 대상',
+    error_code: '검사 오류', geoip: 'IP 위치', geoip_enrichment: 'IP 위치 보강', http_status: 'HTTP 상태',
+    kind: '검사 종류', resolver_comparison: 'DNS 해석기 비교', response_body: '응답 본문', result: '검사 관측',
+    sample_stats: '반복 측정 통계', service_verification_details: '서비스 검증 정보', service_verification_scope: '서비스 검증 범위',
+    stage_timing: '단계별 시간', status: '검사 상태', tls: 'TLS 연결', tls_certificate: 'TLS 인증서', tls_failure_details: 'TLS 실패 정보',
+    trace_attempts: '경로 추적 횟수', trace_error: '경로 추적 오류', trace_paths: '완료된 경로', trace_topology: '경로 연결 구조'
+  }),
+  issues: Object.freeze({
+    configuration_disabled: '설정에서 조회를 끄고 있어 측정하지 않았습니다.', missing_details: '필요한 세부 정보를 관측하지 못했습니다.',
+    malformed_details: '관측한 정보의 형식이나 값이 올바르지 않습니다.', unsupported_details: '지원하는 분석 범위 밖의 정보입니다.'
+  }),
+  sources: Object.freeze({ disabled: '설정으로 끔', upstream: '공급자', cache: '캐시', mixed: '공급자와 캐시', none: '없음' }),
+  failures: Object.freeze({ busy: '혼잡', cancelled: '취소', malformed: '잘못된 응답', not_found: '정보 없음', policy: '정책 제한',
+    rate_limited: '조회 한도', timeout: '시간 초과', unavailable: '사용 불가' }),
+  errors: Object.freeze({
+    cancelled: '취소', checker_capacity_unavailable: '검사 용량 부족', checker_panic: '검사 내부 오류', connection_failed: '연결 실패',
+    invalid_address: '잘못된 주소', invalid_url: '잘못된 URL', network_policy_blocked: '네트워크 정책에 따른 차단',
+    service_greeting_unverified: '서버 인사말 미확인', timeout: '시간 초과', tls_certificate_expired: '인증서 만료', traceroute_unavailable: '경로 추적 사용 불가',
+    tls_certificate_not_yet_valid: '인증서 유효 기간 시작 전', tls_downgrade: '보안 연결 해제', tls_handshake_failed: 'TLS 연결 실패',
+    tls_hostname_mismatch: '인증서 호스트 불일치', tls_untrusted: '신뢰할 수 없는 인증서', unexpected_status: '기대와 다른 HTTP 상태'
+  })
+});
+
 const KO = Object.freeze({
+  'ui.compare': '저장한 진단과 비교', 'ui.compare_file': '원본 JSON 선택 · 기기 안에서만 비교 (최대 8 MiB)',
+  'ui.families': '모든 TCP 대상의 IPv4·IPv6 비교', 'ui.extra': '추가 관측', 'ui.record': 'DNS 기준 해석기 조회', 'ui.record_default': '기본 설정',
+  'ui.record_help': '모든 DNS 대상에 적용됩니다. 서버에 설정된 기준 해석기에 이름을 보내 응답 건수만 확인합니다.',
   'nav.tls-expiry': 'TLS 인증서', 'tls.title': 'TLS 인증서 만료 관리', 'tls.sites': '사이트 추가',
   'tls.help': '한 줄에 도메인 또는 HTTPS 주소 하나를 입력하세요. 호스트와 포트만 이 브라우저에 저장합니다. 최대 100개입니다.',
   'tls.check': '전체 확인', 'tls.cancel': '확인 중지', 'tls.add': '목록에 저장', 'tls.retry': '확인', 'tls.remove': '삭제',
@@ -172,6 +202,9 @@ const KO = Object.freeze({
 });
 
 const EN = Object.freeze({
+  'ui.compare': 'Compare with a saved report', 'ui.compare_file': 'Choose raw JSON · local only (8 MiB maximum)',
+  'ui.families': 'Compare IPv4 and IPv6 for all TCP targets', 'ui.extra': 'Additional observations', 'ui.record': 'DNS reference query', 'ui.record_default': 'Server default',
+  'ui.record_help': 'For all DNS targets. Sends names to the configured reference resolver and reports answer counts only.',
   'nav.tls-expiry': 'TLS certificates', 'tls.title': 'TLS certificate expiry', 'tls.sites': 'Add sites',
   'tls.help': 'Enter one domain or HTTPS URL per line. Only the host and port are saved in this browser. Limit: 100 sites.',
   'tls.check': 'Check all', 'tls.cancel': 'Stop checking', 'tls.add': 'Save to list', 'tls.retry': 'Check', 'tls.remove': 'Remove',
@@ -318,7 +351,7 @@ const FINDINGS_KO = Object.freeze({
   checker_capacity_unavailable: '검사기 용량 없음',
   checker_panic: '검사기 비정상 종료',
   dns_resolution_failed: 'DNS 해석 실패',
-  endpoint_connect_failed: 'endpoint 접속 실패',
+  endpoint_connect_failed: '대상 접속 실패',
   execution_cancelled: '실행 취소됨',
   execution_timeout: '실행 시간 초과',
   http_slow_server_response: 'HTTP 서버 응답 지연',
@@ -326,21 +359,21 @@ const FINDINGS_KO = Object.freeze({
   intermittent_connectivity: '간헐적 접속',
   invalid_target: '잘못된 대상',
   local_resolver_divergence: '로컬 해석기 차이',
-  service_greeting_unverified: '서비스 greeting 미검증',
+  service_greeting_unverified: '서비스 인사말 미검증',
   target_policy_blocked: '대상 정책 차단',
   tls_certificate_expired: 'TLS 인증서 만료',
   tls_certificate_expiring: 'TLS 인증서 만료 임박',
   tls_certificate_not_yet_valid: 'TLS 인증서 아직 유효 전',
   tls_downgrade: 'TLS 강등 관측',
-  tls_handshake_failed: 'TLS handshake 실패',
-  tls_hostname_mismatch: 'TLS hostname 불일치',
+  tls_handshake_failed: 'TLS 보안 연결 실패',
+  tls_hostname_mismatch: 'TLS 호스트 이름 불일치',
   tls_untrusted: 'TLS 신뢰 불가',
-  traceroute_execution_failed: 'traceroute 실행 실패',
-  traceroute_partial_reachability: 'traceroute 부분 도달',
-  traceroute_path_degraded: 'traceroute 경로 품질 저하',
-  traceroute_path_unstable: 'traceroute 경로 불안정',
-  traceroute_unavailable: 'traceroute 사용 불가',
-  traceroute_unreachable: 'traceroute 도달 불가',
+  traceroute_execution_failed: '경로 추적 실행 실패',
+  traceroute_partial_reachability: '경로 추적 부분 도달',
+  traceroute_path_degraded: '경로 품질 저하',
+  traceroute_path_unstable: '경로 불안정',
+  traceroute_unavailable: '경로 추적 사용 불가',
+  traceroute_unreachable: '경로 추적 도달 불가',
   configuration_disabled: '설정에서 꺼짐',
   missing_details: '세부 정보 없음',
   malformed_details: '세부 정보 손상',

@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom';
 import { createApp } from './app.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const assets = ['app.js', 'common-prefix.js', 'geo-map.js', 'index.html', 'lexicon.js', 'state.js', 'styles.css', 'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js'];
+const assets = ['app.js', 'common-prefix.js', 'diagnostics.js', 'geo-map.js', 'index.html', 'ip-context-view.js', 'ip-labels.js', 'lexicon.js', 'state.js', 'styles.css', 'tls-inventory.js', 'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'ui-helpers.js'];
 const dockerfile = await readFile(new URL('./Dockerfile', import.meta.url), 'utf8');
 const instructions = dockerfile.replace(/\\\r?\n/g, '').split(/\r?\n/);
 
@@ -99,7 +99,7 @@ test('browser and live deployment inventories include every production module', 
   assert.deepEqual([...declaration[1].matchAll(/'([^']+)'/g)].map(match => match[1]).sort(), assets);
 });
 
-test('canonical release materialization preserves all ten source assets and deterministic manifest', async () => {
+test('canonical release materialization preserves all source assets and deterministic manifest', async () => {
   const outputs = [];
   try {
     for (let run = 0; run < 2; run++) {
