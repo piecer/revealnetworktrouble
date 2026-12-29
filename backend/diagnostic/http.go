@@ -170,28 +170,10 @@ func checkHTTP(ctx context.Context, target Target, kind Kind, scheme string, con
 	if expected == 0 {
 		expected = http.StatusOK
 	}
-	result.Details = map[string]any{
-		"status_code":     resp.StatusCode,
-		"expected_status": expected,
-		"protocol":        resp.Proto,
-		"content_type":    resp.Header.Get("Content-Type"),
-	}
-	if durations := stageTransport.ObservedDurations(); len(durations) > 0 {
-		block := make(map[string]any, len(durations))
-		for key, duration := range durations {
-			block[key] = duration
-		}
-		result.Details[ResultDetailStageTiming] = block
-	}
-	if resp.TLS != nil {
-		result.Details[ResultDetailTLSVersion] = tlsVersionName(resp.TLS.Version)
-		result.Details[ResultDetailCipherSuite] = tlsCipherSuiteName(resp.TLS.CipherSuite)
-		if len(resp.TLS.PeerCertificates) > 0 {
-			certificate := resp.TLS.PeerCertificates[0]
-			result.Details[ResultDetailCertificateSubject] = certificate.Subject.String()
-			result.Details[ResultDetailCertificateExpires] = certificate.NotAfter.UTC()
-		}
-	}
+	result.Details = httpDetails{
+		status: resp.StatusCode, expected: expected, protocol: resp.Proto,
+		contentType: resp.Header.Get("Content-Type"), phases: stageTransport.ObservedDurations(), secure: resp.TLS,
+	}.detailValue()
 	if resp.StatusCode != expected {
 		result.Status = StatusUnreachable
 		result.ErrorCode = "unexpected_status"

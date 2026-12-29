@@ -274,6 +274,12 @@ func (r *Runner) Validate(req Request) error {
 		if _, ok := r.checkers[target.Kind]; !ok {
 			return fmt.Errorf("targets[%d].kind is unsupported", i)
 		}
+		if target.CompareFamilies && target.Kind != KindTCP {
+			return fmt.Errorf("targets[%d].compare_families requires TCP", i)
+		}
+		if target.DNSRecord != "" && (target.Kind != KindDNS || dnsRecordTypes[target.DNSRecord] == 0 || !validRecordHost(target.Address)) {
+			return fmt.Errorf("targets[%d].dns_record requires a DNS name and a supported record type", i)
+		}
 		if target.Attempts < 0 || target.Attempts > MaxTraceAttempts {
 			return fmt.Errorf("targets[%d].attempts must be between 1 and %d", i, MaxTraceAttempts)
 		}
@@ -553,7 +559,17 @@ func executionResult(target Target, code string, started time.Time) Result {
 
 func finalizeReport(r *Runner, req Request, report *Report) {
 	hasDegraded := false
-	for _, result := range report.Results {
+	for i, result := range report.Results {
+		if result.families != nil {
+			row := *result.families
+			row.ResultIndex = i
+			report.FamilyComparisons = append(report.FamilyComparisons, row)
+		}
+		if result.dnsRecord != nil {
+			row := *result.dnsRecord
+			row.ResultIndex = i
+			report.DNSRecords = append(report.DNSRecords, row)
+		}
 		report.Summary.Total++
 		if result.Status == StatusHealthy {
 			report.Summary.Passed++

@@ -219,7 +219,6 @@ func (c TracerouteChecker) Check(ctx context.Context, target Target) Result {
 			degraded = true
 		}
 	}
-	geoIPProviderFailures := 0
 	var geoIPEnrichment *EnrichmentCoverage
 	if c.geoIP != nil {
 		// Enrichment is optional: reserve time to publish completed observations
@@ -232,29 +231,16 @@ func (c TracerouteChecker) Check(ctx context.Context, target Target) Result {
 		enrichmentCtx, cancelEnrichment := context.WithTimeout(ctx, enrichmentBudget)
 		coverage := enrichTopologiesWithCoverage(enrichmentCtx, attempts, c.geoIP)
 		cancelEnrichment()
-		geoIPProviderFailures = enrichmentFailureCount(coverage.Failures)
 		geoIPEnrichment = &coverage
 	}
 
-	result.Details = map[string]any{
-		"attempts":                  attempts,
-		"attempts_total":            attemptCount,
-		"attempts_reached":          reached,
-		"attempts_failed":           attemptCount - reached,
-		"attempts_unreached":        unreached,
-		"attempts_execution_failed": executionFailed,
-		"attempts_timed_out":        timedOut,
-		"attempts_cancelled":        cancelled,
-	}
-	if geoIPProviderFailures > 0 {
-		result.Details["geoip_provider_failures"] = geoIPProviderFailures
-	}
-	if geoIPEnrichment != nil {
-		result.Details["geoip_enrichment"] = *geoIPEnrichment
-	}
-	if representative != nil {
-		result.Details["topology"] = *representative
-	}
+	result.Details = traceDetails{
+		attempts: attempts, topology: representative, enrichment: geoIPEnrichment,
+		counters: traceCounters{
+			total: attemptCount, reached: reached, unreached: unreached,
+			executionFailed: executionFailed, timedOut: timedOut, cancelled: cancelled,
+		},
+	}.detailValue()
 	switch {
 	case reached == 0:
 		result.Status = StatusUnreachable

@@ -46,6 +46,10 @@ func (r *dnsOnlyResolver) LookupType(ctx context.Context, host, recordType strin
 	if recordType != "A" {
 		return nil, fmt.Errorf("DNS comparison supports A records only")
 	}
+	return r.lookupRecord(ctx, host, 1)
+}
+
+func (r *dnsOnlyResolver) lookupRecord(ctx context.Context, host string, qtype uint16) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -67,12 +71,12 @@ func (r *dnsOnlyResolver) LookupType(ctx context.Context, host, recordType strin
 		query = append(query, byte(len(label)))
 		query = append(query, label...)
 	}
-	query = append(query, 0, 0, 1, 0, 1)
+	query = append(query, 0, 0, byte(qtype), 0, 1)
 	if len(query) > 12+255+4 {
 		return nil, errComparisonDNS
 	}
 	p := dnsWireReader{query, make(map[int]bool)}
-	if _, _, err := p.question(); err != nil {
+	if _, _, err := p.questionFor(qtype); err != nil {
 		return nil, err
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "udp", r.endpoint)
@@ -100,7 +104,7 @@ func (r *dnsOnlyResolver) LookupType(ctx context.Context, host, recordType strin
 	if n > maxComparisonDNSPacket {
 		return nil, errComparisonDNS
 	}
-	return validateComparisonDNS(query, packet[:n])
+	return validateRecordDNS(query, packet[:n], qtype)
 }
 
 // systemRecordResolver retains an injected DNS transport without copying a

@@ -1560,6 +1560,16 @@
             "type": "integer",
             "const": 0,
             "description": "Omit for this kind."
+          },
+          "dns_record": {
+            "type": "string",
+            "enum": [
+              "A",
+              "MX",
+              "TXT",
+              "CNAME",
+              "NS"
+            ]
           }
         },
         "required": [
@@ -1599,6 +1609,10 @@
             "type": "integer",
             "const": 0,
             "description": "Omit for this kind."
+          },
+          "compare_families": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -2877,6 +2891,36 @@
         ],
         "type": "object"
       },
+      "dnsrecordobservation": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "latency_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "record": {
+            "type": "string"
+          },
+          "result_index": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "outcome",
+          "record",
+          "result_index"
+        ],
+        "type": "object"
+      },
       "enrichmentcoverage": {
         "additionalProperties": false,
         "properties": {
@@ -3003,6 +3047,43 @@
           "provenance",
           "result_index",
           "signal"
+        ],
+        "type": "object"
+      },
+      "familycomparison": {
+        "additionalProperties": false,
+        "properties": {
+          "ipv4": {
+            "$ref": "#/components/schemas/familyobservation"
+          },
+          "ipv6": {
+            "$ref": "#/components/schemas/familyobservation"
+          },
+          "result_index": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ipv4",
+          "ipv6",
+          "result_index"
+        ],
+        "type": "object"
+      },
+      "familyobservation": {
+        "additionalProperties": false,
+        "properties": {
+          "latency_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
         ],
         "type": "object"
       },
@@ -3230,9 +3311,21 @@
           "compact_topology": {
             "$ref": "#/components/schemas/compacttopology"
           },
+          "dns_records": {
+            "items": {
+              "$ref": "#/components/schemas/dnsrecordobservation"
+            },
+            "type": "array"
+          },
           "duration_ms": {
             "minimum": 0,
             "type": "integer"
+          },
+          "family_comparisons": {
+            "items": {
+              "$ref": "#/components/schemas/familycomparison"
+            },
+            "type": "array"
           },
           "geo_details": {
             "$ref": "#/components/schemas/geodetailssidecar"

@@ -13,9 +13,10 @@
 - `CHECKNETWORK_API_KEY`: `public` 모드에서 필수인 Bearer API key
 - `CHECKNETWORK_RATE_LIMIT_PER_MINUTE`: `public` 모드에서 필수인 source IP별 분당 요청 상한. 활성 client window는 프로세스당 최대 4096개로 제한된다.
 - `CHECKNETWORK_ALLOWED_ORIGINS`: 쉼표로 구분한 웹 출처 목록. 직접 실행 기본값은 `http://localhost:3000,http://127.0.0.1:3000`, Compose 기본값은 `http://localhost:8090,http://127.0.0.1:8090`이다. 명시한 값은 기본 목록을 대체한다.
-- `CHECKNETWORK_GEOIP`: `on`(기본) 또는 `off`. `off`면 traceroute의 GeoIP 공급자 조회를 하지 않는다. [IP 추가 정보](IP-CONTEXT.md)와 DNS 조회는 별개다. 기본 Compose는 이 변수를 전달하지 않으므로 필요하면 운영자가 관리하는 API 서비스 환경에 명시한다.
+- `CHECKNETWORK_GEOIP`: `on`(기본), `offline` 또는 `off`. `off`면 traceroute의 GeoIP 공급자 조회를 하지 않는다. [IP 추가 정보](IP-CONTEXT.md)와 DNS 조회는 별개다. 기본 Compose는 이 변수를 전달하지 않으므로 필요하면 운영자가 관리하는 API 서비스 환경에 명시한다.
+- `CHECKNETWORK_GEOIP_DB`: `offline` 전용 로컬 CSV 경로. 파일 누락·오류 또는 `CHECKNETWORK_GEOIP_URL` 동시 설정은 시작 오류다. 다른 모드에서 DB 경로를 지정해도 시작을 거부한다.
 - `CHECKNETWORK_GEOIP_URL`: traceroute 공인 IP의 위치/ASN 조회 API base URL, 기본값 `https://ipwho.is/`
-- `CHECKNETWORK_DNS_REFERENCE`: 선택적 DNS A 레코드 비교용 기준 해석기의 IP literal과 포트. 미설정·빈 값이면 추가 비교 조회를 하지 않는다. 명시한 값은 `IP:port` 또는 `[IPv6]:port` 형식이어야 하며 hostname·zone·비정규 포트·값 주변 공백은 시작 단계에서 거부한다. `public` 모드는 기준 IP에도 기존 공인 주소 정책을 적용한다.
+- `CHECKNETWORK_DNS_REFERENCE`: 기존 A 비교 및 [선택 레코드 조회](API.md)에 사용하는 기준 해석기의 IP literal과 포트. 미설정·빈 값이면 추가 조회를 하지 않는다. 명시한 값은 `IP:port` 또는 `[IPv6]:port` 형식이어야 하며 hostname·zone·비정규 포트·값 주변 공백은 시작 단계에서 거부한다. `public` 모드는 기준 IP에도 기존 공인 주소 정책을 적용한다.
 
 
 `trusted-local`은 사설망 진단을 허용하므로 loopback에만 bind하는 것이 기본이다. `public`은 API key와 rate limit 없이는 시작하지 않으며 DNS, TCP, HTTP(S) redirect, 서비스, traceroute의 모든 실제 dial 주소를 재검사해 사설·loopback·link-local·metadata·특수 목적 대역을 차단한다. CORS 허용은 인증이 아니다. reverse proxy 뒤에서는 현재 직접 연결 source IP가 rate-limit key이므로 프록시 자체의 인증/rate limit도 함께 사용한다. `trusted-local`을 loopback 밖으로 bind해야 하는 환경(예: 공유 LAN)에서는 `CHECKNETWORK_EXPOSE_TRUSTED_LOCAL=yes`로 명시 승인하고 시작 WARN 로그를 확인해야 하며, 가능한 한 `public` mode(API key + rate limit + SSRF policy)를 우선한다.
@@ -26,7 +27,16 @@ Android release는 빈 API base로 시작해 운영 HTTPS origin을 명시적으
 
 `FileProvider`는 exported=false이고 `cache/shared-reports/`만 노출하며 chooser에는 read grant만 준다. raw URI lease 15분은 wall clock expiry를 앱 프로세스가 `observe()`한 경우 revoke/delete하는 **process-observed** policy다. process death 뒤 stock provider grant expiry, recipient의 already-open descriptor 또는 복사본은 제어하지 못한다. 이 동작은 emulator/physical-device process-death acceptance 전까지 보장으로 확대하지 않는다.
 
-기본 설정에서는 traceroute의 공인 IP가 서버에서 GeoIP 제공자에 전달될 수 있다. 조회를 금지하려면 `CHECKNETWORK_GEOIP=off`를 사용한다. 승인된 내부 프록시로만 조회하려면 호환되는 프록시 주소를 `CHECKNETWORK_GEOIP_URL`로 지정한다. 성공 조회는 프로세스 메모리에 최대 2048개, 24시간 TTL의 LRU 캐시로 보관되며 GeoIP 실패는 traceroute 상태에 영향을 주지 않는다.
+기본 설정에서는 traceroute의 공인 IP가 서버에서 GeoIP 제공자에 전달될 수 있다. 조회를 금지하려면 `CHECKNETWORK_GEOIP=off`를 사용한다. 승인된 내부 프록시로만 조회하려면 호환되는 프록시 주소를 `CHECKNETWORK_GEOIP_URL`로 지정한다. 온라인 성공 조회는 프로세스 메모리에 최대 2048개, 24시간 TTL의 LRU 캐시로 보관되며 GeoIP 실패는 traceroute 상태에 영향을 주지 않는다.
+
+`CHECKNETWORK_GEOIP=offline CHECKNETWORK_GEOIP_DB=/data/geo.csv CHECKNETWORK_WEB_UI=on make run`은 시작할 때 운영자가 준비한 일반 파일을 한 번 읽는다. 컨테이너에서는 읽기 전용으로 마운트한다. DB 자체는 배포하지 않으며 데이터 사용권·정확도·갱신은 운영자가 관리한다. 변경 후 재시작한다. 헤더와 열 순서는 아래와 같다(예시 위치는 가상이다).
+
+```csv
+network,latitude,longitude,country_code,city
+8.8.8.0/24,0,0,KR,"Fixture, City"
+```
+
+UTF-8 CSV(최대 32 MiB, 헤더 외 1~200,000행, 줄바꿈 포함 한 줄 4,096바이트 미만 권장)로, IPv4/IPv6 네트워크 주소 CIDR과 위도·경도는 필수다. 중복 대역, 호스트 비트, IPv4 매핑 IPv6, 범위 밖 좌표는 거부한다. 국가 코드는 영문 대문자 두 글자 또는 빈 값, 도시는 제어문자 없이 최대 256바이트다. 공인 IP에 대해 가장 긴 접두사를 적용하고, 없으면 `not_found`로 기록하며 외부 GeoIP 요청으로 대체하지 않는다. `cache` 적중 시 `max_age_ms`는 적재 이후 시간(24시간 상한)이지 원본 갱신 시각이 아니다. ASN이나 `ipwho.is` 전용 상세 정보를 생성하지 않는다. 이는 traceroute의 위치 보강에만 적용되며, 진단 대상 접속·DNS·사용자가 별도로 실행하는 IP 추가 정보 조회를 막는 전체 오프라인 모드가 아니다.
 
 Geo 상세정보는 같은 공급자 응답의 추가 필드를 보존한다. 이를 위해 IP별 별도 조회나 새 공급자를 추가하지 않는다. `geo_details=1`은 report 응답 확장에 대한 선택이며 GeoIP 외부 조회를 끄는 설정이 아니다. Web/Android가 이 쿼리를 보내도 구서버의 기본 응답을 재시도 없이 사용할 수 있어 서버와 클라이언트를 순차 갱신할 수 있다. 기존 클라이언트의 쿼리 없는 응답 형식은 유지된다. 별도 DB·유료 플랜·새 환경변수는 필요 없다.
 
@@ -34,13 +44,13 @@ Geo 상세정보는 같은 공급자 응답의 추가 필드를 보존한다. �
 
 ## 선택적 DNS 비교
 
-운영자가 `CHECKNETWORK_DNS_REFERENCE`에 승인된 해석기 endpoint를 설정하면, 정상 완료된 DNS 검사 중 IP literal이 아닌 이름에 대해 시스템 설정을 사용하는 별도 strict Go 해석기와 기준 해석기의 A 레코드를 비교한다. 예를 들어 신뢰된 로컬 환경의 DNS 서비스는 `127.0.0.1:5353`처럼 지정할 수 있다. 이 설정은 요청 JSON의 필드가 아니며 기본값은 비활성이다. Compose 환경에 사용하려면 운영자 소유 override의 API service 환경에 명시해야 한다.
+운영자가 `CHECKNETWORK_DNS_REFERENCE`에 승인된 해석기 endpoint를 설정하면, `dns_record`를 생략하고 정상 완료된 DNS 검사 중 IP literal이 아닌 이름에 대해 시스템 설정을 사용하는 별도 strict Go 해석기와 기준 해석기의 A 레코드를 비교한다. 예를 들어 신뢰된 로컬 환경의 DNS 서비스는 `127.0.0.1:5353`처럼 지정할 수 있다. 이 설정은 요청 JSON의 필드가 아니며 기본값은 비활성이다. Compose 환경에 사용하려면 운영자 소유 override의 API service 환경에 명시해야 한다.
 
-설정하면 비교가 가능한 진단 대상 이름이 해당 기준 해석기로 전달된다. 기준 측은 hosts 파일이나 검색 접미사를 사용하지 않고 입력 이름 자체를 A/IN DNS 질문으로 보낸다. 시스템 측 hosts 결과는 유지하지만 검색 접미사가 붙은 다른 이름은 같은 대상의 비교 근거로 취급하지 않고 system gap으로 남긴다. 원래 DNS 검사에 더해 비교용 조회를 수행하며, 이는 브라우저/휴대전화가 실제 사용하는 해석 경로나 OS별 이름 해석 동작과 동일하다는 보장이 아니다. split DNS, 캐시, 지역별 응답 등으로도 답변이 다를 수 있으므로 불일치만으로 장애 원인을 확정하지 않는다.
+자동 비교를 설정하면 비교가 가능한 진단 대상 이름이 해당 기준 해석기로 전달된다. 기준 측은 hosts 파일이나 검색 접미사를 사용하지 않고 입력 이름 자체를 A/IN DNS 질문으로 보낸다. 시스템 측 hosts 결과는 유지하지만 검색 접미사가 붙은 다른 이름은 같은 대상의 비교 근거로 취급하지 않고 system gap으로 남긴다. 원래 DNS 검사에 더해 비교용 조회를 수행하며, 이는 브라우저/휴대전화가 실제 사용하는 해석 경로나 OS별 이름 해석 동작과 동일하다는 보장이 아니다. split DNS, 캐시, 지역별 응답 등으로도 답변이 다를 수 있으므로 불일치만으로 장애 원인을 확정하지 않는다.
 
 비교의 양쪽 조회는 하나의 child deadline을 공유하며 최대 500 ms 및 남은 검사 시간의 절반 이하로 제한한다. 각 측 원시 A 응답은 중복 제거 전 상한을 적용하고, 빈 값·형식 오류·상한 초과·조회 실패는 해당 측의 coverage gap으로 기록한다. 잘린 집합을 완전한 비교로 취급하지 않는다. 정상 기본 조회의 상태와 `latency_ms`는 유지하므로 이 값은 추가 비교 시간을 뜻하지 않는다. 요청 전체 기간에는 비교가 포함되고 부모 취소/제한시간 우선순위도 유지된다.
 
-기본 DNS 조회 실패나 정책 차단 후에는 기준 조회를 하지 않는다. 이 단계는 A 레코드 집합 비교만 지원하며, 시스템만 실패한 경우의 교차 진단·다른 레코드 타입 선택·정확한 NXDOMAIN/SERVFAIL 분류는 지원하지 않는다. [API 비교 블록](API.md#선택적-dns-a-레코드-비교)을 참조한다.
+위 자동 비교는 기본 DNS 조회 실패나 정책 차단 후에는 실행하지 않는다. 반면 사용자가 `dns_record`를 고르면 자동 비교 대신 선택한 타입(A/MX/TXT/CNAME/NS)의 단일 UDP 질의를 기준 해석기로 보낸다. 이때도 남은 검사 시간의 절반과 500 ms 중 짧은 한도를 적용한다. 공개 모드의 기본 조회가 실패하거나 정책상 차단되면 추가 질의를 생략한다. 신뢰 로컬 모드에서는 시스템 조회에 실패한 이름도 전송할 수 있으므로 내부 이름을 처리해도 되는 해석기만 설정한다. 기준 레코드 내용은 보고서에 남기지 않으며, 건수 및 NXDOMAIN·SERVFAIL 등의 상태는 기본 조회와 별개다. [API 비교 블록](API.md#선택적-dns-a-레코드-비교)을 참조한다.
 
 비교 DNS 응답은 일부 A 주소만 읽고 성공으로 처리하지 않는다. 질문·응답 식별, 전체 section/RDATA 구조와 압축 이름, 답변 소유자를 검증한다. 상한은 메시지 4096 bytes, 원시 answer 64개, 전체 RR 128개, 같은 응답에 완결된 CNAME chain 8단계다. 기준 조회는 UDP-only이며 TC 응답에 TCP fallback이나 별도 alias 조회를 하지 않는다. 미지원 RDATA/DNSSEC, 손상·불완전 응답, 시스템 native UDP 버퍼보다 큰 응답도 해당 측 gap으로 처리한다. 시스템 비교의 native TCP framing 검증은 기준 TCP 지원과 다르다. 사용자가 주입하는 Dial callback은 context를 준수해야 하며 무기한 반환하지 않는 callback의 격리까지 보장하지 않는다.
 

@@ -64,6 +64,8 @@ def request_schemas():
         'ServiceTarget': target(SERVICES, 'Approved host or host:port. Server greeting only, not a login.'),
         'TraceTarget': target(['traceroute'], 'Approved hostname or bare IP, no URL or port. Public hops may be sent to a GeoIP provider.', repeats=zero, traces=attempts),
     }
+    variants['TcpTarget']['properties']['compare_families'] = {'type': 'boolean', 'default': False}
+    variants['DnsTarget']['properties']['dns_record'] = enum('A', 'MX', 'TXT', 'CNAME', 'NS')
     timeout = {'type': 'integer', 'anyOf': [{'const': 0}, integer(LIMITS['timeout_ms_min'], LIMITS['timeout_ms_max'])],
                'default': 5000, 'description': 'Milliseconds per sample/attempt; 0 means 5000, not unlimited.'}
     report = obj({'targets': array({'oneOf': [ref(name) for name in variants]}, minItems=1, maxItems=LIMITS['max_targets']),

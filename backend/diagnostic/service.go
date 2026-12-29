@@ -97,16 +97,10 @@ func (c ServiceChecker) Check(ctx context.Context, target Target) Result {
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
-	result.Details = map[string]any{}
+	var details greetingDetails
 	if secured, ok := conn.(*tls.Conn); ok {
 		state := secured.ConnectionState()
-		result.Details[ResultDetailTLSVersion] = tlsVersionName(state.Version)
-		result.Details[ResultDetailCipherSuite] = tlsCipherSuiteName(state.CipherSuite)
-		if len(state.PeerCertificates) > 0 {
-			certificate := state.PeerCertificates[0]
-			result.Details[ResultDetailCertificateSubject] = certificate.Subject.String()
-			result.Details[ResultDetailCertificateExpires] = certificate.NotAfter.UTC()
-		}
+		details.secure = &state
 	}
 	if err = verifyServerGreeting(conn, c.ServiceKind); err != nil {
 		if contextErr := ctx.Err(); contextErr != nil {
@@ -121,7 +115,7 @@ func (c ServiceChecker) Check(ctx context.Context, target Target) Result {
 	if contextErr := ctx.Err(); contextErr != nil {
 		return networkPolicyResult(c.ServiceKind, target.Address, started, contextErr)
 	}
-	result.Details[ResultDetailVerificationScope] = VerificationScopeServerGreeting
+	result.Details = details.detailValue()
 	return result
 }
 

@@ -35,14 +35,44 @@ const (
 )
 
 type Target struct {
-	Kind           Kind   `json:"kind"`
-	Address        string `json:"address"`
-	ExpectedStatus int    `json:"expected_status,omitempty"`
-	Attempts       int    `json:"attempts,omitempty"`
+	CompareFamilies bool   `json:"compare_families,omitempty"`
+	DNSRecord       string `json:"dns_record,omitempty"`
+	Kind            Kind   `json:"kind"`
+	Address         string `json:"address"`
+	ExpectedStatus  int    `json:"expected_status,omitempty"`
+	Attempts        int    `json:"attempts,omitempty"`
 	// Samples repeats a connectivity check for statistical confidence. An
 	// omitted or zero value preserves the legacy single observation, so the
 	// existing wire fixtures are unaffected.
 	Samples int `json:"samples,omitempty"`
+}
+
+// UnmarshalJSON distinguishes omitted observation options from null, empty
+// selections, and a false comparison flag supplied on the wrong kind.
+func (t *Target) UnmarshalJSON(data []byte) error {
+	type fields Target
+	var wire struct {
+		fields
+		CompareFamilies json.RawMessage `json:"compare_families"`
+		DNSRecord       json.RawMessage `json:"dns_record"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		return err
+	}
+	if raw := wire.CompareFamilies; raw != nil {
+		if wire.Kind != KindTCP || bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &wire.fields.CompareFamilies) != nil {
+			return fmt.Errorf("compare_families must be a TCP boolean option")
+		}
+	}
+	if raw := wire.DNSRecord; raw != nil {
+		if wire.Kind != KindDNS || json.Unmarshal(raw, &wire.fields.DNSRecord) != nil || wire.fields.DNSRecord == "" {
+			return fmt.Errorf("dns_record must be a nonempty DNS option")
+		}
+	}
+	*t = Target(wire.fields)
+	return nil
 }
 
 type TopologyMode string
@@ -90,7 +120,30 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// DNSRecordObservation describes a separate, explicitly requested query to the
+// operator's reference. No TXT content or other provider data enters the report.
+type DNSRecordObservation struct {
+	ResultIndex int    `json:"result_index"`
+	Record      string `json:"record"`
+	Outcome     string `json:"outcome"`
+	Count       int    `json:"count"`
+	LatencyMS   *int64 `json:"latency_ms,omitempty"`
+}
+
+type FamilyObservation struct {
+	Outcome   string `json:"outcome"`
+	LatencyMS *int64 `json:"latency_ms,omitempty"`
+}
+
+type FamilyComparison struct {
+	ResultIndex int               `json:"result_index"`
+	IPv4        FamilyObservation `json:"ipv4"`
+	IPv6        FamilyObservation `json:"ipv6"`
+}
+
 type Result struct {
+	families  *FamilyComparison
+	dnsRecord *DNSRecordObservation
 	Kind      Kind           `json:"kind"`
 	Address   string         `json:"address"`
 	Status    Status         `json:"status"`
@@ -111,16 +164,18 @@ const (
 )
 
 type Report struct {
-	ID              string             `json:"id"`
-	Status          Status             `json:"status"`
-	StartedAt       time.Time          `json:"started_at"`
-	DurationMS      int64              `json:"duration_ms"`
-	Summary         Summary            `json:"summary"`
-	Results         []Result           `json:"results"`
-	Analysis        *Analysis          `json:"analysis,omitempty"`
-	CompactTopology *CompactTopology   `json:"compact_topology,omitempty"`
-	GeoDetails      *GeoDetailsSidecar `json:"geo_details,omitempty"`
-	compactBuild    *CompactTopologyBuildResult
+	FamilyComparisons []FamilyComparison     `json:"family_comparisons,omitempty"`
+	DNSRecords        []DNSRecordObservation `json:"dns_records,omitempty"`
+	ID                string                 `json:"id"`
+	Status            Status                 `json:"status"`
+	StartedAt         time.Time              `json:"started_at"`
+	DurationMS        int64                  `json:"duration_ms"`
+	Summary           Summary                `json:"summary"`
+	Results           []Result               `json:"results"`
+	Analysis          *Analysis              `json:"analysis,omitempty"`
+	CompactTopology   *CompactTopology       `json:"compact_topology,omitempty"`
+	GeoDetails        *GeoDetailsSidecar     `json:"geo_details,omitempty"`
+	compactBuild      *CompactTopologyBuildResult
 }
 
 // SetCompactTopologyBuild caches the compact projection and its non-transport

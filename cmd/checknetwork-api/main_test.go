@@ -76,6 +76,56 @@ func TestLoadRuntimeConfigGeoIPIsEnabledByDefaultAndStrictlySwitchable(t *testin
 	}
 }
 
+func TestOfflineGeoIPConfiguration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ranges.csv")
+	const header = "network,latitude,longitude,country_code,city\n"
+	if err := os.WriteFile(path, []byte(header+"8.8.8.0/24,1,2,KR,City\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, config := range []map[string]string{
+		{"CHECKNETWORK_GEOIP": "offline"},
+		{"CHECKNETWORK_GEOIP": "offline", "CHECKNETWORK_GEOIP_DB": path + ".missing"},
+		{"CHECKNETWORK_GEOIP_DB": path},
+		{"CHECKNETWORK_GEOIP": "offline", "CHECKNETWORK_GEOIP_DB": path, "CHECKNETWORK_GEOIP_URL": "https://provider.test/"},
+	} {
+		if _, err := loadRuntimeConfig(testEnvironment(config)); err == nil {
+			t.Fatal("ambiguous configuration must not start a live provider")
+		}
+	}
+	load := func(body string) (runtimeConfig, error) {
+		if err := os.WriteFile(path, []byte(header+body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return loadRuntimeConfig(testEnvironment(map[string]string{"CHECKNETWORK_GEOIP": "offline", "CHECKNETWORK_GEOIP_DB": path}))
+	}
+	for _, body := range []string{"", "8.8.8.1/24,0,0,US,A", "8.8.8.0/24,NaN,0,US,B", "8.8.8.0/24,0,181,US,C", "8.8.8.0/24,0,0,US,D\n8.8.8.0/24,0,0,US,E"} {
+		if _, err := load(body); err == nil {
+			t.Fatal("invalid database admitted")
+		}
+	}
+	config, err := load("8.8.0.0/16,0,0,KR,Wide\n8.8.8.0/24,1,2,KR,Narrow\n2606:4700::/32,3,4,US,City")
+	if err != nil || config.geoIPURL != "" {
+		t.Fatalf("offline configuration: %v", err)
+	}
+	lookup := config.geoLookup(nil)
+	for address, city := range map[string]string{"8.8.8.8": "Narrow", "8.8.4.4": "Wide", "2606:4700:4700::1111": "City"} {
+		for range 2 {
+			value, err := lookup.Lookup(context.Background(), net.ParseIP(address))
+			if err != nil || value.Source != diagnostic.GeoIPSourceCache || value.Geolocation == nil || value.Geolocation.City != city {
+				t.Fatalf("offline %s: %+v, %v", address, value, err)
+			}
+			value.Geolocation.City = "mutated"
+		}
+	}
+	for address, want := range map[string]diagnostic.GeoIPErrorKind{"1.1.1.1": diagnostic.GeoIPErrorNotFound, "127.0.0.1": diagnostic.GeoIPErrorPolicy} {
+		_, err := lookup.Lookup(context.Background(), net.ParseIP(address))
+		var geoErr *diagnostic.GeoIPError
+		if !errors.As(err, &geoErr) || geoErr.Kind != want || geoErr.Retryable {
+			t.Fatalf("unexpected error %v", err)
+		}
+	}
+}
+
 type wiredGeoIP struct{ disabled bool }
 
 func (w *wiredGeoIP) Lookup(context.Context, net.IP) (diagnostic.IPMetadata, error) {

@@ -4,20 +4,18 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 )
 
 func TestPresentationContractRegistriesExhaustActualAnalysisSignals(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "analysis.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	coverage := map[string]struct{}{}
 	evidence := map[string]struct{}{}
-	ast.Inspect(file, func(node ast.Node) bool {
+	visit := func(node ast.Node) bool {
 		switch value := node.(type) {
 		case *ast.CompositeLit:
 			identifier, ok := value.Type.(*ast.Ident)
@@ -39,7 +37,25 @@ func TestPresentationContractRegistriesExhaustActualAnalysisSignals(t *testing.T
 			evidence[staticSignalValue(t, value.Args[7])] = struct{}{}
 		}
 		return true
-	})
+	}
+	// Analysis and normalization both emit signals. Include new production
+	// files automatically, but never count a test fixture as a real emitter.
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := token.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(files, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, visit)
+	}
 
 	gotCoverage := sortedSet(coverage)
 	if !reflect.DeepEqual(gotCoverage, presentationCoverageSignalRegistry) {

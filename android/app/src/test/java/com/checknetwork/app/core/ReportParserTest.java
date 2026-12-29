@@ -86,6 +86,17 @@ public final class ReportParserTest {
         assertTrue(ReportParser.parse(fixture("https-downgrade-report.json")).analysis().orElseThrow().coverage().enrichment().isEmpty());
     }
 
+    @Test public void offlineGeoIPPreservesCacheAndMissingInBothWireViews() throws Exception {
+        for (String name : List.of("offline", "offline-compact")) {
+            Report.Coverage coverage = ReportParser.parse(enrichmentGoFixture(name)).analysis().orElseThrow().coverage();
+            Report.EnrichmentCoverage entry = coverage.enrichment().get(0);
+            assertEquals(Report.EnrichmentSource.CACHE, entry.source());
+            assertEquals(1, entry.cacheHits());
+            assertEquals(0, entry.upstreamFetches());
+            assertEquals(Report.EnrichmentFailureKind.NOT_FOUND, entry.failures().get(0).kind());
+        }
+    }
+
     @Test public void disabledGeoIPAcceptsOnlySkippedLookupsInBothWireViews() throws Exception {
         for (String name : List.of("disabled", "disabled-compact")) {
             String raw = enrichmentGoFixture(name);

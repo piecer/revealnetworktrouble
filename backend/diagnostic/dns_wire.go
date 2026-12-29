@@ -75,6 +75,10 @@ func (p *dnsWireReader) name(off int) (string, int, error) {
 	return "", 0, errComparisonDNS
 }
 func (p *dnsWireReader) question() (string, int, error) {
+	return p.questionFor(1)
+}
+
+func (p *dnsWireReader) questionFor(qtype uint16) (string, int, error) {
 	if len(p.b) < 12 || binary.BigEndian.Uint16(p.b[4:6]) != 1 {
 		return "", 0, errComparisonDNS
 	}
@@ -82,23 +86,33 @@ func (p *dnsWireReader) question() (string, int, error) {
 	if err != nil || end+4 > len(p.b) {
 		return "", 0, errComparisonDNS
 	}
-	if binary.BigEndian.Uint16(p.b[end:end+2]) != 1 || binary.BigEndian.Uint16(p.b[end+2:end+4]) != 1 {
+	if binary.BigEndian.Uint16(p.b[end:end+2]) != qtype || binary.BigEndian.Uint16(p.b[end+2:end+4]) != 1 {
 		return "", 0, errComparisonDNS
 	}
 	return name, end + 4, nil
 }
 
 func validateComparisonDNS(query, response []byte) ([]string, error) {
+	return validateRecordDNS(query, response, 1)
+}
+
+var (
+	errNXDomain = errors.New("reference: NXDOMAIN")
+	errServFail = errors.New("reference: SERVFAIL")
+	errNoData   = errors.New("no matching answer in response")
+)
+
+func validateRecordDNS(query, response []byte, qtype uint16) ([]string, error) {
 	if len(response) > maxComparisonDNSPacket {
 		return nil, errComparisonDNS
 	}
 	q := dnsWireReader{query, make(map[int]bool)}
-	qname, _, err := q.question()
+	qname, _, err := q.questionFor(qtype)
 	if err != nil {
 		return nil, err
 	}
 	p := dnsWireReader{response, make(map[int]bool)}
-	name, off, err := p.question()
+	name, off, err := p.questionFor(qtype)
 	if err != nil {
 		return nil, err
 	}
@@ -106,9 +120,8 @@ func validateComparisonDNS(query, response []byte) ([]string, error) {
 		return nil, errComparisonDNS
 	}
 	flags := binary.BigEndian.Uint16(response[2:4])
-	// QR, standard opcode, no TC, reserved Z or non-success RCODE. AD/CD are
-	// permitted. Truncation is an explicit gap; never treat it as partial proof.
-	if flags&0x8000 == 0 || flags&0x7a4f != 0 {
+	// Classify RCODE only after validating the complete reply, including OPT.
+	if flags&0x8000 == 0 || flags&0x7a40 != 0 {
 		return nil, errComparisonDNS
 	}
 	type address struct{ owner, value string }
@@ -135,7 +148,7 @@ func validateComparisonDNS(query, response []byte) ([]string, error) {
 		if size > len(response)-off || typ != 41 && class != 1 {
 			return nil, errComparisonDNS
 		}
-		if i < an && typ != 1 && typ != 5 {
+		if i < an && typ != qtype && typ != 5 {
 			return nil, errComparisonDNS
 		}
 		if typ == 41 {
@@ -149,8 +162,14 @@ func validateComparisonDNS(query, response []byte) ([]string, error) {
 			return nil, err
 		}
 		if i < an {
-			if typ == 1 {
-				answers = append(answers, address{owner, net.IP(response[off : off+4]).String()})
+			if typ == qtype {
+				// Only A values participate in set comparisons. Count other
+				// validated records without publishing potentially private text.
+				var value string
+				if typ == 1 {
+					value = net.IP(response[off : off+4]).String()
+				}
+				answers = append(answers, address{owner, value})
 			}
 			if typ == 5 {
 				if previous, ok := aliases[owner]; ok && previous != alias {
@@ -161,10 +180,10 @@ func validateComparisonDNS(query, response []byte) ([]string, error) {
 		}
 		off += size
 	}
-	if off != len(response) || len(answers) == 0 {
+	if off != len(response) {
 		return nil, errComparisonDNS
 	}
-	// Only A records belonging to the exact question or its complete in-packet
+	// Only records belonging to the exact question or its complete in-packet
 	// CNAME chain are evidence. No follow-up alias queries, unrelated records,
 	// conflicting aliases, cycles, or CNAME/A coexistence are admitted.
 	terminal := qname
@@ -182,6 +201,24 @@ func validateComparisonDNS(query, response []byte) ([]string, error) {
 	}
 	if len(visited) != len(aliases) {
 		return nil, errComparisonDNS
+	}
+	if flags&15 != 0 {
+		if len(answers) != 0 {
+			return nil, errComparisonDNS
+		}
+		switch flags & 15 {
+		case 2:
+			return nil, errServFail
+		case 3:
+			return nil, errNXDomain
+		}
+		return nil, errComparisonDNS
+	}
+	if len(answers) == 0 {
+		return nil, errNoData
+	}
+	if qtype == 5 {
+		terminal = qname // The alias itself is the requested observation.
 	}
 	values := make([]string, 0, len(answers))
 	for _, answer := range answers {

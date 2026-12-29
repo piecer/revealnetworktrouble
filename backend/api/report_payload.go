@@ -356,7 +356,7 @@ func allowedStruct(valueType reflect.Type, dynamic bool) bool {
 		"CompactTopology", "CompactTopologyLimits", "CompactTopologyNode", "CompactTopologyLink", "CompactTopologyRoute",
 		"CompactCountStats", "CompactRouteStats", "CompactTopologyStats", "CompactResultStats", "CompactGeoStats":
 		return true
-	case "GeoDetailsSidecar", "GeoDetailsEntry":
+	case "GeoDetailsSidecar", "GeoDetailsEntry", "DNSRecordObservation", "FamilyComparison", "FamilyObservation":
 		return true
 	default:
 		return false
