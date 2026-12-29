@@ -38,6 +38,7 @@ Web / Android / 다른 API client
 ## 3. Checker / Runner / Analysis 역할
 
 - `Checker`는 `Kind()`와 `Check(context.Context, Target) Result`를 구현한다. DNS, TCP, HTTP(S), traceroute 및 SSH/메일 계열 검사는 이 seam으로 연결된다.
+- `result_details.go`에서 검사별 타입으로 결과를 만들고 `detailValue()`에서 기존 `Result.Details` 형식으로 변환한다. `detail_decode.go`와 `normalize_results.go`가 외부 주입 결과를 포함한 동적 값의 해석과 분석 입력 정규화를 맡는다. 미관측과 측정된 0은 다르다.
 - `Runner`는 target validation, request budget, checker lease, 독립 결과 수집과 종료 시점 arbitration을 소유한다. 한 검사의 실패가 다른 검사 결과를 없애지 않는다.
 - `Analyze`는 stable `error_code`와 typed normalized facts에 결정적 규칙을 적용한다. 자유 형식 서버 오류 문자열을 원인 증거로 파싱하지 않는다.
 - producer의 finding/presentation/API-error fixtures를 Web/Android가 함께 소비한다. 알려진 값끼리라도 모순인 tuple/details는 report 전체의 publication을 거부한다.
@@ -60,7 +61,7 @@ Web Bearer는 API base별 현재 탭의 session storage에만 두고 report/expo
 | body decode | effective report limit / 64 | auth/rate 뒤 JSON 한 객체+EOF decode 동안 |
 | report | 4 / 16 | 검사와 bounded serialization까지 |
 | checker | 80 / 1,024 | goroutine 생성 전 획득, 실제 return/panic 뒤 반환 |
-| GeoIP | active 8, queued 64, LRU 2,048 | 동일 IP generation coalescing, 성공 cache만 보존 |
+| 온라인 GeoIP | active 8, queued 64, LRU 2,048 | 동일 IP generation coalescing, 성공 cache만 보존 |
 | response write | 최대 16 | report slot과 독립된 write token |
 
 request는 최대 20 targets, traceroute는 target별 1~10 attempts다. checker timeout은 100~30,000 ms, report budget은 가장 긴 검사/반복 시간과 grace로 정하고 최대 301초다. Web/Android client deadline은 315초다. Android capability discovery와 report POST는 하나의 monotonic deadline을 공유한다.
@@ -68,6 +69,10 @@ request는 최대 20 targets, traceroute는 target별 1~10 attempts다. checker 
 HTTP/1 server의 source contract는 ReadTimeout 35초, WriteTimeout 336초, 공유 shutdown deadline 346초다. HTTP/2 gateway의 stream/deadline 의미를 같은 것으로 가정하지 않는다. context를 무시하는 goroutine을 Go가 강제 종료할 수는 없다. shutdown 후 남은 checker가 있으면 bounded active/stuck/remaining snapshot과 함께 실패 종료하며 late completion이 이미 반환한 report를 바꾸지 않는다.
 
 ## 6. Web/Android 구조
+
+서버의 오프라인 GeoIP는 시작 시 운영자 CSV를 한 번 읽고 가장 긴 접두사로 조회한다. 온라인 큐·외부 재조회와 별개다. 사용자 요청에 의한 IP 문맥 조회 정책은 바뀌지 않는다.
+
+`app.js`는 요청·화면 수명과 파일 읽기를 관리한다. `diagnostics.js`가 요약·근거·단계별 시간·비교·사람용 저장본을, `ip-context-view.js`, `ip-labels.js`, `tls-inventory.js`가 각각 IP 문맥 표시, 라벨 파싱, 인증서 목록을 맡는다. 공통 DOM·응답 읽기 도구는 `ui-helpers.js`, 보고서 검증은 `state.js`에 둔다. `frontend/` 바로 아래의 `*.test.js`는 기본 테스트에 자동 포함한다. `make web-test-syntax`는 구문 검사와 ESLint를 실행한다. 배포 시 Node나 번들러는 필요 없으며 새 화면 모듈은 내장·분리 배포 자산 목록 양쪽에 등록한다.
 
 Web의 diagnostics와 topology는 독립 request lane이다. owner/signature와 generation 검증으로 이전 요청의 success/finalize, 입력 변경 뒤 callback, navigation/destroy 뒤 작업이 현재 화면을 덮지 못하게 한다. 동적 DOM은 active view가 소유한다. `MAX_TARGETS=20`, `MAX_DOCUMENT_ELEMENTS=1200`, render chunk 100 경계를 적용한다.
 
