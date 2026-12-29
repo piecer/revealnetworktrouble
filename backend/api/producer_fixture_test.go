@@ -21,6 +21,54 @@ import (
 
 var fixtureTime = time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
 
+type fixtureRecordReference struct{}
+
+func (fixtureRecordReference) LookupType(context.Context, string, string) ([]string, error) {
+	return []string{"private-answer-not-for-export"}, nil
+}
+
+func TestAdditionalObservationsInFullResponse(t *testing.T) {
+	policy := diagnostic.NewNetworkPolicy(traceObservationResolver(func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}}, nil
+	}), samplingDeadlineAPI02Dialer(func(context.Context, string, string) (net.Conn, error) {
+		return nil, fmt.Errorf("private-dial-message")
+	}))
+	runner := diagnostic.NewRunner(diagnostic.TCPChecker{Policy: policy}, diagnostic.DNSChecker{Policy: policy, Reference: fixtureRecordReference{}})
+	req := diagnostic.Request{Targets: []diagnostic.Target{
+		{Kind: diagnostic.KindDNS, Address: "example.test", DNSRecord: "TXT"},
+		{Kind: diagnostic.KindTCP, Address: "example.test:443", CompareFamilies: true},
+		{Kind: diagnostic.KindDNS, Address: "example.test", DNSRecord: "MX"},
+	}}
+	report, err := runner.Run(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := marshalFullResponse(report)
+	if err != nil || bytes.Contains(wire, []byte("private-")) {
+		t.Fatalf("failed to produce privacy-safe report: %v", err)
+	}
+	var got diagnostic.Report
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.DNSRecords) != 2 || len(got.FamilyComparisons) != 1 || len(got.Results) != 3 {
+		t.Fatal("additional observations missing")
+	}
+	for i, row := range got.DNSRecords {
+		if row.ResultIndex != i*2 || row.Record != req.Targets[i*2].DNSRecord || row.Outcome != "answered" || row.Count != 1 || row.LatencyMS == nil {
+			t.Fatalf("DNS index or observation drift: %+v", row)
+		}
+	}
+	row := got.FamilyComparisons[0]
+	if row.ResultIndex != 1 || row.IPv4.Outcome != "failed" || row.IPv6.Outcome != "absent" || got.Results[1].ErrorCode != "connection_failed" {
+		t.Fatalf("unexpected family observation: %+v", row)
+	}
+	req.TopologyMode = diagnostic.TopologyModeCompact
+	if err := runner.Validate(req); err == nil {
+		t.Fatal("compact mode must remain traceroute-only")
+	}
+}
+
 type fixtureGeoIPLookup func(net.IP) (diagnostic.IPMetadata, error)
 
 func (lookup fixtureGeoIPLookup) Lookup(_ context.Context, ip net.IP) (diagnostic.IPMetadata, error) {
@@ -193,6 +241,7 @@ func TestCommittedCompactCanonicalFixturesMatchGoProducerBytes(t *testing.T) {
 	}{
 		{name: "compact-asn-context-report.json", report: compactASNContextFixtureReport},
 		{name: "enrichment-disabled-compact-report.json", report: disabledEnrichmentFixtureReport},
+		{name: "enrichment-offline-compact-report.json", report: offlineEnrichmentFixtureReport},
 		{name: "compact-zero-route-report.json", report: compactZeroRouteFixtureReport},
 		{name: "compact-zero-node-attempt-report.json", report: compactZeroNodeAttemptFixtureReport},
 		{name: "compact-empty-asn-report.json", report: compactEmptyASNFixtureReport},
@@ -278,6 +327,7 @@ func TestCommittedConsumerFixturesMatchGoProducerBytes(t *testing.T) {
 	}{
 		{name: "checker-execution-report.json", report: checkerExecutionFixtureReport},
 		{name: "enrichment-disabled-report.json", report: disabledEnrichmentFixtureReport},
+		{name: "enrichment-offline-report.json", report: offlineEnrichmentFixtureReport},
 		{name: "enrichment-upstream-report.json", report: func(t *testing.T) diagnostic.Report {
 			return enrichmentFixtureReport(t, "111111111111111111111111", []string{"8.8.8.8", "1.1.1.1"}, fixtureGeoIPLookup(func(ip net.IP) (diagnostic.IPMetadata, error) {
 				return fixtureMetadata(ip, diagnostic.GeoIPSourceUpstream), nil
@@ -493,6 +543,26 @@ func runFixtureResult(t *testing.T, reportID string, target diagnostic.Target, r
 		t.Fatal(err)
 	}
 	normalizeFixtureReport(&report, durationMS)
+	return report
+}
+
+func offlineEnrichmentFixtureReport(t *testing.T) diagnostic.Report {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "local.csv")
+	const csv = "network,latitude,longitude,country_code,city\n8.8.8.0/24,0,0,KR,\"Fixture, City\"\n"
+	if err := os.WriteFile(path, []byte(csv), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lookup, err := diagnostic.LoadGeoIPCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := enrichmentFixtureReport(t, "555555555555555555555557", []string{"8.8.8.8", "1.1.1.1"}, lookup, 0)
+	entry := report.Analysis.Coverage.Enrichment[0]
+	if entry.Source != diagnostic.EnrichmentSourceCache || entry.CacheHits != 1 || entry.UpstreamFetches != 0 ||
+		len(entry.Failures) != 1 || entry.Failures[0].Kind != diagnostic.GeoIPErrorNotFound || entry.Failures[0].Retryable {
+		t.Fatalf("offline coverage: %+v", entry)
+	}
 	return report
 }
 

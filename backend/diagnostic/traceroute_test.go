@@ -23,6 +23,29 @@ func (fn geoIPLookupFunc) Lookup(ctx context.Context, ip net.IP) (IPMetadata, er
 	return fn(ctx, ip)
 }
 
+func TestOfflineGeoIPAgeSurvivesReportNormalization(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "geo.csv")
+	if err := os.WriteFile(path, []byte("network,latitude,longitude,country_code,city\n8.8.8.0/24,0,0,KR,City\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := LoadGeoIPCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.(*prefixCache).loaded = time.Now().Add(-2 * defaultGeoIPCacheTTL)
+	checker := NewInjectedTracerouteChecker(func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("traceroute to 8.8.8.8 (8.8.8.8), 30 hops max\n1  8.8.8.8  1.0 ms\n"), nil
+	}, cache, nil)
+	report, err := NewRunner(checker).Run(context.Background(), Request{Targets: []Target{{Kind: KindTraceroute, Address: "8.8.8.8", Attempts: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := report.Analysis.Coverage.Enrichment
+	if len(rows) != 1 || rows[0].Source != EnrichmentSourceCache || rows[0].MaxAgeMS != defaultGeoIPCacheTTL.Milliseconds() || rows[0].CacheHits != 1 || rows[0].UpstreamFetches != 0 {
+		t.Fatalf("old offline database lost or misattributed: %+v", rows)
+	}
+}
+
 func TestTracerouteEmitsFreshUpstreamGeoIPEnrichmentCoverage(t *testing.T) {
 	now := time.Now().UTC()
 	checker := NewInjectedTracerouteChecker(func(context.Context, string, ...string) ([]byte, error) {

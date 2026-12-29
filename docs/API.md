@@ -94,7 +94,7 @@
 
 ### 선택적 Geo 상세정보
 
-`POST /api/v1/reports?geo_details=1`은 본문이나 중첩 `geolocation`/`asn`을 바꾸지 않고 선택적 최상위 `geo_details` v1을 요청한다. **쿼리를 생략해도 GeoIP 외부 조회가 꺼지는 것은 아니다.** 운영자가 `CHECKNETWORK_GEOIP=off`로 설정할 수 있다. `geo_details`는 디코딩된 값 `1` 하나만 허용한다. 빈 값·다른 값·중복 또는 잘못된 쿼리 인코딩은 인증·요청 제한·drain 확인 뒤 본문을 읽기 전에 `422 invalid_request`로 거부한다. 확장이 없어도 재실행하지 않는다.
+`POST /api/v1/reports?geo_details=1`은 본문이나 중첩 `geolocation`/`asn`을 바꾸지 않고 선택적 최상위 `geo_details` v1을 요청한다. **쿼리를 생략해도 GeoIP 외부 조회가 꺼지는 것은 아니다.** 운영자는 `CHECKNETWORK_GEOIP=off`로 조회를 끄거나 `CHECKNETWORK_GEOIP=offline`과 `CHECKNETWORK_GEOIP_DB`를 지정해 로컬 위치 CSV만 사용할 수 있다. 오프라인 적중은 `cache`로 집계하고 적재 경과 시간은 24시간을 상한으로 표시한다. 누락은 `not_found`이며 외부 재조회나 공급자 전용 `geo_details` 생성은 없다. `geo_details`는 디코딩된 값 `1` 하나만 허용한다. 빈 값·다른 값·중복 또는 잘못된 쿼리 인코딩은 인증·요청 제한·drain 확인 뒤 본문을 읽기 전에 `422 invalid_request`로 거부한다. 확장이 없어도 재실행하지 않는다.
 
 `geo_details`는 `schema_version`, `total`, `omitted`, `entries`를 포함한다. 항목은 정규화된 공인 IP별로 도시·지역·국가, 대륙·지역 코드·우편번호·시간대, 별도 ISP·조직 도메인 및 공급자/조회 출처를 전달한다. 공급자가 제공하지 않은 선택 필드는 생략한다. 최대 500개 항목과 128 KiB의 독립 인코딩 한도를 적용하며, `total = entries.length + omitted`이다. 전체 응답 한도도 별도로 적용하고 기존 경로 관측을 추가로 제거해 확장을 끼워 넣지 않는다. 확장 전체가 생략될 수도 있다.
 
@@ -126,8 +126,10 @@
 | `targets[].expected_status` | `http`·`https`만 100~599 | HTTP(S) 기준 200 |
 | `targets[].samples` | `traceroute` 이외에서 1~10 | 1 |
 | `targets[].attempts` | `traceroute`만 1~10 | 5 |
+| `targets[].dns_record` | `dns` 이름만 `A`, `MX`, `TXT`, `CNAME`, `NS` 중 하나. IP 리터럴 불가 | 생략 시 기존 A 집합 비교 설정 사용 |
+| `targets[].compare_families` | `tcp`만 boolean. `true`이면 IPv4·IPv6 별도 관측 | `false` |
 
-대상별 정수 옵션은 종류와 무관하게 `0`이면 미지정으로 처리한다. 적용되지 않는 옵션은 생략한다. 미등록 본문 필드나 잘못된 JSON 타입은 `400 invalid_json`, 지원하지 않는 종류·범위·조합은 `422 invalid_request`다. 주소 자체의 형식 오류는 검사 단계에서 HTTP 200 안의 `invalid_url`, `invalid_address` 또는 `connection_failed`로 관측될 수도 있다.
+새 관측 옵션에 `null`, 빈 문자열, 다른 종류의 옵션을 보내면 `400 invalid_json`이다. 대상별 정수 옵션은 종류와 무관하게 `0`이면 미지정으로 처리한다. 적용되지 않는 옵션은 생략한다. 미등록 본문 필드나 잘못된 JSON 타입은 `400 invalid_json`, 지원하지 않는 종류·범위·조합은 `422 invalid_request`다. 주소 자체의 형식 오류는 검사 단계에서 HTTP 200 안의 `invalid_url`, `invalid_address` 또는 `connection_failed`로 관측될 수도 있다.
 
 | `kind` | `address` 형식 | 확인 범위 |
 |---|---|---|
@@ -153,11 +155,18 @@
 
 ### 선택적 DNS A 레코드 비교
 
-운영자가 `CHECKNETWORK_DNS_REFERENCE`를 명시한 서버는 정상 DNS 결과에 기존 선택적 `details.resolver_comparison`을 추가할 수 있다. 요청 형식과 미설정 시의 DNS 결과는 유지한다. 기본 조회가 성공한 이름만 비교하며 IP literal·조회 실패·정책 차단 대상은 추가 조회하지 않는다.
+`dns_record`를 생략하고 운영자가 `CHECKNETWORK_DNS_REFERENCE`를 명시한 서버를 사용하면 정상 DNS 결과에 기존 선택적 `details.resolver_comparison`을 추가할 수 있다. 요청 형식과 미설정 시의 DNS 결과는 유지한다. 기본 조회가 성공한 이름만 비교하며 IP literal·조회 실패·정책 차단 대상은 추가 조회하지 않는다.
 
 블록의 exact keys는 `comparable`, `match`, `only_system`, `only_reference`, `gap_side`다. 양쪽 A 조회가 완료되면 정규화·중복 제거·정렬한 집합을 비교한다. 일치하면 차집합은 빈 배열이고 `match=true`; 불일치는 기존 `local_resolver_divergence` finding의 근거가 된다. 실패·미완료·빈 응답·원시 답변 상한 초과는 `comparable=false`, `match=false`, 빈 차집합 배열과 `gap_side=system|reference`로 나타나며 불일치 판정을 만들지 않는다. 성공 비교의 `gap_side`는 빈 문자열이다. 배열은 null이 아니며 잘린 응답을 성공 집합으로 표시하지 않는다.
 
-이 블록은 기존 닫힌 계약상 healthy DNS에만 붙는다. 기준 답변은 hosts가 아닌 명시 endpoint의 DNS 응답에서 얻고, 양 DNS 응답은 전체 구조와 같은 이름/타입의 답변 근거를 검증한다. UDP TC·미지원 RDATA/DNSSEC·system search-name 대체는 gap이며 불일치 근거가 아니다. 기본 DNS 실패와 기준 성공의 비교, 다른 레코드 타입 선택, 정확한 DNS 응답 코드 구분은 아직 지원하지 않는다. 결과 차이는 API 서버 관측 위치에서 비교한 A 레코드의 차이일 뿐, 로컬 해석기의 장애나 클라이언트 경로의 원인을 확정하지 않는다. 기본 `latency_ms`는 원래 DNS 조회 시간이며 비교 시간은 report 전체 기간에 포함된다. 설정·제3자 전송·공통 제한시간은 [운영 안내](OPERATIONS.md#선택적-dns-비교)를 따른다.
+이 블록은 기존 닫힌 계약상 healthy DNS에만 붙는다. 기준 답변은 hosts가 아닌 명시 endpoint의 DNS 응답에서 얻고, 양 DNS 응답은 전체 구조와 같은 이름/타입의 답변 근거를 검증한다. UDP TC·미지원 RDATA/DNSSEC·system search-name 대체는 gap이며 불일치 근거가 아니다. 결과 차이는 API 서버 관측 위치에서 비교한 A 레코드의 차이일 뿐, 로컬 해석기의 장애나 클라이언트 경로의 원인을 확정하지 않는다. 기본 `latency_ms`는 원래 DNS 조회 시간이며 비교 시간은 report 전체 기간에 포함된다. 설정·제3자 전송·공통 제한시간은 [운영 안내](OPERATIONS.md#선택적-dns-비교)를 따른다.
+
+### 선택한 DNS 레코드 및 TCP 주소 체계 비교
+
+추가 관측은 `results[].details`가 아니라 보고서 최상위의 `dns_records`와 `family_comparisons`에 담긴다. 각 배열은 대상별 마지막 검사에 한해 `result_index`(0부터 시작) 오름차순이며, 관측 항목이 없으면 필드를 생략한다. 반복 통계는 여전히 기본 검사 기준이다. Web에서 선택할 수 있고 Android 기본 요청에는 포함되지 않는다.
+
+- `dns_record`를 지정하면 기본 이름 해석은 그대로 하고 위 A 집합 비교 대신 운영자 기준 해석기에 해당 이름·타입을 한 번 질의한다. `record`, `outcome`, `count`를 반환한다. `answered`만 양수이며 레코드 내용은 공개하지 않는다. `nxdomain`(이름 없음), `servfail`(해석기 실패), `no_data`(해당 답변 없음), `timeout`, `unavailable`(잘림·미지원 등)을 구분한다. `not_configured`(기준 미설정), `skipped`(공개 모드의 기본 조회 실패·차단)는 질의하지 않아 `latency_ms`가 없다. 그 외에는 기준 조회 경과 시간(ms)을 표시한다. 신뢰 로컬 모드에서는 기본 조회가 실패해도 남은 시간 내에 기준 응답을 확인할 수 있다. 기준 응답은 기본 판정을 바꾸지 않는다.
+- `compare_families: true`는 한 번 해석하고 정책 검사를 통과한 주소 중 첫 IPv4, 첫 IPv6에 순서대로 연결한다. `ipv4`와 `ipv6` 각각의 `outcome`은 `connected`(연결 시간 `latency_ms` 포함, 0도 유효), `absent`(주소 없음), `failed`, `timeout` 중 하나다. 하나라도 성공하면 기본 결과는 `healthy`이며 기본 지연은 해석을 포함해 첫 성공까지의 시간이다. 주소 집합을 확보하지 못한 경우나 정책 거부는 주소 체계별 실패로 기록하지 않는다. 모든 주소의 도달성이나 일반 클라이언트의 주소 선택 순서를 보장하지 않는다.
 
 ### Server-first service greeting
 

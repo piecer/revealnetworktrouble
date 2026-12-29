@@ -44,6 +44,7 @@ type runtimeConfig struct {
 	exposedTrustedLocal bool
 	geoIPURL            string
 	geoIPDisabled       bool
+	offlineGeoIP        diagnostic.GeoIPLookup
 	dnsReference        diagnostic.RecordResolver
 	webUI               bool
 	server              api.ServerConfig
@@ -71,8 +72,7 @@ func runMain() int {
 	if config.server.Mode == api.ModePublic {
 		policy = diagnostic.NewNetworkPolicy(nil, nil)
 	}
-	geoIP := diagnostic.NewIPWhoIsLookupWithPolicy(nil, config.geoIPURL, policy)
-	applyGeoIPConfig(geoIP, config.geoIPDisabled)
+	geoIP := config.geoLookup(policy)
 	checkers := config.buildCheckers(policy, geoIP, tracerouteCapability)
 	supervisor, err := diagnostic.NewCheckerSupervisor(config.maxConcurrentChecks)
 	if err != nil {
@@ -266,20 +266,33 @@ func loadRuntimeConfig(lookup func(string) string) (runtimeConfig, error) {
 	}
 	// Strict switch: an ambiguous value is rejected instead of silently
 	// defaulting, so a typo cannot turn enrichment off (or on) by accident.
-	geoIPDisabled := false
-	if value := strings.TrimSpace(lookup("CHECKNETWORK_GEOIP")); value != "" {
-		switch value {
-		case "on":
-		case "off":
-			geoIPDisabled = true
-		default:
-			return runtimeConfig{}, fmt.Errorf("CHECKNETWORK_GEOIP must be on or off")
+	geoMode := strings.TrimSpace(lookup("CHECKNETWORK_GEOIP"))
+	geoURL := envFrom(lookup, "CHECKNETWORK_GEOIP_URL", "https://ipwho.is/")
+	db := lookup("CHECKNETWORK_GEOIP_DB")
+	var offline diagnostic.GeoIPLookup
+	if db != "" && geoMode != "offline" {
+		return runtimeConfig{}, errors.New("CHECKNETWORK_GEOIP_DB requires CHECKNETWORK_GEOIP=offline")
+	}
+	switch geoMode {
+	case "", "on", "off":
+	case "offline":
+		if db == "" || lookup("CHECKNETWORK_GEOIP_URL") != "" {
+			return runtimeConfig{}, errors.New("offline GeoIP needs CHECKNETWORK_GEOIP_DB and no CHECKNETWORK_GEOIP_URL")
 		}
+		geoURL = ""
+		cache, err := diagnostic.LoadGeoIPCache(db)
+		if err != nil {
+			return runtimeConfig{}, err
+		}
+		offline = cache
+	default:
+		return runtimeConfig{}, errors.New("CHECKNETWORK_GEOIP must be on, off or offline")
 	}
 	config := runtimeConfig{
 		addr:                envFrom(lookup, "CHECKNETWORK_ADDR", "127.0.0.1:8080"),
-		geoIPURL:            envFrom(lookup, "CHECKNETWORK_GEOIP_URL", "https://ipwho.is/"),
-		geoIPDisabled:       geoIPDisabled,
+		geoIPURL:            geoURL,
+		geoIPDisabled:       geoMode == "off",
+		offlineGeoIP:        offline,
 		dnsReference:        dnsReference,
 		webUI:               webUI == "on",
 		maxConcurrentChecks: maxConcurrentChecks,
@@ -330,6 +343,15 @@ func bindingHost(addr string) string {
 func bindingIsLoopback(host string) bool {
 	ip := net.ParseIP(strings.TrimSpace(host))
 	return ip != nil && ip.IsLoopback()
+}
+
+func (config runtimeConfig) geoLookup(policy *diagnostic.NetworkPolicy) diagnostic.GeoIPLookup {
+	if config.offlineGeoIP != nil {
+		return config.offlineGeoIP
+	}
+	lookup := diagnostic.NewIPWhoIsLookupWithPolicy(nil, config.geoIPURL, policy)
+	applyGeoIPConfig(lookup, config.geoIPDisabled)
+	return lookup
 }
 
 // applyGeoIPConfig propagates the configuration switch to the shared lookup

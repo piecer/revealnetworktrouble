@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestRequestObservationOptionPresence(t *testing.T) {
+	for _, target := range []string{
+		`{"kind":"dns","address":"example.test","dns_record":null}`,
+		`{"kind":"dns","address":"example.test","dns_record":""}`,
+		`{"kind":"tcp","address":"example.test:443","compare_families":null}`,
+		`{"kind":"dns","address":"example.test","compare_families":false}`,
+		`{"kind":"dns","address":"example.test","unknown":false}`,
+	} {
+		var request Request
+		if err := json.Unmarshal([]byte(`{"targets":[`+target+`]}`), &request); err == nil {
+			t.Errorf("accepted invalid observation option in %s", target)
+		}
+	}
+	var request Request
+	if err := json.Unmarshal([]byte(`{"targets":[{"kind":"tcp","address":"example.test:443","compare_families":false},{"kind":"dns","address":"example.test","dns_record":"MX"}]}`), &request); err != nil || len(request.Targets) != 2 || request.Targets[0].CompareFamilies || request.Targets[1].DNSRecord != "MX" {
+		t.Fatalf("valid observation options: %+v, %v", request, err)
+	}
+}
+
 func TestRequestTopologyModeJSONPresenceAndType(t *testing.T) {
 	for _, tt := range []struct {
 		name string

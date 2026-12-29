@@ -6,6 +6,10 @@ External tools should use the same [consent and selection rules](LLM.md).
 The controlling reviewed contract is campaign `contract-v1.md`, SHA-256
 `0f3e987b665c231a82d2c20fdaac4cfb8f54593fe82c4262012df4829be339b0`.
 
+`CHECKNETWORK_GEOIP=off` and `offline` affect only automatic traceroute enrichment.
+The [local CSV cache](OPERATIONS.md) never falls back to a remote GeoIP lookup.
+Neither mode disables explicit IP context requests or their external DNS/RDAP queries.
+
 ## Request and authority
 
 `POST /api/v1/ip-context` accepts exactly `{"address":"1.1.1.1"}` (or a canonical
