@@ -8,6 +8,11 @@ frontend/*
 !frontend/styles.css
 !frontend/app.js
 !frontend/lexicon.js
+!frontend/diagnostics.js
+!frontend/ip-context-view.js
+!frontend/ip-labels.js
+!frontend/tls-inventory.js
+!frontend/ui-helpers.js
 !frontend/common-prefix.js
 !frontend/state.js
 !frontend/topology-model.js

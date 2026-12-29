@@ -779,6 +779,8 @@ function numericInteger(value, name, min, max, fallback) {
   return number;
 }
 
+const RECORD_TYPES = new Set(['A', 'MX', 'TXT', 'CNAME', 'NS']);
+
 function canonicalDiagnosticsInput(raw) {
   object(raw, 'input');
   const targets = array(raw.targets, 'input.targets', 20).map((target, index) => {
@@ -788,6 +790,14 @@ function canonicalDiagnosticsInput(raw) {
     if (!KINDS.has(kind) || !address || address.length > SCHEMA_LIMITS.string) throw new TypeError('invalid diagnostic target');
     const expected = numericInteger(target.expected_status ?? target.expectedStatus, 'expected_status', 0, 599, 0);
     const normalized = { kind, address, expected_status: expected };
+    if (Object.hasOwn(target, 'compare_families')) {
+      if (kind !== 'tcp' || typeof target.compare_families !== 'boolean') throw new TypeError('invalid family option');
+      if (target.compare_families) normalized.compare_families = true;
+    }
+    if (Object.hasOwn(target, 'dns_record')) {
+      if (kind !== 'dns' || !RECORD_TYPES.has(target.dns_record)) throw new TypeError('invalid record selection');
+      normalized.dns_record = target.dns_record;
+    }
     if (kind === 'traceroute') normalized.attempts = numericInteger(target.attempts, 'attempts', 1, 10, 5);
     if (Object.hasOwn(target, 'samples')) {
       if (kind === 'traceroute' || !['number', 'string'].includes(typeof target.samples)) throw new TypeError('invalid samples');
@@ -886,10 +896,10 @@ function header(response, name) {
 // Inspect raw tokens before JSON.parse loses duplicate keys and decimal precision.
 // Syntax is still decided by JSON.parse. Without a root sidecar, the legacy
 // duplicate/numeric policy is untouched. Iterative traversal avoids stack growth.
-function validateGeoDetailsJSON(body) {
+function validateReportJSON(body, strictKeys = false) {
   const tokens = /\s*("(?:[^"\\]|\\[\s\S])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}\[\],:])/gy;
   const stack = [];
-  let cursor = 0, hasGeo = false, duplicate = false, invalidNumber = false;
+  let cursor = 0, containers = 0, hasSidecar = false, duplicate = false, invalidNumber = false;
   while (cursor < body.length) {
     tokens.lastIndex = cursor;
     const match = tokens.exec(body);
@@ -897,8 +907,9 @@ function validateGeoDetailsJSON(body) {
     cursor = tokens.lastIndex;
     const token = match[1], parent = stack.at(-1);
     if (token === '{' || token === '[') {
-      const sidecar = stack.length === 1 && parent?.type === '{' && parent.key === 'geo_details';
-      stack.push({ type: token, keys: new Set(), keyExpected: token === '{', key: '', sidecar });
+      if (++containers > SCHEMA_LIMITS.reportContainers) throw schemaError('report', 'aggregate container budget exceeded');
+      const sidecar = stack.length === 1 ? parent.key : parent?.sidecar;
+      stack.push({ type: token, keys: token === '{' ? new Set() : null, keyExpected: token === '{', key: '', sidecar });
     } else if (token === '}' || token === ']') stack.pop();
     else if (token === ':') { if (parent) parent.keyExpected = false; }
     else if (token === ',') { if (parent?.type === '{') parent.keyExpected = true; }
@@ -906,15 +917,23 @@ function validateGeoDetailsJSON(body) {
       const key = JSON.parse(token);
       duplicate ||= parent.keys.has(key);
       parent.keys.add(key); parent.key = key;
-      if (stack.length === 1 && key === 'geo_details') hasGeo = true;
-    } else if (parent?.sidecar && ['schema_version', 'total', 'omitted'].includes(parent.key) && /^-?\d/.test(token)) {
-      invalidNumber ||= !exactGeoCount(token, parent.key === 'schema_version' ? 1 : 6200);
+      if (stack.length === 1 && ['geo_details', 'dns_records', 'family_comparisons'].includes(key)) hasSidecar = true;
+    } else if (parent?.type === '{' && /^-?\d/.test(token)) {
+      if (strictKeys && parent.sidecar === 'results' && stack.length === 3 && parent.key === 'latency_ms') {
+        invalidNumber ||= !exactCount(token, Number.MAX_SAFE_INTEGER);
+      } else if (parent.sidecar === 'geo_details' && stack.length === 2 && ['schema_version', 'total', 'omitted'].includes(parent.key)) {
+        invalidNumber ||= !exactCount(token, parent.key === 'schema_version' ? 1 : 6200);
+      } else if (parent.sidecar === 'dns_records' || parent.sidecar === 'family_comparisons') {
+        if (parent.key === 'result_index') invalidNumber ||= !exactCount(token, SCHEMA_LIMITS.results - 1);
+        if (parent.key === 'count') invalidNumber ||= !exactCount(token, 64);
+        if (parent.key === 'latency_ms') invalidNumber ||= !exactCount(token, MAX_STAGE_TIMING_MS);
+      }
     }
   }
-  if (hasGeo && (duplicate || invalidNumber)) throw schemaError('report.geo_details', 'duplicate decoded key or nonintegral count');
+  if ((hasSidecar || strictKeys) && (duplicate || invalidNumber)) throw schemaError('report', 'duplicate decoded key or nonintegral observation');
 }
 
-function exactGeoCount(token, maximum) {
+function exactCount(token, maximum) {
   const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token);
   if (!match) return false;
   const [, sign, whole, fraction = '', exponent = '0'] = match;
@@ -922,7 +941,7 @@ function exactGeoCount(token, maximum) {
   if (!digits) return true; // Includes -0 and all equivalent zero spellings.
   const significant = digits.replace(/0+$/, '');
   const shift = Number(exponent) - fraction.length + digits.length - significant.length;
-  if (sign || !Number.isSafeInteger(shift) || shift < 0 || significant.length + shift > 4) return false;
+  if (sign || !Number.isSafeInteger(shift) || shift < 0 || significant.length + shift > String(maximum).length) return false;
   return Number(significant) * 10 ** shift <= maximum;
 }
 
@@ -933,7 +952,7 @@ function parseResponse(response, bodyText, nowMS = Date.now()) {
   if (ok) {
     let parsed;
     if (body.trim()) {
-      try { validateGeoDetailsJSON(body); parsed = JSON.parse(body); } catch {
+      try { validateReportJSON(body); parsed = JSON.parse(body); } catch {
         return { ok: false, error: normalizedError('invalid-response', 'invalid_response', { status, message: 'The server returned malformed JSON.' }) };
       }
     }
@@ -2015,6 +2034,68 @@ function normalizeGeoDetails(value) {
   return Object.freeze({ schema_version, total, omitted, entries: Object.freeze(entries) });
 }
 
+function indexedObservations(source, key, results, kind, parse) {
+  if (!Object.hasOwn(source, key)) return {};
+  const path = `report.${key}`;
+  requireFields(source, [key], 'report');
+  const rows = array(ownValue(source, key), path, results.length);
+  if (!rows.length) throw schemaError(path, 'empty observations');
+  let previous = -1;
+  const observations = Array.from(rows, (value, i) => {
+    const itemPath = `${path}[${i}]`;
+    const row = object(value, itemPath);
+    const index = integer(ownValue(row, 'result_index'), itemPath, previous + 1, results.length - 1);
+    if (results[index].kind !== kind) throw schemaError(itemPath, 'wrong result kind');
+    previous = index;
+    return { result_index: index, ...parse(row, itemPath, results[index]) };
+  });
+  return { [key]: observations };
+}
+
+const RECORD_OUTCOMES = new Set(['answered', 'nxdomain', 'servfail', 'no_data', 'timeout', 'unavailable', 'not_configured', 'skipped']);
+function parseRecord(row, path, result) {
+  allowedFields(row, ['result_index', 'record', 'outcome', 'count'], ['latency_ms'], path);
+  const record = enumValue(row.record, RECORD_TYPES, path);
+  const outcome = enumValue(row.outcome, RECORD_OUTCOMES, path);
+  if (outcome === 'skipped' && (result.status !== 'unreachable' ||
+      !['connection_failed', 'network_policy_blocked', 'timeout', 'cancelled'].includes(result.error_code))) {
+    throw schemaError(path, 'skipped reference query requires a primary DNS lookup failure');
+  }
+  const count = integer(row.count, path, 0, 64);
+  const timed = !['not_configured', 'skipped'].includes(outcome);
+  if (timed !== Object.hasOwn(row, 'latency_ms') || (count > 0) !== (outcome === 'answered')) throw schemaError(path, 'inconsistent DNS observation');
+  return { record, outcome, count, ...(timed ? { latency_ms: integer(row.latency_ms, path, 0, MAX_STAGE_TIMING_MS) } : {}) };
+}
+
+function parseFamilies(row, path, result) {
+  allowedFields(row, ['result_index', 'ipv4', 'ipv6'], [], path);
+  const parse = value => {
+    object(value, path);
+    allowedFields(value, ['outcome'], ['latency_ms'], path);
+    const outcome = enumValue(value.outcome, new Set(['connected', 'absent', 'timeout', 'failed']), path);
+    if ((outcome === 'connected') !== Object.hasOwn(value, 'latency_ms')) throw schemaError(path, 'inconsistent family timing');
+    return outcome === 'connected' ? { outcome, latency_ms: integer(value.latency_ms, path, 0, MAX_STAGE_TIMING_MS) } : { outcome };
+  };
+  const ipv4 = parse(row.ipv4), ipv6 = parse(row.ipv6);
+  const outcomes = [ipv4.outcome, ipv6.outcome];
+  if (outcomes.every(o => o === 'absent') || outcomes.includes('connected') !== (result.status === 'healthy') ||
+      (result.status !== 'healthy' && result.error_code !== 'connection_failed')) throw schemaError(path, 'inconsistent family result');
+  return { ipv4, ipv6 };
+}
+
+// File-only adapter: a Web download includes normalized absence sentinels.
+// Do not relax the live API parser or trust a previously validated file.
+export function readSavedReport(bytes) {
+  if (bytes.byteLength > SCHEMA_LIMITS.responseBytes) throw schemaError('file', 'report too large');
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  validateReportJSON(text, true);
+  const value = object(JSON.parse(text), 'report');
+  const rows = array(value.results, 'report.results', SCHEMA_LIMITS.results);
+  if (value.compact_topology === null) delete value.compact_topology;
+  for (const row of rows) if (row.error_code === '') delete row.error_code;
+  return normalizeReport(value);
+}
+
 function normalizeReport(value) {
   enforceReportBudget(value);
   const source = object(value, 'report');
@@ -2060,6 +2141,8 @@ function normalizeReport(value) {
     id: text(source.id, 'report.id'), status,
     started_at: timestamp(source.started_at, 'report.started_at'), duration_ms: integer(source.duration_ms, 'report.duration_ms'),
     summary, results, analysis: normalizedAnalysis, compact_topology: compactTopology,
+    ...indexedObservations(source, 'family_comparisons', results, 'tcp', parseFamilies),
+    ...indexedObservations(source, 'dns_records', results, 'dns', parseRecord),
     ...(Object.hasOwn(source, 'geo_details') ? { geo_details: normalizeGeoDetails(ownValue(source, 'geo_details')) } : {})
   };
 }

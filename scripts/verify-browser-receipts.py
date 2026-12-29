@@ -34,7 +34,7 @@ MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
 BROWSER = '161.0.8219.4'
-ASSETS = ('index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js',
+ASSETS = ('index.html', 'styles.css', 'app.js', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js', 'common-prefix.js', 'state.js',
           'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'geo-map.js')
 GATES = ('graph-first', 'route-visual', 'label-integrity', 'topology-empty', 'ip-context',
          'label-storage', 'expected-status', 'report-budget', 'geo-focus', 'cors-retry', 'embedded-ui')
@@ -367,7 +367,7 @@ def route_visual(e, manifest, _root):
 
 def label_integrity(e, manifest, _root):
     value = e.json('results.json'); shape(value, 'assets pagination imports topology pass'); same(value['pass'], True)
-    bound_hashes(value['assets'], ('index.html', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js', 'topology-model.js'), manifest)
+    bound_hashes(value['assets'], ('index.html', 'app.js', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js', 'common-prefix.js', 'state.js', 'topology-model.js'), manifest)
     expected = [(t, n) for t in (1, 4, 20) for n in (0, 100, 500)]
     for row in rows(value['pagination'], 'targets count pages peak maxChunk errors', ('targets', 'count'), expected):
         integer(row['pages'], max(1, (row['count'] + 99) // 100), max(1, row['count']))

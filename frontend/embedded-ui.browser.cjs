@@ -133,7 +133,7 @@ async function startAPI(mode = 'trusted-local') {
     await new Promise((resolve, reject) => { fixture.once('error', reject); fixture.listen(0, '127.0.0.1', resolve); });
     const target = `127.0.0.1:${fixture.address().port}`;
     const base = await startAPI(); receipt.origin = base;
-    for (const name of ['index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js', 'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'geo-map.js']) {
+    for (const name of ['index.html', 'styles.css', 'app.js', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js', 'common-prefix.js', 'state.js', 'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'geo-map.js']) {
       const expected = expectedEmbeddedAsset(name, fs.readFileSync(path.join(root, 'frontend', name)));
       const served = Buffer.from(await (await fetch(`${base}/${name}`)).arrayBuffer());
       assert.deepEqual(served, expected, `embedded asset bytes: ${name}`);
@@ -189,6 +189,44 @@ async function startAPI(mode = 'trusted-local') {
       }
       receipt.cases.push({ width, view: 'diagnostics', source: 'real Go API + owned local TCP endpoint', status: report.results[0].status });
       await page.screenshot({ path: path.join(output, `diagnostics-${width}.png`), fullPage: true });
+      const saved = page.waitForEvent('download');
+      await page.locator('#download').click();
+      const localFile = await (await saved).path();
+      const runAdditional = async () => {
+        const pending = page.waitForResponse(r => r.url() === `${base}/api/v1/reports?geo_details=1` && r.request().method() === 'POST');
+        await page.locator('#run').click();
+        const response = await pending;
+        assert.equal(response.status(), 200);
+        await page.waitForFunction(() => document.querySelector('#diagnostics-workspace').dataset.state === 'ready');
+        return { sent: response.request().postDataJSON().targets[0], received: await response.json() };
+      };
+      await row.locator('select').selectOption('dns');
+      await row.locator('input').first().fill('localhost');
+      await page.locator('#extra-checks summary').click();
+      await page.locator('#dns-record').selectOption('MX');
+      const dns = await runAdditional();
+      assert.equal(dns.sent.dns_record, 'MX');
+      assert.deepEqual(dns.received.dns_records, [{ result_index: 0, record: 'MX', count: 0, outcome: 'not_configured' }]);
+      assert.match(await page.locator('#analysis-report').innerText(), /MX.*미설정/);
+      await page.locator('#dns-record').selectOption('');
+      await row.locator('select').selectOption('tcp');
+      await row.locator('input').first().fill(target);
+      await page.locator('#compare-families').check();
+      const tcp = await runAdditional();
+      assert.equal(tcp.sent.compare_families, true);
+      assert.equal(tcp.received.family_comparisons[0].ipv4.outcome, 'connected');
+      assert.deepEqual(tcp.received.family_comparisons[0].ipv6, { outcome: 'absent' });
+      assert.match(await page.locator('#analysis-report').innerText(), /IPv4.*IPv6.*주소 없음/);
+      const beforeCompare = requests.length;
+      await page.locator('#report-comparison summary').click();
+      await page.locator('#compare-report').setInputFiles(localFile);
+      await page.waitForFunction(() => document.querySelector('#comparison-result').textContent.includes('파일 → 현재'));
+      const delta = await page.locator('#comparison-result').innerText();
+      assert.match(delta, /TCP.*1 → 1.*ms → .*ms/);
+      assert.ok(!delta.includes(target));
+      assert.equal(requests.length, beforeCompare, 'comparing a download must not contact any server');
+      await page.locator('#report-comparison summary').click();
+      await page.locator('#extra-checks summary').click();
       const priorRequests = requests.length;
       await page.locator('#preset-host').fill('example.test');
       let dialogType;
@@ -242,6 +280,14 @@ async function startAPI(mode = 'trusted-local') {
         await checkResultArrival(page);
         await page.setViewportSize({ width, height: 1000 });
         assert.doesNotMatch(await page.locator('#summary').textContent(), /도달 불가|도달하지 못|could not be reached|observation was unreachable/);
+        const measurements = page.locator('.secondary-results > summary');
+        await measurements.click();
+        const chart = page.locator('#results .phase-chart');
+        assert.ok(await chart.isVisible());
+        assert.ok((await chart.locator('[data-phase="ttfb_ms"]').textContent()).endsWith(`${timing.ttfb_ms} ms`));
+        assert.match(await chart.locator('[data-phase="dns_ms"]').textContent(), lang === 'ko' ? /미관측/ : /Not observed/);
+        assert.ok(await chart.evaluate(el => el.scrollWidth <= el.clientWidth && [...el.children].every(c => c.scrollWidth <= c.clientWidth)));
+        await measurements.click();
         assert.match(await finding.locator('[data-semantic-key="cause"]').textContent(), lang === 'ko' ? /관측한 HTTP 상태 코드/ : /observed HTTP status/);
         assert.match(await finding.locator('[data-semantic-key="next_action"]').textContent(), lang === 'ko' ? /기대 상태 코드를 확인/ : /configured status expectation/);
         const action = finding.locator('input[type="checkbox"]');

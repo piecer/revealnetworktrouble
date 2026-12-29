@@ -32,7 +32,7 @@ v = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(v)
 RUN = "0123456789abcdef0123456789abcdef"
 BROWSER = "161.0.8219.4"
-ASSETS = ('index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js',
+ASSETS = ('index.html', 'styles.css', 'app.js', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js', 'common-prefix.js', 'state.js',
           'topology-model.js', 'topology-presentation.js', 'topology-renderer.js', 'topology-visualizer.js', 'geo-map.js')
 STORAGE_CASES = ('bootstrap-normalization-preserves-original', 'manual-failure-retains-input-and-retries',
                  'table-retained-value-explicit-retry', 'table-draft-survives-navigation-and-unrelated-save',
@@ -168,7 +168,7 @@ class SyntheticReceipts(unittest.TestCase):
                    for name, accepted, omitted in specs]
         topo = [('LF', ['example.com']), ('CRLF', ['example.com']), ('blank mixed', ['example.com', 'other.example']),
                 ('20 real', [f'target-{n}.example' for n in range(20)]), ('all blank', None), ('21 real', None)]
-        return dict(assets=self.hashes(('index.html', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js', 'topology-model.js')),
+        return dict(assets=self.hashes(('index.html', 'app.js', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js', 'common-prefix.js', 'state.js', 'topology-model.js')),
                     pagination=pagination, imports=imports,
                     topology=[dict(name=n, posts=0 if a is None else 1, addresses=a) for n, a in topo]) | {'pass': True}, ['labels-desktop.png', 'labels-mobile.png']
 

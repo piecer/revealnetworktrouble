@@ -49,7 +49,7 @@ class Policy:
 HEX_BLOB = re.compile(r"blobs/sha256/([0-9a-f]{64})\Z")
 WEB_ROOT = "usr/share/nginx/html"
 CONFIG_PATH = "etc/nginx/nginx.conf"
-ASSETS = ("app.js", "common-prefix.js", "index.html", "lexicon.js", "state.js", "styles.css", "topology-model.js", "topology-renderer.js", "geo-map.js", "topology-presentation.js", "topology-visualizer.js")
+ASSETS = ("app.js", "common-prefix.js", "index.html", "lexicon.js", "diagnostics.js", "ip-context-view.js", "ip-labels.js", "tls-inventory.js", "ui-helpers.js", "state.js", "styles.css", "topology-model.js", "topology-renderer.js", "geo-map.js", "topology-presentation.js", "topology-visualizer.js")
 IDENTITY = ".checknetwork-assets.sha256"
 PINNED_NGINX_CONFIG_DIGEST = "sha256:55a13bb4bd5f1025f0378261f5d1099bbb6ab10fb2b92656e46ad667f426bdd2"
 PINNED_NGINX_LAYER_DIGESTS = (

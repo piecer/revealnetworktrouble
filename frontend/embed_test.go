@@ -14,7 +14,7 @@ import (
 )
 
 func TestEmbeddedAssetsMatchStandaloneProductionInventory(t *testing.T) {
-	want := []string{"app.js", "common-prefix.js", "geo-map.js", "index.html", "lexicon.js", "state.js", "styles.css", "topology-model.js", "topology-presentation.js", "topology-renderer.js", "topology-visualizer.js"}
+	want := []string{"app.js", "common-prefix.js", "diagnostics.js", "geo-map.js", "index.html", "ip-context-view.js", "ip-labels.js", "lexicon.js", "state.js", "styles.css", "tls-inventory.js", "topology-model.js", "topology-presentation.js", "topology-renderer.js", "topology-visualizer.js", "ui-helpers.js"}
 	entries, err := fs.ReadDir(assets, ".")
 	if err != nil {
 		t.Fatal(err)

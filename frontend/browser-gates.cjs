@@ -9,7 +9,7 @@ const { TextDecoder } = require('node:util');
 const { spawn, spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 
-const assets = new Set(['index.html', 'styles.css', 'app.js', 'lexicon.js', 'common-prefix.js', 'state.js', 'topology-model.js', 'topology-renderer.js', 'topology-presentation.js', 'topology-visualizer.js', 'geo-map.js']);
+const assets = new Set(['index.html', 'styles.css', 'app.js', 'lexicon.js', 'diagnostics.js', 'ip-context-view.js', 'ip-labels.js', 'tls-inventory.js', 'ui-helpers.js', 'common-prefix.js', 'state.js', 'topology-model.js', 'topology-renderer.js', 'topology-presentation.js', 'topology-visualizer.js', 'geo-map.js']);
 const fixtures = ['graph-first', 'route-visual', 'label-integrity', 'topology-empty', 'ip-context',
   'label-storage', 'expected-status', 'report-budget', 'geo-focus'];
 const modes = { browser: [...fixtures, 'cors-retry'], embedded: ['embedded-ui'], cors: ['cors-retry'],

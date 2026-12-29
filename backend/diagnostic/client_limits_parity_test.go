@@ -43,7 +43,7 @@ func TestWebClientAggregateLimitsMatchTheProducerLimits(t *testing.T) {
 
 	// The presentation guard reads the same constants the parser exports, so the two
 	// client layers cannot enforce different bounds for the same string.
-	app, err := os.ReadFile(filepath.Join(root, "frontend", "app.js"))
+	app, err := os.ReadFile(filepath.Join(root, "frontend", "diagnostics.js"))
 	if err != nil {
 		t.Fatalf("read the web client presentation guard: %v", err)
 	}
