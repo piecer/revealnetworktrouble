@@ -1021,6 +1021,79 @@ test('WEB-03 native expected-status validation follows the active target kind wi
   }
 });
 
+test('workspace title follows the current tool without losing the draft or submitting it', () => {
+  for (const lang of ['ko', 'en']) {
+    let calls = 0;
+    const { app, document, dom } = setup(() => { calls++; }, { url: `https://ui.example.test/?lang=${lang}#topology` });
+    try {
+      const host = document.querySelector('#preset-host');
+      host.value = 'draft.example';
+      const links = [...document.querySelectorAll('.main-nav a')];
+      for (const view of ['topology', 'geo-map', 'ip-labels', 'common-prefix', 'tls-expiry', 'diagnostics']) {
+        const active = links.find(link => link.dataset.viewLink === view);
+        if (view !== 'topology') active.click();
+        const title = view === 'diagnostics' ? lexLabel('ui.title', lang) : lexLabel(`nav.${view}`, lang);
+        assert.equal(document.querySelector('h1').textContent, title);
+        if (view === 'diagnostics') assert.equal(document.activeElement, document.querySelector('.view-title h1'));
+        assert.equal(document.title, `${title} · CheckNetwork`);
+        const local = ['ip-labels', 'common-prefix'].includes(view);
+        const scope = document.querySelector('.view-title .lead').textContent;
+        assert.match(scope, local ? (lang === 'ko' ? /브라우저/ : /browser/) : (lang === 'ko' ? /API 서버/ : /API server/));
+        if (local) assert.doesNotMatch(scope, /API/);
+        assert.deepEqual(links.filter(link => link.hasAttribute('aria-current')), [active]);
+        assert.equal(active.textContent.trim(), lexLabel(`nav.${view}`, lang));
+      }
+      assert.equal(host.value, 'draft.example');
+      assert.equal(calls, 0);
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
+test('quick setup previews the actual protocols, separate from the named editable check list', () => {
+  for (const lang of ['ko', 'en']) {
+    const { app, document, dom } = setup(undefined, { url: `https://ui.example.test/?lang=${lang}` });
+    try {
+      const form = document.querySelector('#check-form');
+      assert.equal(form.getAttribute('aria-labelledby'), 'setup-title');
+      assert.ok(form.contains(document.querySelector('#setup-title')));
+      assert.ok(!form.contains(document.querySelector('#symptom-presets')));
+      for (const preset of SYMPTOM_PRESETS) {
+        const button = document.querySelector(`[data-symptom="${preset.code}"]`);
+        const kinds = preset.kinds.map(kind => kind === 'traceroute' ? 'Traceroute' : kind.toUpperCase());
+        const greeting = lang === 'ko' ? '서버 인사말' : 'Server greeting';
+        assert.equal(button.getAttribute('aria-description'), preset.code === 'ssh' ? greeting : kinds.join(' + '));
+        assert.equal(button.getAttribute('aria-label'), lexLabel(`symptom.${preset.code}`, lang));
+        assert.equal(button.getAttribute('aria-controls'), 'targets');
+      }
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
+test('collapsed additional checks identify only the options still applicable to the editable rows', () => {
+  const { app, document, dom } = setup();
+  try {
+    const summary = document.querySelector('#extra-checks summary');
+    const flag = document.querySelector('#compare-families');
+    const type = document.querySelector('#dns-record');
+    const change = (field, value) => { field.value = value; field.dispatchEvent(new dom.window.Event('change', { bubbles: true })); };
+    const base = summary.textContent;
+    flag.click();
+    change(type, 'MX');
+    assert.equal(summary.parentElement.open, false);
+    assert.match(summary.textContent, /IPv4.*IPv6.*DNS.*MX/);
+    const rows = document.querySelectorAll('#targets select');
+    change(rows[0], 'http');
+    assert.match(summary.textContent, /IPv6/);
+    assert.doesNotMatch(summary.textContent, /MX/);
+    change(rows[1], 'https');
+    assert.equal(summary.parentElement.hidden, true);
+    assert.equal(summary.textContent, base);
+    change(rows[0], 'dns');
+    assert.match(summary.textContent, /DNS.*MX/);
+    assert.doesNotMatch(summary.textContent, /IPv6/);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('setup identifies where checks run, counts rows and protects the final check', () => {
   const { app, document, dom } = setup();
   try {
@@ -1972,6 +2045,8 @@ test('U-2 Korean summary localizes status scope and bounded coverage without cha
         if (!withAnalysis) delete value.analysis;
         const markdown = presentReport(document, value);
         assert.equal(document.querySelector('#summary .status').textContent, text);
+        const highlighted = document.querySelector('#summary .has-issues dd');
+        assert.equal(highlighted?.textContent, value.summary.failed ? String(value.summary.failed) : undefined);
         const metrics = [...document.querySelectorAll('#summary dl > div')].map(node => [node.querySelector('dt').textContent, node.querySelector('dd').textContent]);
         assert.deepEqual(metrics, [
           ['검사', String(value.summary.total)], ['문제 없음', String(value.summary.passed)], ['문제 보고', String(value.summary.failed)], ['소요', `${value.duration_ms} ms`],

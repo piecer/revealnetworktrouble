@@ -35,18 +35,25 @@ async function checkResultArrival(page) {
 
 async function checkSetupLayout(page, width, lang) {
   const original = page.viewportSize();
-  for (const size of width === 375 ? [320, 375, 390, 480] : [621, 768, 900, 1366]) {
-    await page.setViewportSize({ width: size, height: 768 });
+  const host = page.locator('#preset-host');
+  for (const size of width === 375 ? [320, 375, 390, 480] : [621, 701, 768, 900, 1050, 1366]) {
+    await page.setViewportSize({ width: size, height: size === 375 ? 812 : 768 });
+    // Let Chromium apply the new media queries before measuring native fields.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const layout = await page.evaluate(() => {
+      window.scrollTo(0, 0);
       const nav = document.querySelector('.main-nav');
       const rows = [...document.querySelectorAll('#targets .target-row')];
       const context = document.createElement('canvas').getContext('2d');
       const fits = (field, text, arrow = 0) => {
         const css = getComputedStyle(field);
-        context.font = css.font;
+        context.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
         return field.clientWidth >= context.measureText(text).width + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight) + arrow;
       };
       return {
+        height: innerHeight,
+        presetEnd: document.querySelector('#symptom-presets').getBoundingClientRect().right,
+        checkStart: document.querySelector('#check-form').getBoundingClientRect().left,
         navFits: nav.scrollWidth <= nav.clientWidth && [...nav.children].every(link => link.offsetHeight >= 44),
         repeatFits: fits(document.querySelector('#samples'), '10', 18) && fits(document.querySelector('#timeout'), '30000', 18)
           && document.querySelector('#check-form').scrollWidth <= document.querySelector('#check-form').clientWidth,
@@ -68,8 +75,19 @@ async function checkSetupLayout(page, width, lang) {
     assert.ok(layout.navFits && layout.settingsFit && layout.presetFits && layout.checksFit && layout.repeatFits, evidence);
     assert.equal(new Set(layout.removeEdges).size, 1, evidence);
     assert.match(layout.expectation, lang === 'ko' ? /기대 상태/ : /Expect/, evidence);
-    if (size === 375) assert.ok(layout.runBottom <= 1080, `default form must fit within two short phone screens: ${evidence}`);
-    if (size >= 768) assert.ok(layout.runBottom <= 768, evidence);
+    if (size >= 1200) assert.ok(layout.presetEnd < layout.checkStart, `keep preset drafts separate from the submitted list: ${evidence}`);
+    if (size === 375 || size >= 768) assert.ok(layout.runBottom <= layout.height, `default check action should fit the viewport: ${evidence}`);
+    await host.fill('example.com');
+    const label = await host.evaluate(field => {
+      const caption = field.labels[0];
+      const box = caption.getBoundingClientRect();
+      const center = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return { text: caption.innerText, visible: caption.clientWidth >= caption.scrollWidth
+        && box.height >= parseFloat(getComputedStyle(caption).fontSize) && caption.contains(center) };
+    });
+    assert.equal(label.text, lang === 'ko' ? '도메인 또는 IP' : 'Domain or IP');
+    assert.ok(label.visible, `keep the host label visible after typing at ${size}/${lang}`);
+    await host.clear();
   }
   if (width === 375) {
     await page.locator('#connection-settings summary').click();
@@ -394,6 +412,16 @@ async function startAPI(mode = 'trusted-local') {
       // Topology/Geo below intentionally replay a producer fixture, never claim live path measurements.
       await page.route(`${base}/api/v1/reports?geo_details=1`, route => route.fulfill({ status: 200, contentType: 'application/json', body: topology }));
       await page.locator('[data-view-link="topology"]').click();
+      if (width > 700) {
+        const original = page.viewportSize();
+        for (const size of [701, 768, 900]) {
+          await page.setViewportSize({ width: size, height: original.height });
+          await page.waitForFunction(expected => innerWidth === expected, size);
+          assert.ok(await page.locator('.topology-inputs').evaluate(grid => grid.scrollWidth <= grid.clientWidth
+            && document.querySelector('#run-topology').getBoundingClientRect().right <= innerWidth), `topology form overflow at ${size}`);
+        }
+        await page.setViewportSize(original);
+      }
       await page.locator('#topology-targets').fill('2606:4700:4700::1111');
       await page.locator('#topology-attempts').fill('2');
       await page.locator('#run-topology').click();
