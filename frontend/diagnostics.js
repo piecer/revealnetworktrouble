@@ -676,7 +676,10 @@ function renderSafeResults(doc, report, samples, targets = {}) {
     : lexLabel('section.analysis_unavailable', lang);
   const metrics = makeNode(doc, 'dl');
   for (const [key, value] of [['metric.checks', report.summary.total], ['metric.passed', report.summary.passed], ['metric.failed', report.summary.failed], ['metric.duration', `${report.duration_ms} ms`], ['metric.observation_point', lang === 'ko' ? lexLabel('summary.observation_point', lang) : OBSERVATION_POINT], ['metric.coverage', coverageSummary]]) {
-    const item = makeNode(doc, 'div'); item.append(makeNode(doc, 'dt', lexLabel(key, lang)), makeNode(doc, 'dd', value)); metrics.append(item);
+    const item = makeNode(doc, 'div');
+    if (key === 'metric.failed' && value > 0) item.classList.add('has-issues');
+    item.append(makeNode(doc, 'dt', lexLabel(key, lang)), makeNode(doc, 'dd', value));
+    metrics.append(item);
   }
   summary.append(metrics);
   const results = targets.results || doc.querySelector('#results'); results.replaceChildren();

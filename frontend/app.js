@@ -27,6 +27,14 @@ export {
   EVIDENCE_SIGNAL_PRESENTATION_REGISTRY, COVERAGE_SIGNAL_PRESENTATION_REGISTRY, COVERAGE_CODE_PRESENTATION_REGISTRY
 } from './diagnostics.js';
 
+// Decorative paths only. Protocol previews come from the same definitions as the editable rows.
+const PRESET_ICONS = {
+  website: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
+  mail: 'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM3 6l9 7 9-7',
+  ssh: 'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM6 9l3 3-3 3m6 0h5',
+  slow: 'M3 18a10 10 0 1 1 18 0H3ZM12 14l5-6M6 13h1m5-7v1m5 6h1'
+};
+
 function localizeDiagnostics(doc, lang) {
   doc.documentElement.lang = lang;
   for (const view of doc.querySelectorAll('[data-view]:not([data-view="diagnostics"])')) view.lang = 'ko';
@@ -171,16 +179,23 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     doc.querySelector('#request-live').textContent = message;
   }
 
-  function syncSampling() {
+  function syncCheckOptions() {
+    const kinds = new Set([...targetsEl.querySelectorAll('select')].map(select => select.value));
     const record = doc.querySelector('#dns-record');
-    record.disabled = ![...targetsEl.querySelectorAll('select')].some(select => select.value === 'dns');
     const compare = doc.querySelector('#compare-families');
-    compare.disabled = ![...targetsEl.querySelectorAll('select')].some(select => select.value === 'tcp');
+    record.disabled = !kinds.has('dns');
+    compare.disabled = !kinds.has('tcp');
     compare.closest('label').hidden = compare.disabled;
     record.closest('label').hidden = doc.querySelector('[data-ui="record_help"]').hidden = record.disabled;
-    doc.querySelector('#extra-checks').hidden = record.disabled && compare.disabled;
-    samplesField.disabled = [...targetsEl.querySelectorAll('select')].every(select => select.value === 'traceroute');
-    doc.querySelector('#samples-help').textContent = lexLabel(samplesField.disabled ? 'samples.trace_only' : 'samples.help', langFor(doc));
+    const extra = doc.querySelector('#extra-checks');
+    extra.hidden = record.disabled && compare.disabled;
+    const active = [];
+    if (!compare.disabled && compare.checked) active.push('IPv4 / IPv6');
+    if (!record.disabled && record.value) active.push(`DNS ${record.value}`);
+    extra.querySelector('summary').textContent = [lexLabel('ui.extra', lang), ...active].join(' · ');
+    extra.classList.toggle('configured', active.length > 0);
+    samplesField.disabled = kinds.size === 1 && kinds.has('traceroute');
+    doc.querySelector('#samples-help').textContent = lexLabel(samplesField.disabled ? 'samples.trace_only' : 'samples.help', lang);
   }
 
   function refreshTargetRows() {
@@ -196,7 +211,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       remove.disabled = count === 1;
     });
     addTargetButton.disabled = count >= MAX_TARGETS;
-    syncSampling();
+    syncCheckOptions();
   }
 
   function detachTargetRow(row) {
@@ -320,7 +335,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     if (!group) return;
     const lang = langFor(doc);
     group.setAttribute('aria-label', lexLabel('symptom_presets', lang));
-    group.querySelector('.preset-title').textContent = `${lexLabel('symptom_presets', lang)} · ${lexLabel('preset.host', lang)}`;
+    group.querySelector('.preset-title').textContent = lexLabel('symptom_presets', lang);
+    group.querySelector('label').textContent = lexLabel('preset.host', lang);
     showPresetHint();
     listen(presetHost, 'input', () => {
       if (presetHelp.classList.contains('attention')) showPresetHint();
@@ -330,6 +346,18 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       const button = makeNode(doc, 'button', lexLabel(`symptom.${preset.code}`, lang), 'secondary');
       button.type = 'button';
       button.dataset.symptom = preset.code;
+      button.setAttribute('aria-controls', 'targets');
+      button.setAttribute('aria-label', button.textContent);
+      const preview = preset.code === 'ssh' ? lexLabel('preset.greeting', lang)
+        : preset.kinds.map(kind => kind === 'traceroute' ? 'Traceroute' : kind.toUpperCase()).join(' + ');
+      button.setAttribute('aria-description', preview);
+      const icon = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      icon.setAttribute('viewBox', '0 0 24 24');
+      icon.setAttribute('aria-hidden', 'true');
+      const path = doc.createElementNS(icon.namespaceURI, 'path');
+      path.setAttribute('d', PRESET_ICONS[preset.code]);
+      icon.append(path);
+      button.prepend(icon);
       listen(button, 'click', () => applySymptomPreset(preset.code));
       presetHelp.before(button);
     }
@@ -1384,7 +1412,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   });
   for (const type of ['input', 'change']) listen(doc.querySelector('#check-form'), type, event => {
     if (targetsEl.contains(event.target)) protectTargets = true;
-    if (event.target.matches('select')) syncSampling();
+    if (event.target.matches('select, #compare-families')) syncCheckOptions();
     invalidate('diagnostics');
   });
   listen(doc.querySelector('#topology-form'), 'input', () => invalidate('topology'));
@@ -1810,6 +1838,10 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     if (previousView === 'topology' && target !== 'topology') cancel('topology', 'navigation');
     if (previousView === 'tls-expiry' && target !== previousView) tlsInventory.unmount();
     activeView = activateView(doc, target);
+    const title = lexLabel(activeView === 'diagnostics' ? 'ui.title' : `nav.${activeView}`, lang);
+    doc.querySelector('.view-title h1').textContent = title;
+    doc.querySelector('.view-title .lead').textContent = lexLabel(activeView === 'diagnostics' ? 'ui.lead' : `lead.${activeView}`, lang);
+    doc.title = `${title} · CheckNetwork`;
     if (previousView !== activeView) {
       if (activeView !== 'diagnostics') unmountDiagnosticsPresentation();
       if (activeView !== 'ip-labels') unmountIPLabelTable();
@@ -1820,7 +1852,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     }
     if (activeView === 'tls-expiry') tlsInventory.mount();
     if (focus) {
-      const heading = doc.querySelector(`#${activeView}-view h2`);
+      // The first diagnostics h2 belongs to the independent preset editor, not the whole view.
+      const heading = doc.querySelector(activeView === 'diagnostics' ? '.view-title h1' : `#${activeView}-view h2`);
       if (heading) { heading.tabIndex = -1; heading.focus(); }
     }
   };

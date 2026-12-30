@@ -8,18 +8,21 @@
 </head>
 <body>
   <main class="shell">
-    <nav class="main-nav" aria-label="주요 메뉴">
-      <a href="#diagnostics" data-view-link="diagnostics">통합 진단</a>
-      <a href="#topology" data-view-link="topology">경로 토폴로지</a>
-      <a href="#geo-map" data-view-link="geo-map">Geo 경로 지도</a>
-      <a href="#ip-labels" data-view-link="ip-labels">IP 라벨</a>
-      <a href="#common-prefix" data-view-link="common-prefix">공통 구간</a>
-      <a href="#tls-expiry" data-view-link="tls-expiry">TLS 인증서</a>
-    </nav>
     <header class="product-header">
-      <p class="eyebrow">CHECKNETWORK</p>
-      <h1 data-ui="title">네트워크 진단</h1>
-      <p class="lead" data-ui="lead">진단과 경로 추적은 브라우저가 아닌 API 서버에서 실행됩니다.</p>
+      <div class="wordmark" lang="en">
+        <svg viewBox="0 0 36 36" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M31 12a14 14 0 1 0-1 14"/>
+          <path d="M8 18h5l4-8 5 16 4-8h7"/>
+        </svg>CheckNetwork
+      </div>
+      <nav class="main-nav" aria-label="주요 메뉴">
+        <a href="#diagnostics" data-view-link="diagnostics">통합 진단</a>
+        <a href="#topology" data-view-link="topology">경로 토폴로지</a>
+        <a href="#geo-map" data-view-link="geo-map">Geo 경로 지도</a>
+        <a href="#ip-labels" data-view-link="ip-labels">IP 라벨</a>
+        <a href="#common-prefix" data-view-link="common-prefix">공통 구간</a>
+        <a href="#tls-expiry" data-view-link="tls-expiry">TLS 인증서</a>
+      </nav>
       <details id="connection-settings" class="connection-settings">
         <summary data-ui="connection">API 연결 설정</summary>
         <div class="connection-grid">
@@ -32,23 +35,48 @@
           <p id="credential-status" role="status" aria-live="polite"></p>
         </div>
       </details>
+      <div class="view-title">
+        <h1 data-ui="title">네트워크 진단</h1>
+        <p class="lead" data-ui="lead">진단과 경로 추적은 브라우저가 아닌 API 서버에서 실행됩니다.</p>
+      </div>
+      <svg class="signal-art" aria-hidden="true" focusable="false" viewBox="0 0 500 116" fill="none">
+        <defs>
+          <linearGradient id="route-ink">
+            <stop stop-color="#56e5dc" stop-opacity="0"/>
+            <stop offset=".49" stop-color="#56e5dc"/>
+            <stop offset=".82" stop-color="#70a7ff"/>
+            <stop offset="1" stop-color="#70a7ff" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <path stroke="url(#route-ink)" stroke-width="1.5" d="M0 79H124C165 79 164 39 204 39H264C296 39 300 70 336 70H500"/>
+        <path stroke="url(#route-ink)" stroke-dasharray="3 5" opacity=".8" d="M4 30H112C145 30 152 79 196 79H237C280 79 279 22 335 22H492M2 56H187C259 56 234 94 305 94H470"/>
+        <path stroke="url(#route-ink)" opacity=".35" d="M26 94H119C160 94 165 54 203 54H258C297 54 299 79 333 79H490M10 19H181C249 19 242 80 332 80L488 38M15 38H83C147 38 131 103 199 103H346C384 103 394 57 442 57H500"/>
+        <g stroke="#61e4dd" fill="#091824" stroke-width="2">
+          <circle cx="124" cy="79" r="4"/><circle cx="264" cy="39" r="5"/>
+          <circle cx="336" cy="70" r="4" stroke="#78b9ff"/>
+        </g>
+        <circle cx="264" cy="39" r="14" stroke="#65eee3" opacity=".52"/>
+        <circle cx="264" cy="39" r="25" stroke="#65eee3" opacity=".18"/>
+        <path d="M232 39h11m42 0h11m-32-32v10m0 44v10" stroke="#65eee3" opacity=".45"/>
+      </svg>
     </header>
     <p id="request-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="request-alert" class="request-alert" tabindex="-1" role="alert" aria-live="assertive" aria-atomic="true" hidden></p>
     <p id="fullscreen-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
 
     <div id="diagnostics-view" class="app-view" data-view="diagnostics">
-    <section class="panel" aria-labelledby="setup-title">
-      <div class="section-head setup-head">
-        <div><p class="step">01</p><h2 id="setup-title" data-ui="setup">검사 설정</h2></div>
-        <span id="target-count"></span>
-      </div>
-      <section id="symptom-presets" class="symptom-presets" role="group">
-        <label for="preset-host" class="preset-title"></label>
+    <div class="check-setup">
+      <section id="symptom-presets" class="panel symptom-presets" role="group">
+        <h2 class="preset-title"></h2>
+        <label for="preset-host">도메인 또는 IP</label>
         <input id="preset-host" placeholder="example.com" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="preset-help">
         <p id="preset-help" aria-live="polite"></p>
       </section>
-      <form id="check-form">
+      <form id="check-form" class="panel" aria-labelledby="setup-title">
+        <div class="section-head setup-head">
+          <div><p class="step">01</p><h2 id="setup-title" data-ui="setup">검사 설정</h2></div>
+          <span id="target-count"></span>
+        </div>
         <div id="targets" class="targets"></div>
         <div class="actions">
           <button class="secondary" id="add-target" type="button" data-ui="add">+ 검사 추가</button>
@@ -68,13 +96,13 @@
           <p data-ui="record_help">모든 DNS 대상에 적용됩니다. 서버에 설정된 기준 해석기에 이름을 보내 응답 건수만 확인합니다.</p>
         </details>
       </form>
-    </section>
+    </div>
 
     <section id="diagnostics-workspace" class="panel diagnostic-workspace" data-state="idle" aria-labelledby="workspace-title" aria-busy="false">
       <div class="workspace-status"><p class="step">02</p><h2 id="workspace-title" data-ui="analysis">결과 분석</h2><p id="diagnostics-state-message">진단을 실행하면 분석이 표시됩니다.</p></div>
     <section id="report-section" class="report-panel" hidden>
       <div class="section-head">
-        <div><h2 id="analysis-title" tabindex="-1" data-ui="results">진단 결과</h2></div>
+        <div><span class="step" aria-hidden="true">02</span><h2 id="analysis-title" tabindex="-1" data-ui="results">진단 결과</h2></div>
         <div class="report-actions"><button class="secondary" id="download-human" type="button" data-ui="report" disabled>보고서 저장</button><button class="secondary" id="download" type="button" data-ui="json" disabled>원본 JSON</button></div>
       </div>
       <div id="summary" class="summary"></div>
