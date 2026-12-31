@@ -148,6 +148,10 @@ make android-assemble
 
 설정, 공유 방식과 실기기 주의사항은 [Android 안내](android/README.md)를 참고하세요.
 
+## IPAtlas 지점 감시 연계
+
+각 지점의 기존 API를 Probe로 사용하고 IPAtlas 계정 포털에서 관리 중인 IP의 TCP 연결 결과를 비교할 수 있습니다. 별도 수집기가 승인된 서비스만 점검하며, Probe 장애를 대상 서비스 장애로 간주하지 않습니다. 기존 단독 실행에는 변경이 없습니다. [구성·권한·운영 경계](docs/IPATLAS-PROBES.md)를 참고하세요.
+
 ## API 호출 예시
 
 API만 사용할 수도 있습니다. 다음 예시는 소스로 직접 실행한 API에서 DNS와 HTTPS를 검사합니다. Compose를 사용한다면 포트를 `8090`으로 바꾸세요.
