@@ -7,22 +7,39 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <aside class="console-sidebar">
+    <div class="wordmark" lang="en">
+      <svg viewBox="0 0 36 36" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M31 12a14 14 0 1 0-1 14M8 18h5l4-8 5 16 4-8h7"/>
+      </svg><span>CheckNetwork</span>
+    </div>
+    <nav class="main-nav" id="main-nav" aria-label="주요 메뉴">
+      <div class="nav-heading" data-ui="network">진단 및 경로</div>
+      <a href="#diagnostics" data-view-link="diagnostics">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>통합 진단
+      </a>
+      <a href="#topology" data-view-link="topology">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 17h8M6.5 14.5l4-7m3 0 4 7M2 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>경로 토폴로지
+      </a>
+      <a href="#geo-map" data-view-link="geo-map">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z"/></svg>Geo 경로 지도
+      </a>
+      <div class="nav-heading" data-ui="tools">관리 도구</div>
+      <a href="#ip-labels" data-view-link="ip-labels">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h9l10 10-9 9L3 12ZM6.5 8a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0"/></svg>IP 라벨
+      </a>
+      <a href="#common-prefix" data-view-link="common-prefix">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 9h6v6H2zM16 3h6v6h-6zM16 15h6v6h-6zM8 12h4m4-6h-4v12h4"/></svg>공통 구간
+      </a>
+      <a href="#tls-expiry" data-view-link="tls-expiry">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5Zm-4 10 3 3 5-6"/></svg>TLS 인증서
+      </a>
+    </nav>
+    <button id="sidebar-toggle" type="button" aria-controls="main-nav" aria-expanded="true">메뉴 접기</button>
+  </aside>
   <main class="shell">
     <header class="product-header">
-      <div class="wordmark" lang="en">
-        <svg viewBox="0 0 36 36" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
-          <path d="M31 12a14 14 0 1 0-1 14"/>
-          <path d="M8 18h5l4-8 5 16 4-8h7"/>
-        </svg>CheckNetwork
-      </div>
-      <nav class="main-nav" aria-label="주요 메뉴">
-        <a href="#diagnostics" data-view-link="diagnostics">통합 진단</a>
-        <a href="#topology" data-view-link="topology">경로 토폴로지</a>
-        <a href="#geo-map" data-view-link="geo-map">Geo 경로 지도</a>
-        <a href="#ip-labels" data-view-link="ip-labels">IP 라벨</a>
-        <a href="#common-prefix" data-view-link="common-prefix">공통 구간</a>
-        <a href="#tls-expiry" data-view-link="tls-expiry">TLS 인증서</a>
-      </nav>
+      <button id="theme-toggle" type="button" aria-pressed="false" aria-label="다크 모드"></button>
       <details id="connection-settings" class="connection-settings">
         <summary data-ui="connection">API 연결 설정</summary>
         <div class="connection-grid">
@@ -39,26 +56,6 @@
         <h1 data-ui="title">네트워크 진단</h1>
         <p class="lead" data-ui="lead">진단과 경로 추적은 브라우저가 아닌 API 서버에서 실행됩니다.</p>
       </div>
-      <svg class="signal-art" aria-hidden="true" focusable="false" viewBox="0 0 500 116" fill="none">
-        <defs>
-          <linearGradient id="route-ink">
-            <stop stop-color="#56e5dc" stop-opacity="0"/>
-            <stop offset=".49" stop-color="#56e5dc"/>
-            <stop offset=".82" stop-color="#70a7ff"/>
-            <stop offset="1" stop-color="#70a7ff" stop-opacity="0"/>
-          </linearGradient>
-        </defs>
-        <path stroke="url(#route-ink)" stroke-width="1.5" d="M0 79H124C165 79 164 39 204 39H264C296 39 300 70 336 70H500"/>
-        <path stroke="url(#route-ink)" stroke-dasharray="3 5" opacity=".8" d="M4 30H112C145 30 152 79 196 79H237C280 79 279 22 335 22H492M2 56H187C259 56 234 94 305 94H470"/>
-        <path stroke="url(#route-ink)" opacity=".35" d="M26 94H119C160 94 165 54 203 54H258C297 54 299 79 333 79H490M10 19H181C249 19 242 80 332 80L488 38M15 38H83C147 38 131 103 199 103H346C384 103 394 57 442 57H500"/>
-        <g stroke="#61e4dd" fill="#091824" stroke-width="2">
-          <circle cx="124" cy="79" r="4"/><circle cx="264" cy="39" r="5"/>
-          <circle cx="336" cy="70" r="4" stroke="#78b9ff"/>
-        </g>
-        <circle cx="264" cy="39" r="14" stroke="#65eee3" opacity=".52"/>
-        <circle cx="264" cy="39" r="25" stroke="#65eee3" opacity=".18"/>
-        <path d="M232 39h11m42 0h11m-32-32v10m0 44v10" stroke="#65eee3" opacity=".45"/>
-      </svg>
     </header>
     <p id="request-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="request-alert" class="request-alert" tabindex="-1" role="alert" aria-live="assertive" aria-atomic="true" hidden></p>

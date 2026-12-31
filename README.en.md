@@ -93,6 +93,8 @@ Up to 100 unique HTTPS origins are saved in this browser profile for this Web or
 
 ## Web workspace
 
+Use **Collapse sidebar** for an icon-only rail. On narrow screens the same menu moves to the top. The moon/sun button next to **API settings** switches between light and dark mode. The browser remembers your choice unless local storage is blocked, in which case it applies only to the current page. The screenshots below show the previous layout.
+
 - Diagnostics shows up to three candidates on the first page. Page through the remaining findings and expand their evidence. HTTP(S) phase bars describe the last response; an unobserved phase is not zero milliseconds.
 - **Additional observations** can compare the first IPv4 and IPv6 addresses for TCP or send DNS names to the server’s configured reference resolver for a selected record type. Only the reference result and count are shown, not the record contents. See the [API limits](docs/API.md).
 - Save the raw JSON and use **Compare with a saved report** on a later run (8 MiB maximum). The browser matches exact check type and address, flags duplicates, and does not upload or automatically retain the file. Review it for sensitive addresses before sharing.
