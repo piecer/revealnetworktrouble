@@ -1021,6 +1021,67 @@ test('WEB-03 native expected-status validation follows the active target kind wi
   }
 });
 
+test('console appearance follows the selected tool without submitting drafts or leaving listeners behind', () => {
+  for (const lang of ['ko', 'en']) {
+    let calls = 0;
+    const { app, document, dom } = setup(() => { calls++; }, { url: `https://ui.example.test/?lang=${lang}` });
+    try {
+      const theme = document.querySelector('#theme-toggle');
+      const rail = document.querySelector('#sidebar-toggle');
+      assert.ok(theme && rail, 'both presentation controls should be available');
+      assert.equal(theme.getAttribute('aria-label'), lang === 'ko' ? '다크 모드' : 'Dark mode');
+      assert.equal(theme.getAttribute('aria-pressed'), 'false');
+      assert.equal(rail.getAttribute('aria-expanded'), 'true');
+      assert.equal(document.querySelectorAll('.main-nav a svg[aria-hidden="true"]').length, 6);
+      const host = document.querySelector('#preset-host');
+      host.value = 'draft.example';
+      theme.click(); rail.click();
+      assert.equal(document.documentElement.dataset.theme, 'dark');
+      assert.equal(theme.getAttribute('aria-pressed'), 'true');
+      assert.equal(rail.getAttribute('aria-expanded'), 'false');
+      assert.equal(rail.getAttribute('aria-label'), lang === 'ko' ? '메뉴 펼치기' : 'Expand sidebar');
+      for (const link of document.querySelectorAll('.main-nav a')) {
+        assert.equal(link.title, lexLabel(`nav.${link.dataset.viewLink}`, lang));
+        link.click();
+        assert.equal(link.getAttribute('aria-current'), 'page');
+        assert.equal(document.documentElement.dataset.theme, 'dark');
+      }
+      assert.equal(host.value, 'draft.example');
+      assert.equal(calls, 0);
+      app.destroy();
+      theme.click(); rail.click();
+      assert.equal(theme.getAttribute('aria-pressed'), 'true');
+      assert.equal(rail.getAttribute('aria-expanded'), 'false');
+    } finally { app.destroy(); dom.window.close(); }
+  }
+});
+
+test('console chrome preserves the document space for the maximum Geo catalog and its accessible list', () => {
+  const { app, document, dom } = setup();
+  try {
+    // The old header occupied 45 elements. At 20 retained checks + 20 routes
+    // the Geo canvas, complete legend and 26 list slots use the remaining budget.
+    const chrome = document.querySelectorAll('.console-sidebar, .console-sidebar *, .product-header, .product-header *');
+    assert.ok(chrome.length <= 45, `${chrome.length} chrome elements reduce the accessible Geo page`);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
+test('blocked local storage does not disable theme switching or the diagnosis form', () => {
+  const dom = new JSDOM(markup, { url: 'https://ui.example.test/' });
+  Object.defineProperty(dom.window, 'localStorage', { get() { throw new Error('denied'); } });
+  const app = createApp({ window: dom.window, document: dom.window.document });
+  try {
+    const doc = dom.window.document;
+    const theme = doc.querySelector('#theme-toggle');
+    assert.ok(theme, 'theme toggle must be available without storage');
+    theme.click();
+    assert.equal(doc.documentElement.dataset.theme, 'dark');
+    theme.click();
+    assert.equal(doc.documentElement.dataset.theme, 'light');
+    assert.equal(doc.querySelector('#run').disabled, false);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('workspace title follows the current tool without losing the draft or submitting it', () => {
   for (const lang of ['ko', 'en']) {
     let calls = 0;

@@ -33,10 +33,67 @@ async function checkResultArrival(page) {
   assert.ok(arrival.titleTop >= 0 && arrival.verdictBottom <= arrival.height, `result must arrive in view: ${JSON.stringify(arrival)}`);
 }
 
+async function checkConsole(page, width) {
+  async function checkContrast() {
+    const pairs = await page.evaluate(() => {
+      const luminance = rgb => {
+        const [r, g, b] = rgb.match(/\d+/g).map(channel => {
+          const number = Number(channel) / 255;
+          return number <= 0.04045 ? number / 12.92 : ((number + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      return ['#run', '.main-nav a.active', '#add-target', '#target-count', '#preset-host', '#samples-help'].map(selector => {
+        const el = document.querySelector(selector);
+        let parent = el;
+        while (getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement;
+        const fg = luminance(getComputedStyle(el).color);
+        const bg = luminance(getComputedStyle(parent).backgroundColor);
+        return [selector, (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)];
+      });
+    });
+    for (const [name, ratio] of pairs) assert.ok(ratio >= 4.5, `${name} contrast ${ratio}`);
+  }
+  const colors = () => page.evaluate(() => ['body', '#check-form', '#run'].map(selector =>
+    getComputedStyle(document.querySelector(selector)).backgroundColor));
+  const day = ['rgb(243, 246, 250)', 'rgb(255, 255, 255)', 'rgb(0, 111, 102)'];
+  assert.deepEqual(await colors(), day, 'the default workspace should match the light console palette');
+  await checkContrast();
+  const nav = page.locator('.main-nav');
+  const toggle = page.locator('#sidebar-toggle');
+  const theme = page.locator('#theme-toggle');
+  const preset = page.locator('#preset-host');
+  await preset.fill('draft.example');
+  if (width === 1440) {
+    const before = await page.locator('#check-form').boundingBox();
+    const sidebar = await nav.boundingBox();
+    assert.ok(sidebar.x + sidebar.width < (await preset.boundingBox()).x);
+    await toggle.press('Enter');
+    assert.ok((await nav.boundingBox()).width < sidebar.width);
+    assert.ok((await page.locator('#check-form').boundingBox()).width > before.width);
+    assert.equal(await nav.getByRole('link', { name: '통합 진단' }).count(), 1);
+    await toggle.press('Space');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  } else {
+    assert.equal(await toggle.isVisible(), false);
+  }
+  await theme.press('Space');
+  assert.equal(await preset.inputValue(), 'draft.example');
+  assert.equal(await theme.getAttribute('aria-pressed'), 'true');
+  const night = await colors();
+  assert.deepEqual(night, ['rgb(10, 16, 28)', 'rgb(18, 28, 44)', 'rgb(119, 216, 179)']);
+  await checkContrast();
+  await page.reload();
+  await page.locator('#theme-toggle[aria-pressed="true"]').waitFor();
+  assert.deepEqual(await colors(), night);
+  await theme.click();
+  assert.deepEqual(await colors(), day);
+}
+
 async function checkSetupLayout(page, width, lang) {
   const original = page.viewportSize();
   const host = page.locator('#preset-host');
-  for (const size of width === 375 ? [320, 375, 390, 480] : [621, 701, 768, 900, 1050, 1366]) {
+  for (const size of width === 375 ? [320, 375, 390, 480] : [621, 701, 768, 900, 1050, 1051, 1199, 1200, 1366]) {
     await page.setViewportSize({ width: size, height: size === 375 ? 812 : 768 });
     // Let Chromium apply the new media queries before measuring native fields.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -54,7 +111,8 @@ async function checkSetupLayout(page, width, lang) {
         height: innerHeight,
         presetEnd: document.querySelector('#symptom-presets').getBoundingClientRect().right,
         checkStart: document.querySelector('#check-form').getBoundingClientRect().left,
-        navFits: nav.scrollWidth <= nav.clientWidth && [...nav.children].every(link => link.offsetHeight >= 44),
+        navFits: document.documentElement.scrollWidth <= innerWidth && nav.scrollWidth <= nav.clientWidth
+          && [...nav.querySelectorAll('a')].every(link => link.offsetHeight >= 44 && link.scrollWidth <= link.clientWidth),
         repeatFits: fits(document.querySelector('#samples'), '10', 18) && fits(document.querySelector('#timeout'), '30000', 18)
           && document.querySelector('#check-form').scrollWidth <= document.querySelector('#check-form').clientWidth,
         runBottom: document.querySelector('#run').getBoundingClientRect().bottom,
@@ -98,7 +156,8 @@ async function checkSetupLayout(page, width, lang) {
         const css = getComputedStyle(grid);
         const available = grid.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
         const fields = [...grid.querySelectorAll('#api-base-url, #bearer-token, #credential-status')];
-        return fields.every(field => field.offsetWidth >= available - 1) && grid.scrollWidth <= grid.clientWidth;
+        return fields.every(field => field.offsetWidth >= available - 1) && grid.scrollWidth <= grid.clientWidth
+          && document.querySelector('.lead').getBoundingClientRect().bottom <= grid.parentElement.getBoundingClientRect().top;
       });
       assert.ok(settings, `open settings must use the full mobile column at ${size}/${lang}`);
     }
@@ -180,6 +239,7 @@ async function startAPI(mode = 'trusted-local') {
       await page.keyboard.press('Tab');
       assert.ok(await page.locator('#preset-host').evaluate(input => input === document.activeElement && parseFloat(getComputedStyle(input).outlineWidth) >= 2),
         'keyboard focus on the first editable field needs a visible outline');
+      await checkConsole(page, width);
       await checkSetupLayout(page, width, 'ko');
       while (await page.locator('#targets .target-row').count() > 1) await page.locator('#targets .target-row').last().locator('button').click();
       const row = page.locator('#targets .target-row').first();

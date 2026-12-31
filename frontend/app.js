@@ -42,12 +42,43 @@ function localizeDiagnostics(doc, lang) {
   doc.querySelector('#topology-error').lang = lang;
   const nav = doc.querySelector('.main-nav');
   nav.setAttribute('aria-label', lexLabel('nav.title', lang));
-  for (const link of nav.querySelectorAll('[data-view-link]')) link.textContent = lexLabel(`nav.${link.dataset.viewLink}`, lang);
+  for (const link of nav.querySelectorAll('[data-view-link]')) {
+    link.title = lexLabel(`nav.${link.dataset.viewLink}`, lang);
+    link.setAttribute('aria-label', link.title);
+    link.replaceChildren(link.querySelector('svg'), link.title);
+  }
   for (const element of doc.querySelectorAll('[data-ui]')) {
     // Replace only the caption, never a nested form control or its current value.
     const caption = [...element.childNodes].find(node => node.nodeType === 3 && node.data.trim());
     if (caption) caption.data = lexLabel(`ui.${element.dataset.ui}`, lang);
   }
+}
+
+function bindConsole(doc, win, listen, lang) {
+  const rail = doc.querySelector('#sidebar-toggle');
+  const theme = doc.querySelector('#theme-toggle');
+  const key = 'checknetwork.theme.v1';
+  function showSidebar(expanded) {
+    rail.setAttribute('aria-expanded', String(expanded));
+    rail.title = lexLabel(expanded ? 'nav.collapse' : 'nav.expand', lang);
+    rail.setAttribute('aria-label', rail.title);
+    rail.textContent = rail.title;
+  }
+  function showTheme(dark) {
+    doc.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    theme.setAttribute('aria-pressed', String(dark));
+  }
+  theme.title = lexLabel('ui.dark_mode', lang);
+  theme.setAttribute('aria-label', theme.title);
+  let dark = false;
+  try { dark = win.localStorage.getItem(key) === 'dark'; } catch { /* Storage is optional. */ }
+  showTheme(dark);
+  showSidebar(true);
+  listen(rail, 'click', () => showSidebar(rail.getAttribute('aria-expanded') !== 'true'));
+  listen(theme, 'click', () => {
+    showTheme(doc.documentElement.dataset.theme !== 'dark');
+    try { win.localStorage.setItem(key, doc.documentElement.dataset.theme); } catch { /* Keep the current page usable. */ }
+  });
 }
 
 const CANCELLATION_MESSAGE = '요청이 취소되었습니다. 완료된 진단 결과가 아니며, 필요하면 다시 실행해 주세요.';
@@ -1857,6 +1888,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       if (heading) { heading.tabIndex = -1; heading.focus(); }
     }
   };
+  bindConsole(doc, win, listen, lang);
   doc.querySelectorAll('[data-view-link]').forEach(link => listen(link, 'click', event => {
     event.preventDefault(); const target = link.dataset.viewLink; switchView(target, { focus: true }); win.location.hash = `#${target}`;
   }));
