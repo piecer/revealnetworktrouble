@@ -2,7 +2,7 @@
 
 ## 현재 진행 기준과 실행 순서
 
-기준은 PR #52가 병합된 `main`의 `c629e0e`다. [해당 CI](https://github.com/piecer/revealnetworktrouble/actions/runs/52307188801)에서 Full(양 Android 빌드 포함)과 Browser가 통과했다. 이는 현재 소스의 실기기 수용·공식 발행 증거가 아니다. 현재 지원 범위는 5절과 [사용 안내](README.md), 검증 단계는 [CI](docs/CI.md)와 [수용 기록](docs/PLAN.md)을 참고한다. 날짜가 붙은 과거 기록과 1~4절·6~9절·부록은 당시 판단이며 현재 상태로 읽지 않는다.
+첫 공개 릴리스 [v0.1.0](https://github.com/piecer/revealnetworktrouble/releases/tag/v0.1.0)의 기준 커밋은 `e4f7dda`다. [main CI](https://github.com/piecer/revealnetworktrouble/actions/runs/52953751352)와 [태그 CI](https://github.com/piecer/revealnetworktrouble/actions/runs/52987626281)가 통과했다. 발행 범위는 [변경 기록](CHANGELOG.md), 현재 지원 범위는 5절과 [사용 안내](README.md), 검증 단계는 [CI](docs/CI.md)와 [수용 기록](docs/PLAN.md)을 참고한다. 날짜가 붙은 과거 기록과 1~4절·6~9절·부록은 당시 판단이며 현재 상태로 읽지 않는다.
 
 | 순서 | 작업 | 확인할 동작 |
 |---|---|---|
@@ -16,7 +16,7 @@
 | 8 | M-3/M-4 구조 | 기존 보고서 바이트 보존, 화면 책임 분리와 테스트 자동 발견 |
 | 9 | Android·릴리스 준비 | 호스트 빌드와 기기 실행, 후보 검증과 공식 발행을 각각 구분 |
 
-제품명·모듈 경로 변경, 서명, 태그·공식 릴리스·이미지 게시와 운영 배포는 별도 결정 전까지 보류한다. Phase 4의 중앙 수집·다중 키·ICMP/MTU도 이번 순서에 포함하지 않는다.
+제품명·모듈 경로 변경, 서명, Android 배포, GHCR 이미지 게시와 운영 배포는 별도 결정 전까지 보류한다. Phase 4의 중앙 수집·다중 키·ICMP/MTU도 이번 순서에 포함하지 않는다.
 
 ## 과거 우선순위 실행 — 2026-11-29
 
@@ -270,11 +270,15 @@
   - [x] 선택적 내장 모드·동일 출처 API·단일 listener 추가, 기존 분리 기본값 유지
   - [x] Go/Web 회귀·실제 Docker build/offline archive·추출 바이너리 브라우저 검증
   - [x] 포트 단일화: Compose 기본값을 service 하나로 전환(UI+API 같은 origin), 기존 2구성은 `standalone-web` profile로 유지, 노출/빌드 계약 테스트와 문서 동기화
-  - [ ] exact-SHA 이중 이미지 릴리스 검증 후 기본값 전환(선택적 추가와 구분)
+  - [x] `v0.1.0` 태그 CI에서 동일 커밋의 API·Web 이미지 재현성 검증
+  - [ ] 독립 실행 바이너리의 내장 UI 기본값 전환(현재 `off`)
 - [x] U-2: Web 진단은 첫 화면에 원인 후보를 최대 세 개까지 표시한다. 나머지 후보와 근거는 페이지·펼치기로 열고, 안내와 사람용 저장본에 선택 언어(한국어·영어)를 적용한다. 원본 JSON은 별도다.
 - [x] U-3: 웹사이트 / 메일 / SSH / 느림 프리셋과 단일 호스트 입력. 적용만으로 요청을 보내지 않음. 증상별 전용 판정과는 구분
 - [x] S-1: 내장 UI와 함께 보안 헤더(CSP, nosniff, frame, referrer) 적용 — 정적 응답 경계·실제 Chromium 정책 검증. standalone nginx 정책은 기존대로 유지
-- [ ] R-2: `v0.1.0` 발행 — 바이너리 4종 + 체크섬 + GHCR 이미지. README 첫 화면을 "다운로드 → 실행 → 브라우저" 3단계로
+- [ ] R-2: 바이너리와 컨테이너 이미지 배포
+  - [x] `v0.1.0` 태그와 GitHub Release 발행, 플랫폼별 패키지와 `SHA256SUMS` 공개 다운로드 검증
+  - [x] 한국어·영어 README 첫 화면에 다운로드 → 실행 → 브라우저 안내 추가
+  - [ ] GHCR 이미지 게시 및 게시된 이미지 검증
 
 **완료 기준:** 사전 빌드 바이너리를 내려받아 실행 후 `http://localhost:<포트>` 하나로 프리셋 진단 가능. 결과 화면의 한국어 비율 100%(원시 JSON 제외). 기존 Go·Web 테스트 및 골든 픽스처 통과.
 
