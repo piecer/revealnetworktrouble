@@ -1,8 +1,21 @@
 # Changelog
 
-이 파일은 구현 변경과 릴리스 발행을 구분한다. `VERSION=0.1.0`은 source version이며 아직 공개 배포 일자나 태그 발행을 기록하지 않는다.
+`VERSION`은 소스 버전이다. 아래 발행일은 GitHub Release의 UTC 시각을 기준으로 한다.
 
 ## [Unreleased]
+
+## [0.1.0](https://github.com/piecer/revealnetworktrouble/releases/tag/v0.1.0) — 2026-12-31
+
+첫 공개 릴리스다. 태그 `v0.1.0`은 [커밋 `e4f7dda`](https://github.com/piecer/revealnetworktrouble/commit/e4f7ddae731b5a2d01560da514f9c26b9aae8dee)를 가리킨다. [태그 CI](https://github.com/piecer/revealnetworktrouble/actions/runs/52987626281)가 통과한 뒤 한국 시간 2027-01-01 00:27에 발행했다.
+
+- **배포:** Linux amd64·arm64, macOS arm64, Windows amd64용 실행 파일과 내장 웹 화면을 패키지로 제공한다. [SHA256SUMS](https://github.com/piecer/revealnetworktrouble/releases/download/v0.1.0/SHA256SUMS)는 압축 파일용이며, 각 패키지에는 `START-HERE.txt`와 `CONTENTS.sha256`이 있다.
+- **진단:** DNS 레코드와 IPv4·IPv6 연결 비교, HTTP 단계별 지연, TLS 인증서와 SSH·메일 초기 응답 확인, 한국어·영어 요약 및 저장한 JSON 보고서 비교를 지원한다.
+- **화면:** 2D·3D 경로 그래프와 지도, IP 라벨, 접이식 메뉴와 다크 모드를 제공한다. IPAtlas 연동은 선택 사항이다.
+- **검증 범위:** Linux amd64는 직접, arm64는 QEMU에서 실행했다. macOS와 Windows는 빌드와 파일 형식만 확인했다. 발행자 서명·공증, Android APK 및 GHCR 이미지는 이번 배포에 포함하지 않았다.
+
+## 첫 릴리스 전 구현 기록
+
+아래 항목의 버전과 보류 사항은 각 변경 당시의 기록이다.
 
 ### 첫 사용 경험 — 선택적 내장 UI
 

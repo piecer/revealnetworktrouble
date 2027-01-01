@@ -4,11 +4,19 @@
 
 A Go diagnostic API with a static Web workspace and an Android client. It checks DNS, TCP, HTTP(S), traceroute and server-first SSH/mail greetings, then presents observations, evidence and safe next steps.
 
+## Run a prebuilt package · v0.1.0
+
+1. Download the archive for your computer and `SHA256SUMS` from the [GitHub release](https://github.com/piecer/revealnetworktrouble/releases/tag/v0.1.0). Verify the archive's SHA-256, then extract it into a new folder.
+2. In that folder, run the command for your OS in `START-HERE.txt`. The executable defaults to API only. The command sets `CHECKNETWORK_WEB_UI=on` to enable the Web UI.
+3. Open `http://127.0.0.1:8080/?lang=en` in your browser. Press `Ctrl+C` in the terminal to stop.
+
+No Go or Docker installation is required. This local mode has no login. Use it only on a trusted personal computer and do not expose it to the network. Check the release notes for platform testing and signing status.
+
 ## Measurement location
 
 Web and Android remote-mode checks run on the API server. Android defaults to on-device DNS, TCP, HTTP(S), server-first greeting probes and UDP traceroute without API configuration. Its native 2D graph presents observed paths, unknown spans and explicitly incomplete diagnostic prefixes. Local probing follows the device's default network, including applicable VPN routing; it does not isolate a physical Wi-Fi/mobile-carrier path. Local Geo enrichment, automatic analysis and a native 3D graph are not provided. A remote API does not directly measure the user's device path. Analysis confidence describes the strength of evidence, not the probability of a root cause. An unanswered traceroute hop is not sufficient evidence of a broken link; Geo/ASN context does not establish device location or ownership. See the [Android guide](android/README.md) for resource bounds and the separate physical-device acceptance status.
 
-The source VERSION is `0.1.0`; this is not a claim that a release/tag has been published. Hosted CI enforcement, exact-SHA release verification and physical-platform acceptance remain separate gates. The project is licensed under [Apache-2.0](LICENSE); publishing a release still requires separate approval.
+The source VERSION is `0.1.0`. [Verification of the v0.1.0 tag](https://github.com/piecer/revealnetworktrouble/actions/runs/52987626281) is separate from regular CI and physical-device testing. The project is licensed under [Apache-2.0](LICENSE).
 
 ## Optional single-process Web + API
 

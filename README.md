@@ -4,6 +4,14 @@ CheckNetwork는 네트워크 연결 문제를 확인하고, 관측 결과를 바
 
 웹과 Android의 원격 API 모드는 **API 서버가 실행되는 네트워크**에서 검사합니다. Android 앱의 기본 **이 기기** 모드는 API 설정 없이 휴대전화에서 직접 검사합니다. 원격 관측과 기기 관측을 구분해야 합니다.
 
+## 설치 없이 시작하기 · v0.1.0
+
+1. [GitHub Release](https://github.com/piecer/revealnetworktrouble/releases/tag/v0.1.0)에서 내 PC에 맞는 패키지와 `SHA256SUMS`를 받으세요. 압축 파일의 SHA-256을 확인한 뒤 새 폴더에 압축을 풉니다.
+2. 압축을 푼 폴더에서 `START-HERE.txt`의 운영체제별 명령을 실행하세요. 기본 실행은 API 전용이며, 안내 명령은 `CHECKNETWORK_WEB_UI=on`으로 웹 화면을 켭니다.
+3. 브라우저에서 `http://127.0.0.1:8080/`을 여세요. 종료하려면 터미널에서 `Ctrl+C`를 누르세요.
+
+Go나 Docker는 필요하지 않습니다. 이 실행 방법은 로그인 없는 개인 PC용입니다. 외부에 노출하지 마세요. [플랫폼별 검증 범위와 서명 여부](CHANGELOG.md)를 확인하세요.
+
 ## 무엇을 할 수 있나요?
 
 | 화면·기능 | 확인할 수 있는 내용 |
@@ -19,7 +27,7 @@ CheckNetwork는 네트워크 연결 문제를 확인하고, 관측 결과를 바
 
 웹은 정적 HTML/CSS/JavaScript, API는 Go로 구성되어 있습니다. Android 앱은 기본적으로 DNS·TCP·HTTP(S)·서비스 인사말과 UDP traceroute를 기기에서 직접 검사합니다. 경로는 네이티브 2D 그래프로 표시하며, 선택적인 원격 모드에서는 같은 API의 결과와 IP 상세 정보를 사용합니다. Android 로컬 Geo·자동 원인 분석과 3D 경로 화면은 제공하지 않습니다. 실제 Android 기기 검증 상태와 UDP 경로 측정 한계는 [Android 안내](android/README.md)를 참고하세요.
 
-## 빠른 시작
+## 소스에서 실행하기
 
 아래 실행 방법 중 하나를 선택하세요. 명령은 저장소 루트에서 실행합니다.
 
@@ -233,7 +241,7 @@ DNS·TCP·HTTP(S)·traceroute·SSH/메일 계열 상태를 검사하고 관측 �
 
 중요: 웹과 Android 원격 모드의 검사는 API 서버 측 관측이며 사용자 기기의 Wi-Fi·통신사 경로를 직접 측정한 결과가 아니다. Android 기본 로컬 모드는 기기의 기본 네트워크에서 UDP 경로를 포함해 직접 probing한다. VPN이 있으면 그 라우팅을 따르며 물리적인 Wi-Fi·통신사 경로만을 분리해 측정한다고 주장하지 않는다. 로컬 Geo·자동 분석은 제공하지 않는다. `confidence`는 장애 원인 확률이 아니라 수집한 근거의 수준이다.
 
-소스 버전은 `VERSION`의 `0.1.0`이다. 이 값만으로 공개 릴리스/태그 발행이나 지원 플랫폼 검증 완료를 뜻하지 않는다. CI 배지도 원격 workflow 반영·실행 후의 상태를 표시하며 로컬 통과 결과를 대신하지 않는다. 프로젝트 라이선스는 [Apache-2.0](LICENSE)이며 공개 배포 승인은 별도다.
+소스 버전은 `VERSION`의 `0.1.0`이다. [v0.1.0 태그 검증](https://github.com/piecer/revealnetworktrouble/actions/runs/52987626281)은 일반 CI 및 개별 기기에서의 실행 검증과 구분한다. 프로젝트 라이선스는 [Apache-2.0](LICENSE)이다.
 
 ## 빠른 시작: Docker Compose
 
