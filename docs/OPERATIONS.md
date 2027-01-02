@@ -1,5 +1,7 @@
 # 운영 및 멀티플랫폼 실행
 
+팀 단위 사용은 [계정 기반 서비스 운영 안내](../service/README.md)를 따른다. 이 문서의 환경 변수와 Compose는 기존 `checknetwork-api`용이며 서비스 로그인이나 계정 저장소를 활성화하지 않는다.
+
 ## 환경 변수
 
 - `CHECKNETWORK_ADDR`: API listen 주소, 기본값 `127.0.0.1:8080`

@@ -22,7 +22,41 @@ type asset struct {
 // WithUI handles only exact public asset paths. Every other request keeps the
 // existing API authentication, error, telemetry and operational-probe boundary.
 func WithUI(next http.Handler) http.Handler {
+	return withUI(next, false)
+}
+
+// WithHostedUI selects the session-aware entry point. Its caller must gate
+// access to every asset; this helper does not authenticate requests.
+func WithHostedUI(next http.Handler) http.Handler {
+	return withUI(next, true)
+}
+
+// Keep status and recovery usable before either hosted module loads. Only
+// fixed translations, never request data, are inserted into the HTML.
+func hostedHTML(body, lang, loading, reload, hint string) []byte {
+	for before, after := range map[string]string{
+		`<html lang="ko">`: `<html lang="` + lang + `" data-hosted>`,
+		`<body>`: `<body>
+  <div id="console-startup">
+    <span role="status">` + loading + `</span>
+    <span id="console-reload" data-label="` + reload + `">` + hint + `</span>
+  </div>
+  <script async src="/reload.js"></script>
+  <div id="console-workspace" hidden inert>`,
+		`id="connection-settings"`:                     `id="connection-settings" hidden`,
+		`<script type="module" src="app.js"></script>`: `</div><link rel="stylesheet" href="/console.css"><script type="module" src="/console.js"></script>`,
+	} {
+		if strings.Count(body, before) != 1 {
+			panic("hosted workspace entry point is missing or ambiguous")
+		}
+		body = strings.Replace(body, before, after, 1)
+	}
+	return []byte(body)
+}
+
+func withUI(next http.Handler, hosted bool) http.Handler {
 	public := make(map[string]asset)
+	var englishHTML []byte
 	entries, err := assets.ReadDir(".")
 	if err != nil {
 		panic(err)
@@ -42,6 +76,10 @@ func WithUI(next http.Handler) http.Handler {
 				panic("embedded UI requires exactly one API address input")
 			}
 			body = []byte(strings.Replace(string(body), standalone, sameOrigin, 1))
+			if hosted {
+				englishHTML = hostedHTML(string(body), "en", "Loading approved checks…", "Reload", "Use your browser’s Reload button to try again.")
+				body = hostedHTML(string(body), "ko", "승인된 검사 목록을 불러오는 중…", "새로고침", "다시 시도하려면 브라우저의 새로고침 버튼을 누르세요.")
+			}
 		case ".css":
 			contentType = "text/css; charset=utf-8"
 		}
@@ -65,6 +103,9 @@ func WithUI(next http.Handler) http.Handler {
 			writer.Header().Set("Allow", "GET, HEAD")
 			writer.WriteHeader(http.StatusMethodNotAllowed)
 			return
+		}
+		if hosted && request.URL.RawQuery == "lang=en" && (request.URL.Path == "/" || request.URL.Path == "/index.html") {
+			value.body = englishHTML
 		}
 		writer.Header().Set("Content-Type", value.contentType)
 		writer.Header().Set("Content-Length", strconv.Itoa(len(value.body)))

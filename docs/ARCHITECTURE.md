@@ -4,6 +4,8 @@
 
 ## 1. 시스템 구성
 
+선택형 [팀 서비스](../service/README.md)는 별도 Linux 모듈이다. `service/main.go`에서 인증용 HTTPS와 선택형 로컬 HTTP 리스너를 분리한다. HTTPS는 세션 또는 자동화 전용 Bearer, 로컬은 직접 loopback 연결 여부를 검사한다. 두 리스너 모두 `service/policy.go`의 승인·한도·감사를 거쳐 동일 프로세스의 `public` API를 호출한다. 개인용 실행 파일, Android, IPAtlas의 기존 호출 경로에는 계정 DB나 서비스 프로세스가 필요하지 않다.
+
 | 구성 | 실제 위치 | 책임 |
 |---|---|---|
 | 프로세스 진입점 | `cmd/checknetwork-api` | 환경 검증, traceroute capability probe, listener admission, readiness/drain/shutdown |

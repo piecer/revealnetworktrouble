@@ -4,6 +4,8 @@
 
 A Go diagnostic API with a static Web workspace and an Android client. It checks DNS, TCP, HTTP(S), traceroute and server-first SSH/mail greetings, then presents observations, evidence and safe next steps.
 
+For teams, see the [single-organization hosted pilot](service/README.md) (Korean). This separate Linux build supports a local-only console without sign-in, authenticated HTTPS for remote users and an optional API-only Bearer token. All share the same target restrictions. It is not part of v0.1.0. Never expose the personal instance or forward the local port.
+
 ## Run a prebuilt package · v0.1.0
 
 1. Download the archive for your computer and `SHA256SUMS` from the [GitHub release](https://github.com/piecer/revealnetworktrouble/releases/tag/v0.1.0). Verify the archive's SHA-256, then extract it into a new folder.

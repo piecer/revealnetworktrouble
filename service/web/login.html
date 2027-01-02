@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인 · CheckNetwork</title><link rel="stylesheet" href="/access.css">
+</head>
+<body class="login">
+<main class="sign-in">
+  <div class="brand"><span class="pulse" aria-hidden="true">⌁</span> CheckNetwork</div>
+  <section class="card">
+    <p class="tag">NETWORK CONSOLE</p><h1>로그인</h1>
+    <p>관리자가 발급한 계정으로 접속하세요.</p>
+    <form id="login" method="post" autocomplete="on">
+      <label>계정 ID<input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required></label>
+      <label>비밀번호<input id="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+      <button type="submit" disabled>로그인</button>
+    </form>
+    <p id="message" role="alert"></p>
+    <noscript>로그인하려면 JavaScript를 켜세요.</noscript>
+    <small>계정 발급과 비밀번호 초기화는 관리자에게 문의하세요.</small>
+  </section>
+  <p class="hint">진단은 이 브라우저가 아닌 서버에서 실행됩니다.</p>
+</main>
+<script src="/login.js" type="module"></script>
+</body></html>

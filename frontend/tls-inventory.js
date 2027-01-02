@@ -7,7 +7,7 @@ const TLS_VIEW_OWNERS = new WeakMap();
 
 // The inventory lives on this Web origin; observations belong to the current
 // API configuration and are never written to storage or refreshed implicitly.
-export function createTLSInventory({ doc, win, lang, connection, fetchImpl, setTimer, clearTimer }) {
+export function createTLSInventory({ doc, win, lang, connection, fetchImpl, setTimer, clearTimer, workspaceStorage }) {
   const root = doc.querySelector('#tls-expiry-view');
   const get = selector => root.querySelector(selector);
   const text = key => lexLabel(`tls.${key}`, lang);
@@ -85,7 +85,7 @@ export function createTLSInventory({ doc, win, lang, connection, fetchImpl, setT
   // current list at those boundaries too; never run a stale selection implicitly.
   function listUnchanged(initial = false) {
     try {
-      const raw = win.localStorage.getItem(TLS_SITE_KEY);
+      const raw = (workspaceStorage ?? win.localStorage).getItem(TLS_SITE_KEY);
       if (raw === snapshot) return true;
       sites = savedTLSSites(raw);
       snapshot = raw;
@@ -105,8 +105,9 @@ export function createTLSInventory({ doc, win, lang, connection, fetchImpl, setT
     if (!listUnchanged()) return false;
     try {
       const encoded = JSON.stringify(next);
-      win.localStorage.setItem(TLS_SITE_KEY, encoded);
-      if (win.localStorage.getItem(TLS_SITE_KEY) !== encoded) throw new Error('storage');
+      const storage = workspaceStorage ?? win.localStorage;
+      storage.setItem(TLS_SITE_KEY, encoded);
+      if (storage.getItem(TLS_SITE_KEY) !== encoded) throw new Error('storage');
       snapshot = encoded; sites = next; return true;
     } catch { message(text('storage'), true); return false; }
   }
@@ -160,7 +161,7 @@ export function createTLSInventory({ doc, win, lang, connection, fetchImpl, setT
     try {
       while (done < addresses.length) {
         message(`${text('busy')} · ${done} / ${addresses.length}`); render();
-        const batch = addresses.slice(done, done + TLS_BATCH_SIZE);
+        const batch = addresses.slice(done, done + (workspaceStorage ? 5 : TLS_BATCH_SIZE));
         const headers = { 'Content-Type': 'application/json' };
         if (owner.token) headers.Authorization = `Bearer ${owner.token}`;
         job.timer = setTimer(() => {
@@ -210,7 +211,8 @@ export function createTLSInventory({ doc, win, lang, connection, fetchImpl, setT
     mounted = new win.AbortController();
     const listen = (selector, type, handler) => get(selector).addEventListener(type, handler, { signal: mounted.signal });
     listUnchanged(true);
-    win.addEventListener('storage', event => {
+    if (workspaceStorage) get('#tls-help').textContent = lang === 'ko' ? '승인된 사이트를 한 줄에 하나씩 입력하세요. 목록은 이 페이지에서만 유지되며 요청당 최대 5개를 확인합니다.' : 'One approved site per line. Kept in this page only; up to 5 sites per request.';
+    else win.addEventListener('storage', event => {
       if (event.key === null || event.key === TLS_SITE_KEY) listUnchanged();
     }, { signal: mounted.signal });
     get('#tls-sites').value = draft;

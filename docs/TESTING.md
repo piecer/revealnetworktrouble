@@ -2,6 +2,8 @@
 
 ## 로컬 검증
 
+별도 [팀 서비스](../service/README.md)는 중첩 Go 모듈이다. 아래 `make test`만으로는 해당 모듈이 검사되지 않는다. Linux에서 `make service-test`와 `make service-browser`를 추가 실행한다. 서비스용 테스트는 임시 인증서와 별도 계정 DB를 사용해 동일 프로세스의 무로그인 로컬 HTTP, 로그인 HTTPS, 인증서 검증을 켠 API Bearer 호출을 검사한다. 운영 인증서나 외부 배포를 검증하지 않는다.
+
 ```bash
 npm --prefix frontend ci
 make test                 # Go/Web + CI 정책; Docker·외부망·Android 불필요(의존성 사전 설치)
