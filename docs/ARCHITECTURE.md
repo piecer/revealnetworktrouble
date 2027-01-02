@@ -13,6 +13,7 @@
 | 진단 엔진 | `backend/diagnostic` | Checker 실행·deadline·결과·deterministic Analyze·compact topology |
 | Web | `frontend` | 정적 ESM 앱, strict response parser, request ownership, Canvas·semantic inspector; 선택적 `go:embed` HTTP adapter |
 | Android | `android/app` | Java Activity, core schema, network transport, state/session, private-cache 공유 |
+| IPAtlas 관측 파일 변환 | `cmd/ipatlas-events` | Linux 전용 오프라인 TSV 대조와 JSONL 출력. TCP 지점 감시·HTTP API·원장 쓰기와 분리 |
 | 운영·검증 | `scripts`, `Makefile`, `.github` | 로컬/hosted 공통 gate, archive 검증, 실패 신호·증거 보존 |
 
 별도 `ReportService` 타입이나 `internal/api` 패키지는 없다. 현재 HTTP `api.Server`가 `diagnostic.Runner`를 직접 호출한다. `ServiceChecker`는 SSH/메일 계열 server-first greeting 검사이며 report orchestration 서비스가 아니다. `IPContextService`는 선택한 IP의 on-demand 부가 정보를 다루는 별도 경계다.

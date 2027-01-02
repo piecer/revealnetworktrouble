@@ -31,6 +31,10 @@ Open `http://127.0.0.1:8080`. No Python Web server or manual API URL is needed: 
 
 `CHECKNETWORK_ADDR` changes the shared listener. Traceroute still requires a supported external executable; if unavailable, the UI and other checks remain usable but `/readyz` stays 503. The binary default is `CHECKNETWORK_WEB_UI=off`; the default Compose stack turns it on for single-port serving, and published release provenance is validated separately. Use the standalone Web profile below when a separate API origin is required.
 
+## IPAtlas observations
+
+The optional [Linux event converter](docs/IPATLAS-PROBES.md#로컬-관측-파일-변환) checks previously exported ARP or DHCP lease records against an operator-approved list of private IPv4 addresses. It produces a local IPAtlas JSONL file for review, without contacting devices or changing allocations. Missing records do not mean an address is unused. This tool is separate from TCP site monitoring and is not bundled in v0.1.0.
+
 ## Docker Compose quick start
 
 Requires Docker daemon, Compose and access to the pinned image sources. Default host ports are loopback-only.
