@@ -75,6 +75,39 @@ func TestBearerScope(t *testing.T) {
 	}
 }
 
+func TestBearerAndroidJSON(t *testing.T) {
+	s, dir, _ := fixture(t)
+	token := automation(t, s, dir)
+	s.catalog = []target{{Kind: "dns", Address: "8.8.8.8"}, {Kind: "ip-context", Address: "8.8.8.8"}}
+	hits := 0
+	s.api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if !one(r, "Content-Type", "application/json") {
+			t.Error("unexpected internal content type")
+		}
+		w.Write([]byte(`{"ok":true}`))
+	})
+	const androidJSON = "application/json; charset=utf-8"
+	const approved = `{"targets":[{"kind":"dns","address":"8.8.8.8"}],"timeout_ms":3000}`
+	setAndroidJSON := func(r *http.Request) { r.Header.Set("Content-Type", androidJSON) }
+	for _, test := range []struct{ path, body string }{
+		{reports + "?geo_details=1", approved},
+		{"/api/v1/ip-context", `{"address":"8.8.8.8"}`},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			status(t, machine(s, token, test.path, test.body, setAndroidJSON), 200)
+		})
+	}
+	status(t, machine(s, token, reports, example, setAndroidJSON), 403) // Unapproved target.
+	for _, media := range []string{"text/plain", "application/json; charset=utf-16", androidJSON + "; extra=1"} {
+		status(t, machine(s, token, reports, approved, func(r *http.Request) { r.Header.Set("Content-Type", media) }), 403)
+	}
+	status(t, machine(s, token, reports, approved, func(r *http.Request) { r.Header.Add("Content-Type", androidJSON) }), 403)
+	if hits != 2 {
+		t.Fatalf("dispatched %d requests, want 2", hits)
+	}
+}
+
 func TestBearerApprovalQuotaAndAudit(t *testing.T) {
 	s, dir, p := fixture(t)
 	a := login(t, s, "owner", p)

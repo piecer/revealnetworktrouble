@@ -46,14 +46,18 @@ def check_automation(addr, cert, token):
     context = ssl.create_default_context(cafile=str(cert))
     conn = http.client.HTTPSConnection(addr, context=context, timeout=5)
     try:
-        for path, credential, expected in [('/api/v1/health', None, 401),
-                                           ('/api/v1/health', secrets.token_hex(32), 401),
-                                           ('/auth/users', token, 403),
-                                           ('/api/v1/health', token, 200),
-                                           ('/api/v1/reports', token, 200)]:
+        for path, credential, expected, media in [
+            ('/api/v1/health', None, 401, None),
+            ('/api/v1/health', secrets.token_hex(32), 401, None),
+            ('/auth/users', token, 403, None),
+            ('/api/v1/health', token, 200, None),
+            ('/api/v1/checks', token, 200, None),
+            ('/api/v1/reports', token, 200, 'application/json'),
+            ('/api/v1/reports?geo_details=1', token, 200, 'application/json; charset=utf-8'),
+        ]:
             headers = {'Authorization': 'Bearer ' + credential} if credential else {}
-            if path.endswith('/reports'):
-                headers['Content-Type'] = 'application/json'
+            if media:
+                headers['Content-Type'] = media
                 body = json.dumps({'targets': [{'kind': 'dns', 'address': '8.8.8.8'}]})
                 conn.request('POST', path, body, headers)
             else:
@@ -62,7 +66,7 @@ def check_automation(addr, cert, token):
             data = response.read()
             if response.status != expected or response.getheader('Set-Cookie') or token.encode() in data:
                 raise RuntimeError(f'wrong machine response on {path}: {response.status}')
-            if path.endswith('/reports') and json.loads(data)['results'][0]['address'] != '8.8.8.8':
+            if media and json.loads(data)['results'][0]['address'] != '8.8.8.8':
                 raise RuntimeError('missing machine result')
     finally:
         conn.close()
