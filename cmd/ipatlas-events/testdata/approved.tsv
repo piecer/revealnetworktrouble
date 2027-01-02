@@ -1,0 +1,3 @@
+scope_id	vrf	source	evidence_type	ip
+branch-1	blue	switch-1	ARP	10.4.0.8
+branch-1	blue	switch-1	ARP	10.4.0.9

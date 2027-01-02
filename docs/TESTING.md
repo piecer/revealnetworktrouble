@@ -20,6 +20,7 @@ make android-lint
 make android-assemble       # debug + minified release
 # Go/Web/Android 로컬 gate: make ci; 별도 필수 Chromium gate: make ci-browser (아래 준비 절차)
 go test ./cmd/checknetwork-api -run 'Test.*(ConnectionAdmission|Ready|Release|Operations|Identity)'
+go test -count=1 ./cmd/ipatlas-events # Linux: 오프라인 ARP·LEASE 반입 파일 대조 및 저장 경계
 go test ./backend/api ./backend/diagnostic -run 'Test.*(Body|Deadline|HTTP|Telemetry|LatencyDelta)'
 go test ./... -run 'TestDocumentationContract|Test.*(ExpectedStatus|Greeting|TLS|Trace.*Independent|APIError|PresentationContract|Compact.*Geo|Shutdown)'
 git diff --check
