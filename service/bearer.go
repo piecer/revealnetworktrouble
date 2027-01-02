@@ -50,7 +50,12 @@ func machineRequest(r *http.Request) bool {
 			return false
 		}
 	}
-	return r.Method == "GET" && r.ContentLength == 0 || r.Method == "POST" && one(r, "Content-Type", "application/json")
+	if r.Method == http.MethodGet {
+		return r.ContentLength == 0
+	}
+	// Android's report and IP context transports explicitly declare UTF-8.
+	return r.Method == http.MethodPost && (one(r, "Content-Type", "application/json") ||
+		one(r, "Content-Type", "application/json; charset=utf-8"))
 }
 
 func (s *service) validBearer(header string) bool {

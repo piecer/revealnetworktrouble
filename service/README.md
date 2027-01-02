@@ -41,7 +41,9 @@ bin/checknetwork-service serve -data /var/lib/checknetwork-team \
 
 브라우저가 아닌 자동화 클라이언트 하나를 위한 옵션이다. 기존 API의 공유 키나 비밀번호는 쓰지 않는다. 클라이언트에서 암호학적 난수 32바이트를 소문자 16진수 64자로 만들고 원문은 비밀 저장소에 보관한다. 해당 문자열의 **개행 없는 ASCII 바이트**를 SHA-256으로 해시한 64자리 16진수만 서버의 전용 파일에 둔다. 끝에 LF 하나는 허용한다. 실행 계정 소유의 링크 없는 0600 일반 파일이어야 한다.
 
-`serve`에 `-bearer-sha256-file /etc/checknetwork-team/api.sha256`을 추가한다. 파일 오류 시 시작하지 않는다. 원문 토큰을 URL이나 실행 인자에 넣지 말고 클라이언트에서 `Authorization: Bearer <원문 토큰>`을 HTTPS 요청에만 붙인다. POST에는 `Content-Type: application/json`이 필요하다. `Cookie`, `Origin`, `Sec-Fetch-Site`, `X-CSRF-Token`과 혼용하지 않는다. 검증 파일 교체 또는 옵션 제거 후 재시작해 교체·폐기한다. 사람 계정의 세션 회수 기능은 이 자격을 폐기하지 않는다.
+`serve`에 `-bearer-sha256-file /etc/checknetwork-team/api.sha256`을 추가한다. 파일 오류 시 시작하지 않는다. 원문 토큰을 URL이나 실행 인자에 넣지 말고 클라이언트에서 `Authorization: Bearer <원문 토큰>`을 HTTPS 요청에만 붙인다. POST는 `Content-Type` 헤더 하나에 `application/json` 또는 `application/json; charset=utf-8`만 허용한다. `Cookie`, `Origin`, `Sec-Fetch-Site`, `X-CSRF-Token`과 혼용하지 않는다. 검증 파일 교체 또는 옵션 제거 후 재시작해 교체·폐기한다. 사람 계정의 세션 회수 기능은 이 자격을 폐기하지 않는다.
+
+Android 앱의 **원격 API 사용**에서 이 서비스에 연결할 때는 로컬 콘솔 포트가 아니라 기기에서 신뢰하는 인증서가 있는 HTTPS 주소와 전용 API Bearer를 사용한다. 웹 계정으로 로그인하는 방식이 아니며, 앱의 **이 기기** 모드에는 이 설정이 필요 없다. 진단과 IP 정보 조회는 각각 아래 승인 목록과 서비스 한도를 따른다.
 
 ## 진단 승인
 
