@@ -152,7 +152,8 @@ function activateView(doc, requestedView) {
   return view;
 }
 
-export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.bind(win), clock = () => Date.now(), monotonicClock = () => win.performance.now(), setTimer = win.setTimeout.bind(win), clearTimer = win.clearTimeout.bind(win), scheduler, scheduleLabelRender = callback => win.queueMicrotask(callback), cancelLabelRender = () => {} } = {}) {
+export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.bind(win), clock = () => Date.now(), monotonicClock = () => win.performance.now(), setTimer = win.setTimeout.bind(win), clearTimer = win.clearTimeout.bind(win), scheduler, scheduleLabelRender = callback => win.queueMicrotask(callback), cancelLabelRender = () => {}, workspaceStorage, approvedTargets = [] } = {}) {
+  const targetLimit = workspaceStorage ? 5 : MAX_TARGETS;
   let activeInstance = true;
   const labelInstance = {};
   const targetFilterInstance = {};
@@ -214,7 +215,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     const kinds = new Set([...targetsEl.querySelectorAll('select')].map(select => select.value));
     const record = doc.querySelector('#dns-record');
     const compare = doc.querySelector('#compare-families');
-    record.disabled = !kinds.has('dns');
+    record.disabled = Boolean(workspaceStorage) || !kinds.has('dns');
     compare.disabled = !kinds.has('tcp');
     compare.closest('label').hidden = compare.disabled;
     record.closest('label').hidden = doc.querySelector('[data-ui="record_help"]').hidden = record.disabled;
@@ -226,12 +227,14 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     extra.querySelector('summary').textContent = [lexLabel('ui.extra', lang), ...active].join(' · ');
     extra.classList.toggle('configured', active.length > 0);
     samplesField.disabled = kinds.size === 1 && kinds.has('traceroute');
-    doc.querySelector('#samples-help').textContent = lexLabel(samplesField.disabled ? 'samples.trace_only' : 'samples.help', lang);
+    doc.querySelector('#samples-help').textContent = workspaceStorage && !samplesField.disabled
+      ? (lang === 'ko' ? '경로 추적 외 검사당 1~3회 · 1회 최대 5초' : '1–3 runs per check except traceroute · up to 5 seconds each')
+      : lexLabel(samplesField.disabled ? 'samples.trace_only' : 'samples.help', lang);
   }
 
   function refreshTargetRows() {
     const count = targetsEl.children.length;
-    doc.querySelector('#target-count').textContent = `${lexLabel('metric.checks', lang)} ${count} / ${MAX_TARGETS}`;
+    doc.querySelector('#target-count').textContent = `${lexLabel('metric.checks', lang)} ${count} / ${targetLimit}`;
     [...targetsEl.children].forEach((row, offset) => {
       const number = offset + 1;
       row.querySelector('select').setAttribute('aria-label', lang === 'ko' ? `${number}번째 검사 종류` : `Check ${number} type`);
@@ -241,7 +244,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       remove.setAttribute('aria-label', lang === 'ko' ? `${number}번째 검사 삭제` : `Remove check ${number}`);
       remove.disabled = count === 1;
     });
-    addTargetButton.disabled = count >= MAX_TARGETS;
+    addTargetButton.disabled = count >= targetLimit;
     syncCheckOptions();
   }
 
@@ -301,7 +304,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     const previous = replace ? [...targetsEl.children] : [];
     const retained = doc.querySelectorAll('*').length - (replace ? targetsEl.querySelectorAll('*').length : 0);
     const cost = rows.reduce((total, row) => total + 1 + row.querySelectorAll('*').length, 0);
-    if (retained + cost > MAX_DOCUMENT_ELEMENTS || rows.length > MAX_TARGETS) return false;
+    if (retained + cost > MAX_DOCUMENT_ELEMENTS || rows.length > targetLimit) return false;
     try {
       rows.forEach(bindTargetRow);
       if (replace) targetsEl.replaceChildren(...rows);
@@ -316,9 +319,9 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   }
 
   function addTarget(kind = 'dns', address = '', { announce = true } = {}) {
-    if (targetsEl.children.length >= MAX_TARGETS) {
+    if (targetsEl.children.length >= targetLimit) {
       refreshTargetRows();
-      if (announce) announceTargets(lang === 'ko' ? `검사는 최대 ${MAX_TARGETS}개까지 추가할 수 있습니다.` : `Up to ${MAX_TARGETS} checks allowed.`);
+      if (announce) announceTargets(lang === 'ko' ? `검사는 최대 ${targetLimit}개까지 추가할 수 있습니다.` : `Up to ${targetLimit} checks allowed.`);
       return false;
     }
     const row = createTargetRow(kind, address);
@@ -326,7 +329,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       if (announce) announceTargets(lang === 'ko' ? '문서 요소 한도로 검사를 추가할 수 없습니다.' : 'Cannot add a check: document element limit reached.');
       return false;
     }
-    if (announce) announceTargets(lang === 'ko' ? `검사 ${targetsEl.children.length}개. 최대 ${MAX_TARGETS}개입니다.` : `${targetsEl.children.length} checks. Maximum ${MAX_TARGETS}.`);
+    if (announce) announceTargets(lang === 'ko' ? `검사 ${targetsEl.children.length}개. 최대 ${targetLimit}개입니다.` : `${targetsEl.children.length} checks. Maximum ${targetLimit}.`);
     if (addTargetButton.disabled && doc.activeElement === addTargetButton) row.querySelector('.icon-button').focus();
     return true;
   }
@@ -438,7 +441,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
 
   function loadIPLabels() {
     let stored;
-    try { stored = win.localStorage.getItem(IP_LABEL_STORAGE_KEY); }
+    try { stored = (workspaceStorage ?? win.localStorage).getItem(IP_LABEL_STORAGE_KEY); }
     catch { return { labels: new Map(), invalid: 0, omitted: 0, readFailed: true }; }
     let normalized;
     try {
@@ -457,8 +460,9 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
       };
       try {
         withLabelLock(() => {
-          if (win.localStorage.getItem(IP_LABEL_STORAGE_KEY) !== stored) return;
-          win.localStorage.setItem(IP_LABEL_STORAGE_KEY, snapshot);
+          const storage = workspaceStorage ?? win.localStorage;
+          if (storage.getItem(IP_LABEL_STORAGE_KEY) !== stored) return;
+          storage.setItem(IP_LABEL_STORAGE_KEY, snapshot);
           normalized.snapshot = snapshot;
         })?.catch(failed);
       } catch { failed(); }
@@ -487,7 +491,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   function saveIPLabels(candidate) {
     if (!ownsLabelEditor()) return IP_LABEL_SAVE_FAILED;
     try {
-      const storage = win.localStorage;
+      const storage = workspaceStorage ?? win.localStorage;
       const stored = storage.getItem(IP_LABEL_STORAGE_KEY);
       if (stored !== ipLabelLoadStatus.snapshot) {
         candidate = mergeLabelAdditions(candidate, stored);
@@ -735,7 +739,18 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
 
   ipLabelRenderGeneration++;
   const loadedLabels = loadIPLabels(); ipLabels = loadedLabels.labels; ipLabelLoadStatus = loadedLabels;
-  if (!targetsEl.children.length) {
+  if (workspaceStorage) {
+    for (const selector of ['#bearer-token', '#public-auth-enabled', '#apply-bearer', '#clear-bearer']) doc.querySelector(selector).disabled = true;
+    doc.querySelector('#public-auth-enabled').checked = false;
+    doc.querySelector('#topology-targets').value = approvedTargets.filter(t => t.kind === 'traceroute').slice(0, targetLimit).map(t => t.address).join('\n');
+    doc.querySelector('#topology-targets').placeholder = '';
+    doc.querySelector('.topology-target-field .field-hint').textContent = lang === 'ko' ? '한 줄에 하나 · 최대 5개' : 'One per line · up to 5';
+    doc.querySelector('#ip-labels-view .section-description').textContent = lang === 'ko' ? '라벨은 이 페이지에서만 유지됩니다. 새로고침하거나 페이지를 떠나면 삭제됩니다.' : 'Labels are cleared when you reload or leave this page.';
+    for (const [id, max] of Object.entries({ samples: 3, timeout: 5000, 'topology-timeout': 5000, 'topology-attempts': 5 })) doc.getElementById(id).max = String(max);
+    targetsEl.replaceChildren();
+    const first = approvedTargets.find(t => !['tls-expiry', 'ip-context'].includes(t.kind));
+    addTarget(first?.kind, first?.address, { announce: false });
+  } else if (!targetsEl.children.length) {
     addTarget('dns', 'example.com', { announce: false }); addTarget('tcp', '1.1.1.1:443', { announce: false });
     addTarget('https', 'https://example.com', { announce: false }); addTarget('traceroute', 'example.com', { announce: false });
   } else {
@@ -799,8 +814,8 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
   });
   const authKey = base => AUTH_PREFIX + encodeURIComponent(base);
   const authRevision = base => revisions.get(base) || 0;
-  const tokenFor = base => { try { return win.sessionStorage.getItem(authKey(base)) || ''; } catch { return ''; } };
-  const tlsInventory = createTLSInventory({ doc, win, lang, fetchImpl, setTimer, clearTimer,
+  const tokenFor = base => { if (workspaceStorage) return ''; try { return win.sessionStorage.getItem(authKey(base)) || ''; } catch { return ''; } };
+  const tlsInventory = createTLSInventory({ doc, win, lang, fetchImpl, setTimer, clearTimer, workspaceStorage,
     connection() {
       const base = canonicalAPIBase(apiAddress.value);
       const enabled = doc.querySelector('#public-auth-enabled').checked;
@@ -1187,7 +1202,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     const common = { apiBaseURL: doc.querySelector('#api-base-url').value, authEnabled: doc.querySelector('#public-auth-enabled').checked };
     if (purpose === 'diagnostics') return canonicalDiagnosticsInput({ ...common, targets: collectTargets(), timeout_ms: doc.querySelector('#timeout').value });
     const addresses = doc.querySelector('#topology-targets').value.split(/[\r\n,]/).map(address => address.trim()).filter(Boolean);
-    if (!addresses.length) throw new TypeError('invalid topology address');
+    if (!addresses.length || addresses.length > targetLimit) throw new TypeError('invalid topology address');
     return canonicalTopologyInput({ ...common, addresses, attempts: doc.querySelector('#topology-attempts').value, timeout_ms: doc.querySelector('#topology-timeout').value });
   }
   function clearRequestAlert(purpose) {
@@ -1378,6 +1393,7 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     }
   }
   function applyCredential(clear = false) {
+    if (workspaceStorage) return;
     let apiBaseURL;
     try {
       apiBaseURL = canonicalDiagnosticsInput({ apiBaseURL: doc.querySelector('#api-base-url').value, targets: [{ kind: 'dns', address: 'credential.invalid' }], timeout_ms: 5000 }).apiBaseURL;
@@ -1871,7 +1887,9 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
     activeView = activateView(doc, target);
     const title = lexLabel(activeView === 'diagnostics' ? 'ui.title' : `nav.${activeView}`, lang);
     doc.querySelector('.view-title h1').textContent = title;
-    doc.querySelector('.view-title .lead').textContent = lexLabel(activeView === 'diagnostics' ? 'ui.lead' : `lead.${activeView}`, lang);
+    doc.querySelector('.view-title .lead').textContent = workspaceStorage && activeView === 'ip-labels'
+      ? (lang === 'ko' ? '현재 페이지의 라벨을 경로에 표시합니다.' : 'Show labels from this page on routes.')
+      : lexLabel(activeView === 'diagnostics' ? 'ui.lead' : `lead.${activeView}`, lang);
     doc.title = `${title} · CheckNetwork`;
     if (previousView !== activeView) {
       if (activeView !== 'diagnostics') unmountDiagnosticsPresentation();
@@ -1945,4 +1963,4 @@ export function createApp({ document: doc, window: win, fetchImpl = win.fetch?.b
 export function bootstrap(dependencies) { return createApp(dependencies); }
 export { parseIPLabelImport, isIPAddress, viewFromHash, activateView };
 
-if (globalThis.document?.querySelector('#check-form') && globalThis.window) bootstrap({ document: globalThis.document, window: globalThis.window });
+if (globalThis.document?.querySelector('#check-form') && globalThis.window && !globalThis.document.documentElement.hasAttribute('data-hosted')) bootstrap({ document: globalThis.document, window: globalThis.window });

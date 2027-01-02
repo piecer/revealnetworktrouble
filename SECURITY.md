@@ -10,6 +10,7 @@
 
 ## 배포 경계
 
+- 사람별 접근이 필요한 팀은 [별도 계정 서비스](service/README.md)의 제한된 시험 운영 범위를 따른다. 외부는 HTTPS 로그인 또는 API 한정 Bearer만 허용한다. `-allow-remote`는 인증용 HTTPS 주소에만 적용된다. `-local-listen`은 신뢰하는 단일 사용자 PC의 로컬 진단 전용이다. 해당 포트에는 프록시, 터널, 컨테이너 포트 공개를 연결하지 않는다. 로컬 프로세스가 원격 요청을 그대로 중계하면 서버가 직접 접속과 구별할 수 없다. 공유 PC에서는 이 옵션을 생략한다. 외부 공개 전에는 [공개 승인 조건](ROADMAP.md)을 별도로 충족해야 한다.
 - 기본 `trusted-local`은 무인증이며 사설망 진단을 허용한다. 같은 호스트 사용자와 Docker 네트워크 구성원도 신뢰 경계에 포함된다.
 - 직접 실행에서 loopback 밖 bind는 정확한 `CHECKNETWORK_EXPOSE_TRUSTED_LOCAL=yes`가 필요하다. 이 승인은 위험 인지일 뿐 인증·방화벽이 아니다.
 - 노출된 접근에는 `public`, API key, 양수 rate limit과 TLS proxy를 사용한다. Public SSRF 정책은 DNS 재해석·redirect를 포함한 실제 연결 주소의 사설/metadata/특수 목적 대역을 차단한다. 승인 변수로 Public 요구를 끌 수 없다.

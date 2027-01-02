@@ -60,6 +60,27 @@ function setup(fetchImpl = async () => response(JSON.stringify(report('one'))), 
   const app = createApp({ document: dom.window.document, window: dom.window, fetchImpl, ...appOptions });
   return { dom, app, document: dom.window.document };
 }
+test('hosted workspace uses approved defaults and never shares labels or TLS sites with browser storage', () => {
+  const memory = new Map();
+  const reads = [];
+  const workspaceStorage = { getItem(key) { reads.push(key); return memory.get(key) ?? null; }, setItem(key, value) { memory.set(key, value); } };
+  const { dom, app, document } = setup(undefined, { workspaceStorage, approvedTargets: [{ kind: 'dns', address: 'approved.example' }], url: 'https://ui.example.test/#tls-expiry' });
+  try {
+    assert.equal(document.querySelectorAll('.target-row').length, 1);
+    assert.equal(document.querySelector('.target-row input').value, 'approved.example');
+    assert.equal(document.querySelector('#topology-targets').value, '');
+    assert.equal(document.querySelector('#public-auth-enabled').disabled, true);
+    assert.equal(document.querySelector('#dns-record').disabled, true);
+    assert.equal(document.querySelector('#extra-checks').hidden, true);
+    document.querySelector('#tls-sites').value = 'approved.example';
+    submit(document, '#tls-form');
+    assert.ok(new Set(reads).size >= 2);
+    assert.ok([...memory.values()].some(value => value.includes('approved.example')));
+    assert.equal(dom.window.localStorage.length, 0);
+    assert.equal(dom.window.sessionStorage.length, 0);
+  } finally { app.destroy(); dom.window.close(); }
+});
+
 test('embedded UI uses its own HTTP(S) origin without changing standalone API settings', async () => {
   for (const url of ['http://127.0.0.1:18080/#topology', 'https://rnt.example.test/#diagnostics', 'http://[::1]:18080/']) {
     const calls = [];

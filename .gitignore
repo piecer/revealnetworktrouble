@@ -1,5 +1,11 @@
 /bin/
 /checknetwork-api
+/service/service
+/service/checknetwork-service
+/service/__pycache__/
+/service/**/accounts.db*
+/service/**/*.key
+/service/**/*.pem
 *.exe
 *.test
 .DS_Store

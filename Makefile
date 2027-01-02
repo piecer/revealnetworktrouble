@@ -108,6 +108,18 @@ run:
 build:
 	go build -trimpath -o bin/checknetwork-api ./cmd/checknetwork-api
 
+# Separate Linux module: the personal build and the v0.1 release stay independent.
+.PHONY: service-build service-test service-browser
+service-build:
+	cd service && go build -mod=readonly -trimpath -o ../bin/checknetwork-service .
+
+service-test:
+	cd service && go mod verify && go vet ./... && go test -race -count=1 -cover ./...
+	@for file in service/web/*.js service/browser.cjs; do node --check "$$file" || exit 1; done
+
+service-browser: service-build
+	python3 -B service/test_browser.py bin/checknetwork-service
+
 release:
 	CHECKNETWORK_RELEASE_OUTPUT=bin/checknetwork-api ./scripts/verify-release.sh "$$(git rev-parse HEAD)"
 
